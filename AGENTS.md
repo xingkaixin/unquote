@@ -58,8 +58,10 @@ guide before changing one of these areas:
   distribution from routine reviews and validation unless the user explicitly requests Safari
   work. This policy takes precedence over Safari verification requirements in scoped guides.
 - Use pnpm workspace scripts instead of reconstructing build commands from package internals.
-- Run the smallest checks that cover the change while iterating. Run `pnpm check` before handing
-  off a code change that can affect production behavior.
+- Run the smallest checks that cover the change while iterating. `pnpm test:quick` runs Vitest
+  with `--since-last-run` after a Turbo-cached `@unquote/core` build for fast local feedback; it
+  skips non-import file dependencies (CSS, HTML, sitemap, locales, scripts), so run `pnpm check`
+  before handing off a code change that can affect production behavior.
 - Run `pnpm benchmark` for parser, search, virtualization, Agent-session, or large-file changes
   that can affect the release performance budgets documented in `docs/performance.md`.
 - Run `pnpm build:safari` only when explicitly requested Safari work affects packaging or
