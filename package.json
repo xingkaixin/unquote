@@ -16,6 +16,7 @@
     "format:check": "pnpm format:check:tools && turbo run format:check",
     "format:check:tools": "oxfmt benchmark scripts vitest.config.ts tsconfig.tools.json --check",
     "test": "turbo run test",
+    "test:quick": "turbo run build --filter=@unquote/core --output-logs=errors-only && vitest run --since-last-run",
     "test:coverage": "pnpm --filter @unquote/core build && vitest run --coverage",
     "check:actions-pinning": "node scripts/check-actions-pinning.mjs",
     "check:background-budget": "node scripts/check-background-budget.mjs",
