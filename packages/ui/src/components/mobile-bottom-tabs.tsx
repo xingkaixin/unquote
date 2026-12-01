@@ -116,7 +116,9 @@ export const MobileBottomTabs = ({ value, jsonLabel, onChange }: MobileBottomTab
               data-output-tab={id}
               translate={translate}
               className={`uq-foot-item flex-col gap-0.5 px-2 font-mono text-[10.5px] uppercase tracking-[var(--tracking-tag)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                active ? "bg-accent text-white" : "text-text-secondary"
+                active
+                  ? "border border-accent bg-accent-soft font-semibold text-text-primary"
+                  : "text-text-secondary"
               }`}
               onFocus={() => setFocusedTab(id)}
               onClick={() => {

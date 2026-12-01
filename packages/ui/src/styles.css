@@ -406,8 +406,9 @@ button,
 .uq-foot-capsule[data-folded] [role="tab"][data-active] {
   flex-direction: row;
   gap: 6px;
+  border-color: transparent;
   background: transparent;
-  color: var(--color-accent);
+  color: var(--color-text-primary);
   font-weight: 600;
 }
 

@@ -385,6 +385,9 @@ export const UnquoteApp = ({
         actionsDisabled={hasData}
         isCompact={isCompact}
         sourceName={sourceView.file?.name ?? null}
+        sourceStatus={sourceFileStatus}
+        sourceBusy={Boolean(readingFile)}
+        sourceProgress={readingProgress}
         changelogUrl={changelogUrls?.[locale]}
         onOpenImport={() => handleActiveOverlayChange("import")}
         onOpenDiff={() => handleActiveOverlayChange("diff")}
@@ -447,7 +450,7 @@ export const UnquoteApp = ({
         sourceBusy={Boolean(readingFile)}
         sourceProgress={readingProgress}
         hasData={hasData}
-        hideOnCompact={!hasData && !readingFile}
+        hideOnCompact={!hasData}
         onClear={() => {
           setPendingToolbarSearch(null);
           handleSourceChange("");

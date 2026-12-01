@@ -143,6 +143,30 @@ describe("compact AppHeader", () => {
     );
     expect(screen.queryByRole("textbox", { name: "Search or jump" })).not.toBeInTheDocument();
   });
+
+  it("announces reading progress inside the sticky compact header from a pre-mounted live region", () => {
+    const props = baseHeaderProps({ enabled: false });
+    const { container, rerender } = render(
+      <I18nProvider>
+        <TooltipProvider>
+          <AppHeader {...props} />
+        </TooltipProvider>
+      </I18nProvider>,
+    );
+    const liveRegion = container.querySelector<HTMLElement>("[aria-live='polite']");
+    expect(liveRegion).not.toBeNull();
+    expect(liveRegion).toHaveClass("sr-only");
+
+    rerender(
+      <I18nProvider>
+        <TooltipProvider>
+          <AppHeader {...props} sourceStatus="Reading log.jsonl" sourceBusy sourceProgress={0.5} />
+        </TooltipProvider>
+      </I18nProvider>,
+    );
+    expect(liveRegion).not.toHaveClass("sr-only");
+    expect(liveRegion).toHaveTextContent("Reading log.jsonl");
+  });
 });
 
 describe("MobileBottomTabs scroll folding", () => {

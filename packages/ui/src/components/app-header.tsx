@@ -31,6 +31,9 @@ export interface AppHeaderProps {
   actionsDisabled?: boolean | undefined;
   isCompact?: boolean | undefined;
   sourceName: string | null;
+  sourceStatus?: string | undefined;
+  sourceBusy?: boolean | undefined;
+  sourceProgress?: number | null | undefined;
   changelogUrl?: string | undefined;
   onClear?: (() => void) | undefined;
   onOpenImport: () => void;
@@ -56,6 +59,9 @@ export const AppHeader = ({
   actionsDisabled = false,
   isCompact = false,
   sourceName,
+  sourceStatus,
+  sourceBusy = false,
+  sourceProgress = null,
   changelogUrl,
   onClear,
   onOpenImport,
@@ -95,6 +101,10 @@ export const AppHeader = ({
   const copyHint = copyBlocked ? t("toolbar.copyBlocked") : undefined;
   const sourceLabel = sourceName ?? t(enabled ? "source.pasted" : "source.none");
   const tableDisabled = !enabled || !onOpenTable;
+  const progressPercent =
+    typeof sourceProgress === "number"
+      ? Math.max(0, Math.min(100, Math.round(sourceProgress * 100)))
+      : null;
 
   const exportMenu = (
     <DropdownMenu>
@@ -255,6 +265,34 @@ export const AppHeader = ({
             </Button>
           </div>
         ) : null}
+        <div
+          aria-live="polite"
+          className={
+            sourceBusy && sourceStatus
+              ? "flex w-full items-center gap-2 font-mono text-[10.5px] text-text-tertiary"
+              : "sr-only"
+          }
+        >
+          {sourceBusy && sourceStatus ? (
+            <>
+              <span className="min-w-0 flex-1 truncate">{sourceStatus}</span>
+              <span className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-surface-200">
+                <span
+                  className={
+                    progressPercent === null
+                      ? "uq-motion-progress uq-motion-pulse block h-full w-1/2 animate-pulse rounded-full bg-accent"
+                      : "uq-motion-progress block h-full w-full origin-left rounded-full bg-accent transition-transform duration-150 ease-[var(--ease-out)]"
+                  }
+                  style={
+                    progressPercent === null
+                      ? undefined
+                      : { transform: `scaleX(${progressPercent / 100})` }
+                  }
+                />
+              </span>
+            </>
+          ) : null}
+        </div>
       </header>
     );
   }

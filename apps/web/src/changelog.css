@@ -65,7 +65,7 @@
 
 .releases {
   padding: 84px 0 112px;
-  scroll-margin-top: 24px;
+  scroll-margin-top: calc(88px + env(safe-area-inset-top, 0px));
 }
 
 .release-intro {
@@ -78,7 +78,7 @@
   gap: 48px;
   padding: 48px 0 56px;
   border-top: 1px solid var(--border-strong);
-  scroll-margin-top: 24px;
+  scroll-margin-top: calc(88px + env(safe-area-inset-top, 0px));
 }
 
 .release-meta {

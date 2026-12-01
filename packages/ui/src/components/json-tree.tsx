@@ -96,6 +96,7 @@ export const JsonTree = memo(function JsonTree({
     getItemKey: getRowKey,
     estimateSize: () => rowEstimateSize,
     overscan: 12,
+    scrollPaddingEnd: bottomBarInset ? 140 : 0,
     measureElement: (element) => element?.getBoundingClientRect().height ?? rowEstimateSize,
     enabled: shouldVirtualize,
   });

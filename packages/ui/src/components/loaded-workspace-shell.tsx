@@ -564,6 +564,9 @@ export const LoadedWorkspaceShell = ({
         enabled={hasData}
         isCompact={isCompact}
         sourceName={sourceView.file?.name ?? null}
+        sourceStatus={sourceFileStatus}
+        sourceBusy={sourceFileBusy}
+        sourceProgress={readingProgress}
         changelogUrl={changelogUrls?.[locale]}
         onClear={() => onSourceChange("")}
         onOpenImport={() => onActiveOverlayChange("import")}
@@ -639,7 +642,7 @@ export const LoadedWorkspaceShell = ({
         sourceBusy={sourceFileBusy}
         sourceProgress={readingProgress}
         hasData={hasData}
-        hideOnCompact={(!hasData || Boolean(agentSession)) && !sourceFileBusy}
+        hideOnCompact={!hasData || Boolean(agentSession)}
         onClear={() => onSourceChange("")}
         {...(changelogUrls ? { changelogUrls } : {})}
         {...(chromeWebStoreUrl ? { chromeWebStoreUrl } : {})}
