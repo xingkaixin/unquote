@@ -8,10 +8,17 @@ import { WorkspaceColumns } from "./workspace-columns";
 
 interface RecordWorkspaceProps {
   isDesktop: boolean;
+  isCompact?: boolean;
+  bottomBarInset?: boolean;
   model: RecordWorkspaceModel;
 }
 
-export const RecordWorkspace = ({ isDesktop, model }: RecordWorkspaceProps) => {
+export const RecordWorkspace = ({
+  isDesktop,
+  isCompact = false,
+  bottomBarInset = false,
+  model,
+}: RecordWorkspaceProps) => {
   const { t } = useTranslation();
   const { active, filter, intent, records, scrollIntent } = model;
 
@@ -26,7 +33,10 @@ export const RecordWorkspace = ({ isDesktop, model }: RecordWorkspaceProps) => {
       />
       <WorkspaceColumns
         isDesktop={isDesktop}
+        isCompact={isCompact}
+        bottomBarInset={bottomBarInset}
         leftWidth={340}
+        leftLabel={t("rail.records")}
         rightWidth={310}
         leftMobileHeight="30vh"
         rightLabel={t("inspector.title")}
@@ -49,6 +59,7 @@ export const RecordWorkspace = ({ isDesktop, model }: RecordWorkspaceProps) => {
             scrollIntent={scrollIntent}
             selectedPath={active.selectedPath}
             expandedNestedCount={active.expandedNestedCount}
+            bottomBarInset={bottomBarInset}
             actions={intent.recordView}
             onExpandAll={intent.expandAll}
             onCollapseAll={intent.collapseAll}

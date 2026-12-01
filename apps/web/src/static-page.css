@@ -18,7 +18,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --background: #0d0f11;
     --surface: #15181b;
     --surface-subtle: #1a1e22;
@@ -33,12 +33,29 @@
   }
 }
 
+:root.dark {
+  --background: #0d0f11;
+  --surface: #15181b;
+  --surface-subtle: #1a1e22;
+  --text-primary: #e9ecef;
+  --text-secondary: #a4acb4;
+  --text-tertiary: #7f8992;
+  --border: #24282d;
+  --border-strong: #343b42;
+  --accent: #ff7a36;
+  --accent-hover: #ff9057;
+  --focus: #ff7a36;
+}
+
 * {
   box-sizing: border-box;
 }
 
 html {
+  background: var(--background);
   scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -59,6 +76,7 @@ a {
 
 a,
 button {
+  touch-action: manipulation;
   transition:
     color 150ms ease,
     background-color 150ms ease,
@@ -89,10 +107,17 @@ button:focus-visible {
   transform: translateY(0);
 }
 
+/* Sticky top surface extends into the safe area so iOS 26+ Safari status bar
+   samples the header color without a two-tone seam. */
 .site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--surface);
 }
 
 .header-inner,
@@ -100,6 +125,11 @@ button:focus-visible {
 main {
   width: min(100% - 40px, 1080px);
   margin-inline: auto;
+}
+
+main {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 .header-inner {
@@ -138,10 +168,6 @@ nav {
   text-decoration: none;
 }
 
-.nav-link:hover {
-  color: var(--accent);
-}
-
 .primary-link {
   display: inline-flex;
   min-height: 40px;
@@ -154,15 +180,29 @@ nav {
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
-}
-
-.primary-link:hover {
-  background: #a83b09;
-  border-color: #a83b09;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .primary-link:active {
   transform: translateY(1px);
+}
+
+.nav-link:active,
+.footer-inner a:active {
+  opacity: 0.72;
+}
+
+@media (hover: hover) {
+  .nav-link:hover,
+  .footer-inner a:hover {
+    color: var(--accent);
+  }
+
+  .primary-link:hover {
+    background: #a83b09;
+    border-color: #a83b09;
+  }
 }
 
 h1,
@@ -190,6 +230,9 @@ h1 {
 }
 
 .site-footer {
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
@@ -206,10 +249,6 @@ h1 {
 
 .footer-inner p {
   margin-bottom: 0;
-}
-
-.footer-inner a:hover {
-  color: var(--accent);
 }
 
 @media (max-width: 760px) {

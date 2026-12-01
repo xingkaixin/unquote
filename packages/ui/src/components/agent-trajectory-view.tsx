@@ -312,6 +312,7 @@ export interface AgentTrajectoryViewProps {
   resolveRecordById: (recordId: string) => JsonlRecord | null;
   requestFullRecordById: (recordId: string) => void;
   isDesktop: boolean;
+  isCompact?: boolean;
   filters: TrajectoryFilters;
   detailSelection: AgentDetailSelection | null;
   onDetailSelectionChange: (selection: AgentDetailSelection) => void;
@@ -323,6 +324,7 @@ export const AgentTrajectoryView = ({
   resolveRecordById,
   requestFullRecordById,
   isDesktop,
+  isCompact = false,
   filters,
   detailSelection,
   onDetailSelectionChange,
@@ -433,10 +435,13 @@ export const AgentTrajectoryView = ({
     <div data-trajectory-ready className="uq-agent-shell flex min-h-0 flex-1 flex-col">
       <WorkspaceColumns
         isDesktop={isDesktop}
+        isCompact={isCompact}
+        bottomBarInset={isCompact}
         rightWidth={380}
         rightLabel={t("trajectory.detail")}
         center={
           <div
+            data-bottom-inset={isCompact ? "" : undefined}
             className={`flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 py-3 ${
               isDesktop ? "overflow-hidden" : "overflow-x-hidden overflow-y-auto"
             }`}

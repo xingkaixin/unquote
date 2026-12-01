@@ -103,6 +103,7 @@ export const ja: Messages = {
 
   "app.tab.agent": "エージェント",
   "app.tab.trajectory": "軌跡",
+  "app.views": "ビュー切替",
   "app.changelog": "更新履歴",
   "app.chrome": "Chrome 拡張機能",
   "app.edge": "Edge 拡張機能",
@@ -130,6 +131,7 @@ export const ja: Messages = {
   "toolbar.exportFailed": "エクスポートに失敗しました",
   "toolbar.export": "エクスポート",
   "toolbar.more": "その他の操作",
+  "toolbar.searchToggle": "検索を切り替え",
   "toolbar.exportJsonl": "JSONL をエクスポート",
   "toolbar.exportJson": "JSON をエクスポート",
   "toolbar.expandAll": "すべて展開",

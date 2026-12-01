@@ -25,6 +25,7 @@ import { StatusBar } from "./components/status-bar";
 import { TooltipProvider } from "./components/tooltip";
 import { useTranslation } from "./i18n/context";
 import type { Locale } from "./i18n/i18n";
+import { useCompactViewport } from "./hooks/use-compact-viewport";
 import { useDeferredComponent } from "./hooks/use-deferred-component";
 import { useSourceLoader } from "./hooks/use-source-loader";
 import { useThemePreference } from "./hooks/use-theme-preference";
@@ -147,7 +148,8 @@ export const UnquoteApp = ({
   edgeAddonsUrl,
   onAnalyticsEvent,
 }: UnquoteAppProps) => {
-  const { t } = useTranslation();
+  const { locale, t } = useTranslation();
+  const isCompact = useCompactViewport();
   const [toastActivated, setToastActivated] = useState(toastHostActive);
   const ensureToasterMounted = useCallback(async () => {
     setToastActivated(true);
@@ -381,7 +383,12 @@ export const UnquoteApp = ({
       <AppHeader
         enabled={hasData}
         actionsDisabled={hasData}
+        isCompact={isCompact}
         sourceName={sourceView.file?.name ?? null}
+        sourceStatus={sourceFileStatus}
+        sourceBusy={Boolean(readingFile)}
+        sourceProgress={readingProgress}
+        changelogUrl={changelogUrls?.[locale]}
         onOpenImport={() => handleActiveOverlayChange("import")}
         onOpenDiff={() => handleActiveOverlayChange("diff")}
         outputView={null}
@@ -439,10 +446,11 @@ export const UnquoteApp = ({
         onSelectFailed={noop}
         maxDepth={null}
         expandedNestedCount={0}
-        sourceStatus={sourceFileStatus}
-        sourceBusy={Boolean(readingFile)}
-        sourceProgress={readingProgress}
+        sourceStatus={isCompact ? undefined : sourceFileStatus}
+        sourceBusy={isCompact ? false : Boolean(readingFile)}
+        sourceProgress={isCompact ? null : readingProgress}
         hasData={hasData}
+        hideOnCompact={!hasData}
         onClear={() => {
           setPendingToolbarSearch(null);
           handleSourceChange("");
@@ -489,6 +497,7 @@ export const UnquoteApp = ({
     <TooltipProvider delay={600} closeDelay={0}>
       <div
         className="uq-shell"
+        data-flow-scroll={!hasData ? "" : undefined}
         data-source-file={sourceView.streamedFileName ?? ""}
         data-parse-state={shellDataset.parseState}
         data-agent-session={shellDataset.agentSession}
@@ -505,6 +514,7 @@ export const UnquoteApp = ({
                 onShellDatasetChange: handleShellDatasetChange,
                 source,
                 sourceView,
+                isCompact,
                 readingFile,
                 readingProgress,
                 theme,

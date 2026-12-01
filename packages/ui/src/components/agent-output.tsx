@@ -33,6 +33,7 @@ interface AgentOutputProps {
   session: AgentSession;
   outputView: Exclude<OutputView, "json">;
   isDesktop: boolean;
+  isCompact?: boolean;
   filters: TrajectoryFilters;
   detailSelection: AgentDetailSelection | null;
   reportSource: AgentReportSource | undefined;
@@ -47,6 +48,7 @@ export const AgentOutput = ({
   session,
   outputView,
   isDesktop,
+  isCompact = false,
   filters,
   detailSelection,
   reportSource,
@@ -73,6 +75,7 @@ export const AgentOutput = ({
         session={session}
         model={model}
         isDesktop={isDesktop}
+        isCompact={isCompact}
         detailSelection={detailSelection}
         reportSource={reportSource}
         onDetailSelectionChange={onDetailSelectionChange}
@@ -94,6 +97,7 @@ export const AgentOutput = ({
       resolveRecordById={resolveRecordById}
       requestFullRecordById={requestFullRecordById}
       isDesktop={isDesktop}
+      isCompact={isCompact}
       filters={filters}
       detailSelection={detailSelection}
       onDetailSelectionChange={onDetailSelectionChange}

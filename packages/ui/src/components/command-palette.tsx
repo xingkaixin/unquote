@@ -316,7 +316,11 @@ export const CommandPalette = ({
                         ? "bg-surface-50 text-text-primary shadow-[inset_2px_0_0_var(--color-accent)]"
                         : "text-text-secondary"
                     } ${action.active ? "text-accent" : ""}`}
-                    onMouseEnter={() => setActiveIndex(index)}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType === "mouse") {
+                        setActiveIndex(index);
+                      }
+                    }}
                     onClick={() => runAction(action)}
                   >
                     <Icon className="size-3.5 shrink-0" />

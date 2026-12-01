@@ -27,6 +27,21 @@ describe("homepage static content", () => {
     }
 
     const headDoc = new JSDOM(indexHtml).window.document;
+    expect(headDoc.querySelector('meta[name="viewport"]')?.getAttribute("content")).toContain(
+      "viewport-fit=cover",
+    );
+    expect(headDoc.querySelector('link[rel="manifest"]')?.getAttribute("href")).toBe(
+      "/manifest.webmanifest",
+    );
+    expect(headDoc.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")).toBe(
+      "/apple-touch-icon.png",
+    );
+    expect(headDoc.querySelectorAll('meta[name="theme-color"]')).toHaveLength(2);
+    // SAFETY: manifest.webmanifest is a tracked JSON manifest whose launch_handler is asserted below.
+    const manifest = JSON.parse(
+      readFileSync(new URL("../public/manifest.webmanifest", import.meta.url), "utf8"),
+    ) as { launch_handler?: { client_mode?: string[] } };
+    expect(manifest.launch_handler?.client_mode?.[0]).toBe("navigate-new");
     const schemaText = headDoc.querySelector('script[type="application/ld+json"]')?.textContent;
     // SAFETY: index.html embeds a JSON-LD @graph checked below.
     const schema = JSON.parse(schemaText ?? "") as {

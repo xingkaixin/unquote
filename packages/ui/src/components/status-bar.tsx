@@ -14,6 +14,7 @@ export interface StatusBarProps {
   sourceBusy: boolean;
   sourceProgress: number | null;
   hasData: boolean;
+  hideOnCompact?: boolean;
   onClear: () => void;
   changelogUrls?: Readonly<Record<Locale, string>>;
   chromeWebStoreUrl?: string;
@@ -36,7 +37,7 @@ const ExtensionStoreLink = ({ href, label, store }: ExtensionStoreLinkProps) => 
     data-umami-event="install-extension"
     data-umami-event-store={store}
     data-umami-event-source="status-bar"
-    className="inline-flex items-center gap-1.5 text-text-tertiary hover:text-accent"
+    className="hidden items-center gap-1.5 text-text-tertiary hover:text-accent sm:inline-flex"
   >
     <StorefrontIcon className="size-3" />
     <span className="hidden sm:inline" aria-hidden="true">
@@ -55,6 +56,7 @@ export const StatusBar = ({
   sourceBusy,
   sourceProgress,
   hasData,
+  hideOnCompact = false,
   onClear,
   changelogUrls,
   chromeWebStoreUrl,
@@ -68,7 +70,12 @@ export const StatusBar = ({
       : null;
 
   return (
-    <footer className="flex h-8 shrink-0 items-center gap-4 overflow-hidden border-t border-border bg-surface-100 px-3.5 font-mono text-[10.5px] text-text-tertiary">
+    <footer
+      className={cn(
+        "uq-safe-bottom h-8 shrink-0 items-center gap-4 overflow-hidden border-t border-border bg-surface-100 px-3.5 font-mono text-[10.5px] text-text-tertiary",
+        hideOnCompact ? "hidden sm:flex" : "flex",
+      )}
+    >
       <span className="min-w-0 truncate">{summary}</span>
       {hasData ? (
         <>

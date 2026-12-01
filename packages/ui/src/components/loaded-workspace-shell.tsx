@@ -27,6 +27,7 @@ import { toolbarSummary as buildToolbarSummary } from "../lib/toolbar-summary";
 import { AppHeader } from "./app-header";
 import { deferredComponent } from "./deferred-component";
 import { DeferredLoadBoundary } from "./deferred-load-boundary";
+import { MobileBottomTabs } from "./mobile-bottom-tabs";
 import { RecordWorkspace } from "./record-workspace";
 import { Toaster } from "./sonner";
 import { getTransferFile, isPotentialFileDrag } from "./source-import-panel";
@@ -90,6 +91,7 @@ export interface LoadedWorkspaceShellProps {
   onShellDatasetChange: (dataset: WorkspaceShellDataset) => void;
   source: PublishedSourceRevision;
   sourceView: SourceViewProjection;
+  isCompact: boolean;
   readingFile: File | null;
   readingProgress: number | null;
   theme: Theme;
@@ -118,6 +120,7 @@ export const LoadedWorkspaceShell = ({
   onShellDatasetChange,
   source,
   sourceView,
+  isCompact,
   readingFile,
   readingProgress,
   theme,
@@ -139,7 +142,7 @@ export const LoadedWorkspaceShell = ({
   chromeWebStoreUrl,
   edgeAddonsUrl,
 }: LoadedWorkspaceShellProps) => {
-  const { t } = useTranslation();
+  const { locale, t } = useTranslation();
   const isDesktop = useDesktopWorkspace();
   const {
     sourceRevision: resultRevision,
@@ -477,6 +480,7 @@ export const LoadedWorkspaceShell = ({
           session={agentSession}
           outputView={outputView}
           isDesktop={isDesktop}
+          isCompact={isCompact}
           filters={trajectoryFilters}
           detailSelection={recordWorkspace.agent.detailSelection}
           reportSource={recordsReady ? { source, records: result.records } : undefined}
@@ -487,7 +491,12 @@ export const LoadedWorkspaceShell = ({
           onOpenTrajectoryRecord={handleOpenTrajectoryRecord}
         />
       ) : (
-        <RecordWorkspace isDesktop={isDesktop} model={recordWorkspace.model} />
+        <RecordWorkspace
+          isDesktop={isDesktop}
+          isCompact={isCompact}
+          bottomBarInset={isCompact && Boolean(agentSession)}
+          model={recordWorkspace.model}
+        />
       )}
     </DeferredLoadBoundary>
   );
@@ -553,7 +562,13 @@ export const LoadedWorkspaceShell = ({
       </a>
       <AppHeader
         enabled={hasData}
+        isCompact={isCompact}
         sourceName={sourceView.file?.name ?? null}
+        sourceStatus={sourceFileStatus}
+        sourceBusy={sourceFileBusy}
+        sourceProgress={readingProgress}
+        changelogUrl={changelogUrls?.[locale]}
+        onClear={() => onSourceChange("")}
         onOpenImport={() => onActiveOverlayChange("import")}
         onOpenTable={recordsReady ? () => onActiveOverlayChange("table") : undefined}
         onOpenDiff={() => onActiveOverlayChange("diff")}
@@ -587,13 +602,35 @@ export const LoadedWorkspaceShell = ({
         onOpenReport={recordsReady ? () => onActiveOverlayChange("report") : undefined}
       />
 
+      {isCompact && hasData && agentSession ? (
+        <MobileBottomTabs
+          value={outputView}
+          jsonLabel={formatParseMode(result.format)}
+          onChange={handleManualOutputViewChange}
+        />
+      ) : null}
       <main
         id="main-content"
         tabIndex={-1}
         className="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
       >
         {hasData ? <h1 className="sr-only">Unquote — {t("empty.headline")}</h1> : null}
-        {hasData ? output : emptyState}
+        {hasData ? (
+          isCompact && agentSession ? (
+            <div
+              id="uq-mobile-tabpanel"
+              role="tabpanel"
+              aria-labelledby={`uq-mobile-tab-${outputView}`}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              {output}
+            </div>
+          ) : (
+            output
+          )
+        ) : (
+          emptyState
+        )}
       </main>
       <StatusBar
         summary={hasData ? toolbarSummary : t("status.empty")}
@@ -601,10 +638,11 @@ export const LoadedWorkspaceShell = ({
         onSelectFailed={handleSelectFailed}
         maxDepth={fileOverview.structurePrecision === "exact" ? fileOverview.maxDepth : null}
         expandedNestedCount={recordWorkspace.model.active.expandedNestedCount}
-        sourceStatus={sourceFileStatus}
-        sourceBusy={sourceFileBusy}
-        sourceProgress={readingProgress}
+        sourceStatus={isCompact ? undefined : sourceFileStatus}
+        sourceBusy={isCompact ? false : sourceFileBusy}
+        sourceProgress={isCompact ? null : readingProgress}
         hasData={hasData}
+        hideOnCompact={!hasData || Boolean(agentSession)}
         onClear={() => onSourceChange("")}
         {...(changelogUrls ? { changelogUrls } : {})}
         {...(chromeWebStoreUrl ? { chromeWebStoreUrl } : {})}

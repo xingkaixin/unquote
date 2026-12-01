@@ -127,15 +127,25 @@ export const renderGuidePage = (slugInput: string, localeInput: string = "en") =
     <html lang={locale} data-guide={slug} data-guide-locale={locale}>
       <head>
         <meta charSet="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta
+          name="viewport"
+          content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+        />
         <title>{guide.title}</title>
         <meta name="description" content={guide.description} />
         <meta
           name="robots"
           content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
         />
-        <meta name="theme-color" content="#f4f5f6" />
+        <meta name="application-name" content="Unquote" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content="Unquote" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+        <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f5f6" />
+        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0f11" />
         <meta name="color-scheme" content="light dark" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
         <link rel="canonical" href={url} />
         {guideLocales.map((altLocale) => (
           <link
@@ -169,8 +179,11 @@ export const renderGuidePage = (slugInput: string, localeInput: string = "en") =
       </head>
       <body>
         <div id="root">
-          <main className="uq-shell">
-            <div className="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10">
+          <main className="uq-shell" data-flow-scroll="">
+            <div
+              data-bottom-inset=""
+              className="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10"
+            >
               <div className="my-auto flex w-full max-w-[660px] flex-col gap-6">
                 <header data-guide-header="true" className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">

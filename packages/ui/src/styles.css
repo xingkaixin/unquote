@@ -95,6 +95,11 @@
 }
 
 /* --- Base Styles --- */
+html {
+  background: var(--background);
+  -webkit-text-size-adjust: 100%;
+}
+
 html,
 body,
 #root {
@@ -151,11 +156,18 @@ mark {
 button,
 a,
 [role="button"] {
+  touch-action: manipulation;
   transition:
     color 150ms ease,
     background-color 150ms ease,
     border-color 150ms ease,
     box-shadow 150ms ease;
+}
+
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .uq-dropdown-popup {
@@ -235,6 +247,19 @@ a,
     min-width: 44px;
     min-height: 44px;
   }
+
+  .uq-source-pill {
+    min-height: 44px;
+  }
+}
+
+/* Prevent iOS Safari automatic page zoom when focusing <16px form fields. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 .uq-shell {
@@ -245,6 +270,157 @@ a,
   overflow: hidden;
   background: var(--background);
   color: var(--foreground);
+}
+
+/* Respect horizontal safe areas on notched/Dynamic Island phones in landscape. */
+.uq-safe-top {
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+.uq-safe-bottom {
+  height: auto;
+  min-height: 2rem;
+  padding-left: max(0.875rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.875rem, env(safe-area-inset-right, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+#main-content {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Shared floating-capsule sizing so bottom clearance, scroll-padding, and bar
+   geometry stay aligned across browser and standalone PWA display modes. */
+:root {
+  --uq-foot-gap: 12px;
+  --uq-foot-h: 56px;
+  --uq-foot-inset: calc(
+    var(--uq-foot-h) + var(--uq-foot-gap) * 2 + env(safe-area-inset-bottom, 0px)
+  );
+}
+
+/* Phone (<640px) flow-scroll, sticky safe-area header/footer, and bottom-bar clearance. */
+@media (max-width: 639px) {
+  .uq-shell[data-flow-scroll] {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .uq-import-empty {
+    overflow-y: visible;
+    padding: 1.5rem 1rem;
+  }
+
+  .uq-safe-top {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+  }
+
+  [data-bottom-inset] {
+    padding-bottom: var(--uq-foot-inset);
+  }
+
+  html:has(.uq-foot-bar),
+  [data-scroll-inset],
+  [data-bottom-inset] {
+    scroll-padding-bottom: var(--uq-foot-inset);
+  }
+
+  .uq-floating-bar {
+    bottom: var(--uq-foot-inset);
+  }
+}
+
+/* Floating bottom capsule bars: outer fixed host stays backgroundless so iOS 26+
+   Safari samples page content behind the toolbar instead of a flat grey strip. */
+.uq-foot-bar {
+  position: fixed;
+  left: max(var(--uq-foot-gap), env(safe-area-inset-left, 0px));
+  right: max(var(--uq-foot-gap), env(safe-area-inset-right, 0px));
+  bottom: calc(var(--uq-foot-gap) + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.uq-foot-capsule {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
+  width: 100%;
+  height: var(--uq-foot-h);
+  padding: 4px;
+  pointer-events: auto;
+  interpolate-size: allow-keywords;
+  transition:
+    width 280ms var(--ease-out),
+    height 280ms var(--ease-out);
+}
+
+.uq-foot-capsule::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-surface-100) 84%, transparent);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow:
+    0 0 0 0.5px var(--color-border-medium),
+    0 2px 8px -2px rgba(16, 20, 24, 0.16);
+}
+
+.uq-foot-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-width: 0;
+  border-radius: 999px;
+  text-decoration: none;
+}
+
+.uq-foot-capsule[data-folded] {
+  display: inline-flex;
+  width: auto;
+  min-width: 88px;
+  height: 40px;
+  gap: 8px;
+  padding: 0 14px;
+}
+
+.uq-foot-capsule[data-folded] [role="tab"]:not([data-active]),
+.uq-foot-capsule[data-folded] .uq-foot-hide {
+  display: none;
+}
+
+.uq-foot-capsule[data-folded] [role="tab"][data-active] {
+  flex-direction: row;
+  gap: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+@media (display-mode: standalone) {
+  :root {
+    --uq-foot-gap: 21px;
+    --uq-foot-h: 62px;
+  }
+
+  .uq-foot-capsule[data-folded] {
+    height: 44px;
+  }
 }
 
 @media (min-width: 1024px) {
@@ -307,7 +483,8 @@ a,
 
   .uq-motion-transform,
   .uq-motion-progress,
-  .uq-collapse {
+  .uq-collapse,
+  .uq-foot-capsule {
     transition-duration: 0s;
   }
 

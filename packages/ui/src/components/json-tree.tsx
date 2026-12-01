@@ -4,7 +4,7 @@ import CopyIcon from "@phosphor-icons/core/regular/copy.svg?react";
 import FileXIcon from "@phosphor-icons/core/regular/file-x.svg?react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { CSSProperties, KeyboardEvent } from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../i18n/context";
 import { preferredScrollBehavior } from "../lib/motion-preference";
 import { isPathWithin } from "../lib/path-codec";
@@ -33,6 +33,7 @@ interface JsonTreeProps {
   activeMatchPath: string | null;
   scrollIntent: ScrollIntent | null;
   selectedPath: string | null;
+  bottomBarInset?: boolean;
   actions: RecordViewActions;
 }
 
@@ -43,10 +44,16 @@ export const JsonTree = memo(function JsonTree({
   activeMatchPath,
   scrollIntent,
   selectedPath,
+  bottomBarInset = false,
   actions,
 }: JsonTreeProps) {
   const { t } = useTranslation();
-  const parentRef = useRef<HTMLDivElement>(null);
+  const parentRef = useRef<HTMLDivElement | null>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const assignScrollRef = useCallback((node: HTMLDivElement | null) => {
+    parentRef.current = node;
+    setScrollElement(node);
+  }, []);
   const rows = useMemo(
     () =>
       measurePerfFn("recordRows:build", () => buildRecordRows(record, expandedStringifiedPaths)),
@@ -86,6 +93,30 @@ export const JsonTree = memo(function JsonTree({
     return map;
   }, [searchMatches]);
 
+  const [scrollPaddingEnd, setScrollPaddingEnd] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!bottomBarInset || !scrollElement) {
+      setScrollPaddingEnd(0);
+      return;
+    }
+
+    const measure = () => {
+      if (scrollElement.clientHeight <= 0) {
+        setScrollPaddingEnd(0);
+        return;
+      }
+      const style = window.getComputedStyle(scrollElement);
+      const raw = parseFloat(style.scrollPaddingBottom) || 0;
+      setScrollPaddingEnd(Math.min(raw, Math.max(0, scrollElement.clientHeight - rowEstimateSize)));
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scrollElement);
+    return () => observer.disconnect();
+  }, [bottomBarInset, scrollElement]);
+
   const shouldVirtualize = displayRows.length > virtualizationRowThreshold;
   const getRowKey = useCallback((index: number) => displayRows[index]?.id ?? index, [displayRows]);
   const rowVirtualizer = useVirtualizer({
@@ -94,6 +125,7 @@ export const JsonTree = memo(function JsonTree({
     getItemKey: getRowKey,
     estimateSize: () => rowEstimateSize,
     overscan: 12,
+    scrollPaddingEnd,
     measureElement: (element) => element?.getBoundingClientRect().height ?? rowEstimateSize,
     enabled: shouldVirtualize,
   });
@@ -291,8 +323,9 @@ export const JsonTree = memo(function JsonTree({
 
   return (
     <div
-      ref={parentRef}
+      ref={assignScrollRef}
       data-tree-scroller
+      data-bottom-inset={bottomBarInset ? "" : undefined}
       className="group/tree min-h-0 flex-1 overflow-auto py-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
       role="tree"
       aria-label={record.summary}
