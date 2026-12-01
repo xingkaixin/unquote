@@ -1,11 +1,15 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { parseJsonlRecordLine } from "@unquote/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UnquoteApp } from "../src/app";
 import { AppHeader, type AppHeaderProps } from "../src/components/app-header";
+import { JsonTree } from "../src/components/json-tree";
 import { MobileBottomTabs } from "../src/components/mobile-bottom-tabs";
 import { TooltipProvider } from "../src/components/tooltip";
 import { WorkspaceColumns } from "../src/components/workspace-columns";
 import { I18nProvider } from "../src/i18n/context";
+import { sourceSamples } from "../src/lib/source-samples";
 
 afterEach(() => {
   cleanup();
@@ -354,5 +358,122 @@ describe("compact WorkspaceColumns", () => {
     expect(children[0]?.tagName).toBe("DETAILS");
     expect(children[1]?.tagName).toBe("DETAILS");
     expect(children[2]).toContainElement(screen.getByText("conversation-body"));
+  });
+});
+
+describe("virtualized JsonTree bottomBarInset clamping", () => {
+  it("clamps virtualizer scrollPaddingEnd to keep rows visible in a short 120px scroller", () => {
+    const entries = Object.fromEntries(Array.from({ length: 220 }, (_, i) => [`k${i}`, i]));
+    const record = parseJsonlRecordLine(JSON.stringify(entries), 1);
+    let scrollTop = 0;
+    const origGetComputedStyle = window.getComputedStyle;
+    const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el) => {
+      const style = origGetComputedStyle(el);
+      if (el instanceof HTMLElement && el.hasAttribute("data-tree-scroller")) {
+        // SAFETY: JsonTree reads only scrollPaddingBottom and paddingBottom from the computed style.
+        return {
+          ...style,
+          scrollPaddingBottom: "140px",
+          paddingBottom: "140px",
+        } as CSSStyleDeclaration;
+      }
+      return style;
+    });
+
+    const actions = {
+      togglePath: vi.fn(),
+      copyRecord: vi.fn(),
+      copyRawLine: vi.fn(),
+      copyError: vi.fn(),
+      selectNode: vi.fn(),
+      requestFullRecord: vi.fn(),
+    };
+
+    try {
+      const renderTree = (bottomBarInset: boolean) => (
+        <I18nProvider>
+          <JsonTree
+            record={record}
+            expandedStringifiedPaths={new Set()}
+            searchMatches={[]}
+            activeMatchPath={null}
+            scrollIntent={null}
+            selectedPath={null}
+            bottomBarInset={bottomBarInset}
+            actions={actions}
+          />
+        </I18nProvider>
+      );
+      const { rerender } = render(renderTree(true));
+
+      const scroller = document.querySelector<HTMLElement>("[data-tree-scroller]")!;
+      Object.defineProperties(scroller, {
+        clientHeight: { value: 120, configurable: true },
+        scrollTop: {
+          get: () => scrollTop,
+          set: (v: number) => {
+            scrollTop = v;
+          },
+          configurable: true,
+        },
+        scrollTo: {
+          value: ({ top }: { top?: number }) => {
+            if (typeof top === "number") scrollTop = top;
+          },
+          configurable: true,
+        },
+      });
+      // Trigger layout re-measure now that clientHeight is 120px.
+      rerender(renderTree(false));
+      rerender(renderTree(true));
+
+      fireEvent.keyDown(scroller, { key: "Home" });
+      expect(scrollTop).toBe(0);
+      fireEvent.keyDown(scroller, { key: "ArrowDown" });
+      expect(scrollTop).toBeLessThanOrEqual(24);
+    } finally {
+      styleSpy.mockRestore();
+    }
+  });
+});
+
+describe("compact UnquoteApp integration", () => {
+  it("mounts MobileBottomTabs before its labelled tabpanel on compact viewports", async () => {
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(max-width: 639px)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      render(
+        <I18nProvider>
+          <UnquoteApp initialInput={sourceSamples.codexRolloutJsonl.source} />
+        </I18nProvider>,
+      );
+
+      const tablist = await screen.findByRole("tablist", { name: "Views" });
+      const tabpanel = await screen.findByRole("tabpanel", { name: "Agent" });
+      expect(tablist.compareDocumentPosition(tabpanel) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
+        0,
+      );
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "Agent" })).toHaveAttribute(
+          "aria-controls",
+          tabpanel.id,
+        ),
+      );
+    } finally {
+      Object.defineProperty(window, "matchMedia", { writable: true, value: origMatchMedia });
+    }
   });
 });

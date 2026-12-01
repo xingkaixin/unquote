@@ -446,9 +446,9 @@ export const UnquoteApp = ({
         onSelectFailed={noop}
         maxDepth={null}
         expandedNestedCount={0}
-        sourceStatus={sourceFileStatus}
-        sourceBusy={Boolean(readingFile)}
-        sourceProgress={readingProgress}
+        sourceStatus={isCompact ? undefined : sourceFileStatus}
+        sourceBusy={isCompact ? false : Boolean(readingFile)}
+        sourceProgress={isCompact ? null : readingProgress}
         hasData={hasData}
         hideOnCompact={!hasData}
         onClear={() => {

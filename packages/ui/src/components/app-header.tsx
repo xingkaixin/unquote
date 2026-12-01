@@ -269,7 +269,7 @@ export const AppHeader = ({
           aria-live="polite"
           className={
             sourceBusy && sourceStatus
-              ? "flex w-full items-center gap-2 font-mono text-[10.5px] text-text-tertiary"
+              ? "flex w-full items-center gap-2 font-mono text-[10.5px] text-text-secondary"
               : "sr-only"
           }
         >

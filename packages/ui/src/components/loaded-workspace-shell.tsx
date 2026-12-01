@@ -638,9 +638,9 @@ export const LoadedWorkspaceShell = ({
         onSelectFailed={handleSelectFailed}
         maxDepth={fileOverview.structurePrecision === "exact" ? fileOverview.maxDepth : null}
         expandedNestedCount={recordWorkspace.model.active.expandedNestedCount}
-        sourceStatus={sourceFileStatus}
-        sourceBusy={sourceFileBusy}
-        sourceProgress={readingProgress}
+        sourceStatus={isCompact ? undefined : sourceFileStatus}
+        sourceBusy={isCompact ? false : sourceFileBusy}
+        sourceProgress={isCompact ? null : readingProgress}
         hasData={hasData}
         hideOnCompact={!hasData || Boolean(agentSession)}
         onClear={() => onSourceChange("")}
