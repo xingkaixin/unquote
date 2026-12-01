@@ -139,7 +139,7 @@ export const AppHeader = ({
           {enabled ? (
             <button
               type="button"
-              className="flex h-7 min-w-0 flex-1 items-center gap-2 whitespace-nowrap rounded-md border border-border-medium bg-surface-50 px-2.5 text-text-secondary hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="uq-source-pill flex h-7 min-w-0 flex-1 items-center gap-2 whitespace-nowrap rounded-md border border-border-medium bg-surface-50 px-2.5 text-text-secondary hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               onClick={onOpenImport}
               aria-label={`${sourceLabel} ${t("source.change")}`}
             >

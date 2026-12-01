@@ -247,6 +247,10 @@ button,
     min-width: 44px;
     min-height: 44px;
   }
+
+  .uq-source-pill {
+    min-height: 44px;
+  }
 }
 
 /* Prevent iOS Safari automatic page zoom when focusing <16px form fields. */
@@ -363,12 +367,12 @@ button,
   padding: 0 14px;
 }
 
-.uq-foot-capsule[data-folded] .uq-foot-item:not([data-active]),
+.uq-foot-capsule[data-folded] [role="tab"]:not([data-active]),
 .uq-foot-capsule[data-folded] .uq-foot-hide {
   display: none;
 }
 
-.uq-foot-capsule[data-folded] .uq-foot-item[data-active] {
+.uq-foot-capsule[data-folded] [role="tab"][data-active] {
   flex-direction: row;
   gap: 6px;
   background: transparent;
