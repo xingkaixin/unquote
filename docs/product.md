@@ -47,7 +47,7 @@ JSONL 行和 SSE 事件的逐条 Record 语义，并为可识别的 Agent 会话
 5. **Agent 语义**：对已识别的 Agent 日志提供对话、时间线和轨迹视图，并且始终可以回到产生
    该内容的原始 Record。
 6. **本地排障**：在不离开本地的前提下完成定位、筛选、结构比较、字段统计和脱敏片段导出。
-7. **多渠道一致**：Web、Chrome / Edge 扩展和 Safari 扩展共享同一套解析与 UI。
+7. **多渠道一致**：Web 与 Chrome / Edge 扩展共享同一套解析与 UI。
 
 ## 非目标
 
@@ -62,7 +62,6 @@ JSONL 行和 SSE 事件的逐条 Record 语义，并为可识别的 Agent 会话
   transcript）。未识别的内容按普通 JSONL 浏览。
 - **不提供公共库**：`@unquote/core` 是仓库内部包，不发布到 registry（见
   `docs/core-distribution.md`）。
-- **Safari 不在常规范围内**：Safari 渠道为实验性，常规开发和验证不覆盖它。
 
 ## 产品原则
 

@@ -12,7 +12,6 @@
 apps/web ───────┐
                 ├──→ packages/ui ──→ packages/core
 apps/extension ─┘
-apps/safari ──→ apps/extension 的 Safari 构建产物
 ```
 
 - `packages/core`：无框架的 TypeScript 解析库。不依赖 React、DOM 或任何 UI 行为。
@@ -148,5 +147,3 @@ Record rail、Agent timeline、Agent conversation、Trajectory ledger 和 JSON t
   Cloudflare Workers Static Assets。访问统计只使用 Umami，不采集用户内容。
 - **浏览器扩展（`apps/extension`）**：WXT 管理 Manifest V3。background 负责右键菜单、快捷键、
   工具栏按钮和选区交接；options 页面复用 `UnquoteApp`。Chrome 和 Edge 共用同一构建。
-- **Safari（`apps/safari`）**：macOS 宿主应用，分发扩展的 Safari 构建。实验渠道，见
-  `apps/safari/AGENTS.md`。
