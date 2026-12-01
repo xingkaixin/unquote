@@ -25,6 +25,7 @@ describe("product updates page", () => {
     const document = documents[locale];
 
     expect(document.documentElement.lang).toBe(locale);
+    expect(document.querySelector('script[src="/src/static-theme.ts"]')).not.toBeNull();
     expect(document.querySelector("h1")?.textContent).toBe(expectedHeadings[locale]);
     expect(document.querySelectorAll("article.release").length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain("@unquote/core");

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import BracketsCurlyIcon from "@phosphor-icons/core/regular/brackets-curly.svg?react";
 import ChatsCircleIcon from "@phosphor-icons/core/regular/chats-circle.svg?react";
 import PathIcon from "@phosphor-icons/core/regular/path.svg?react";
@@ -28,6 +28,8 @@ const scrollActiveViewToTop = () => {
 
 export const MobileBottomTabs = ({ value, jsonLabel, onChange }: MobileBottomTabsProps) => {
   const { t } = useTranslation();
+  const listRef = useRef<HTMLElement>(null);
+  const [focusedTab, setFocusedTab] = useState<OutputView | undefined>(undefined);
   const { folded, unfold, focusHandlers } = useScrollFold({
     enabled: true,
     containerSelector: "#main-content",
@@ -48,13 +50,56 @@ export const MobileBottomTabs = ({ value, jsonLabel, onChange }: MobileBottomTab
     { id: "json", label: jsonLabel, Icon: BracketsCurlyIcon, translate: "no" },
   ];
 
+  const tabbableId = focusedTab ?? value;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const list = listRef.current;
+    if (!list) {
+      return;
+    }
+    const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const currentIndex = buttons.findIndex((button) => button === document.activeElement);
+    if (currentIndex === -1) {
+      return;
+    }
+
+    let nextIndex = -1;
+    if (event.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % buttons.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = buttons.length - 1;
+    }
+
+    if (nextIndex !== -1) {
+      event.preventDefault();
+      unfold();
+      const nextTab = tabs[nextIndex]?.id;
+      if (nextTab) {
+        setFocusedTab(nextTab);
+      }
+      buttons[nextIndex]?.focus();
+    }
+  };
+
   return (
     <div className="uq-foot-bar sm:hidden" {...focusHandlers}>
       <nav
+        ref={listRef}
         role="tablist"
         aria-label={t("app.views")}
         data-folded={folded ? "" : undefined}
         className="uq-foot-capsule"
+        onKeyDown={handleKeyDown}
+        onBlur={(event) => {
+          const next = event.relatedTarget;
+          if (!(next instanceof Node) || !listRef.current?.contains(next)) {
+            setFocusedTab(undefined);
+          }
+        }}
       >
         {tabs.map(({ id, label, Icon, translate }) => {
           const active = value === id;
@@ -64,12 +109,15 @@ export const MobileBottomTabs = ({ value, jsonLabel, onChange }: MobileBottomTab
               type="button"
               role="tab"
               aria-selected={active}
+              aria-controls="main-content"
+              tabIndex={tabbableId === id ? 0 : -1}
               data-active={active ? "" : undefined}
               data-output-tab={id}
               translate={translate}
               className={`uq-foot-item flex-col gap-0.5 px-2 font-mono text-[10.5px] uppercase tracking-[var(--tracking-tag)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                 active ? "bg-accent text-white" : "text-text-secondary"
               }`}
+              onFocus={() => setFocusedTab(id)}
               onClick={() => {
                 if (folded) {
                   unfold();
@@ -79,6 +127,7 @@ export const MobileBottomTabs = ({ value, jsonLabel, onChange }: MobileBottomTab
                   scrollActiveViewToTop();
                   return;
                 }
+                setFocusedTab(undefined);
                 onChange(id);
               }}
             >

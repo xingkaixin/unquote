@@ -61,9 +61,10 @@ describe("compact AppHeader", () => {
     expect(screen.getByRole("button", { name: "More actions" })).toBeInTheDocument();
   });
 
-  it("expands search on toggle and exposes Clear in the More menu when loaded", async () => {
+  it("expands search on toggle and exposes command palette and Clear when loaded", async () => {
     const user = userEvent.setup();
     const onClear = vi.fn();
+    const onOpenCommandPalette = vi.fn();
     render(
       <I18nProvider>
         <TooltipProvider>
@@ -73,6 +74,7 @@ describe("compact AppHeader", () => {
               sourceName: "session.jsonl",
               outputView: "agent",
               onClear,
+              onOpenCommandPalette,
             })}
           />
         </TooltipProvider>
@@ -87,6 +89,13 @@ describe("compact AppHeader", () => {
     await user.click(searchToggle);
     expect(searchToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("textbox", { name: "Search or jump" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Commands" }));
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Open command panel" }));
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: "Clear" }));
@@ -173,10 +182,11 @@ describe("MobileBottomTabs scroll folding", () => {
     scrollByTo(120);
     expect(tablist).toHaveAttribute("data-folded", "");
 
-    // Tapping an item while folded only unfolds without navigating.
+    // Tapping an item while folded only unfolds without navigating or scrolling to top.
     await user.click(screen.getByRole("tab", { name: "Agent" }));
     expect(tablist).not.toHaveAttribute("data-folded");
     expect(onChange).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
 
     // Tapping the active tab while unfolded scrolls the active pane back to top.
     await user.click(screen.getByRole("tab", { name: "Agent" }));
@@ -185,6 +195,42 @@ describe("MobileBottomTabs scroll folding", () => {
     // Tapping another tab switches views.
     await user.click(screen.getByRole("tab", { name: "Trajectory" }));
     expect(onChange).toHaveBeenCalledWith("trajectory");
+  });
+
+  it("accumulates slow incremental scroll steps past the threshold to fold", () => {
+    const { scrollByTo } = setupScrollable();
+    const tablist = screen.getByRole("tablist", { name: "Views" });
+
+    scrollByTo(40);
+    for (let pos = 44; pos <= 200; pos += 4) {
+      scrollByTo(pos);
+    }
+    expect(tablist).toHaveAttribute("data-folded", "");
+  });
+
+  it("supports roving tabindex, arrow keys, Home/End, and aria-controls", async () => {
+    const user = userEvent.setup();
+    setupScrollable();
+    const agent = screen.getByRole("tab", { name: "Agent" });
+    const trajectory = screen.getByRole("tab", { name: "Trajectory" });
+    const jsonl = screen.getByRole("tab", { name: "JSONL" });
+
+    expect(agent).toHaveAttribute("tabindex", "0");
+    expect(agent).toHaveAttribute("aria-controls", "main-content");
+    expect(trajectory).toHaveAttribute("tabindex", "-1");
+    expect(jsonl).toHaveAttribute("tabindex", "-1");
+
+    agent.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(trajectory).toHaveFocus();
+    expect(trajectory).toHaveAttribute("tabindex", "0");
+
+    await user.keyboard("{End}");
+    expect(jsonl).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(agent).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(jsonl).toHaveFocus();
   });
 
   it("unfolds when scrolling back near the top", () => {

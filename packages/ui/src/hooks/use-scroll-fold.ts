@@ -32,14 +32,22 @@ const readScrollMetrics = (target: EventTarget | null) => {
   return null;
 };
 
+interface ScrollState {
+  lastTop: number;
+  anchorTop: number;
+  dir: 1 | -1 | 0;
+}
+
 export const useScrollFold = ({ enabled, containerSelector }: UseScrollFoldOptions) => {
   const [folded, setFolded] = useState(false);
   const foldedRef = useRef(false);
   const focusWithinRef = useRef(false);
+  const pointerActivatingRef = useRef(false);
+  const pointerResetTimerRef = useRef<number | null>(null);
   const lockTimerRef = useRef<number | null>(null);
   const lockedRef = useRef(false);
   const queuedRef = useRef<boolean | null>(null);
-  const lastTopByTargetRef = useRef(new WeakMap<EventTarget, number>());
+  const scrollStateByTargetRef = useRef(new WeakMap<EventTarget, ScrollState>());
 
   const commitFold = useCallback((next: boolean) => {
     if (foldedRef.current === next) {
@@ -118,43 +126,99 @@ export const useScrollFold = ({ enabled, containerSelector }: UseScrollFoldOptio
       if (!metrics || metrics.max <= 0) {
         return;
       }
-      const prev = lastTopByTargetRef.current.get(target);
-      lastTopByTargetRef.current.set(target, metrics.top);
-      if (prev === undefined) {
+      const state = scrollStateByTargetRef.current.get(target);
+      if (!state) {
+        scrollStateByTargetRef.current.set(target, {
+          lastTop: metrics.top,
+          anchorTop: metrics.top,
+          dir: 0,
+        });
         return;
       }
 
       // Ignore overscroll bounce past top/bottom and programmatic >1-screen jumps.
       if (metrics.top < 0 || metrics.top > metrics.max) {
+        state.lastTop = metrics.top;
+        state.anchorTop = metrics.top;
+        state.dir = 0;
         return;
       }
-      const delta = metrics.top - prev;
+      const delta = metrics.top - state.lastTop;
+      if (delta === 0) {
+        return;
+      }
       if (Math.abs(delta) > metrics.viewport) {
+        state.lastTop = metrics.top;
+        state.anchorTop = metrics.top;
+        state.dir = 0;
         return;
       }
 
+      const nextDir: 1 | -1 = delta > 0 ? 1 : -1;
+      if (state.dir !== nextDir) {
+        state.anchorTop = state.lastTop;
+        state.dir = nextDir;
+      }
+      state.lastTop = metrics.top;
+
+      const travel = metrics.top - state.anchorTop;
       if (metrics.top <= NEAR_TOP_THRESHOLD) {
         requestFold(false);
-      } else if (delta >= SCROLL_DELTA_THRESHOLD) {
+        state.anchorTop = metrics.top;
+      } else if (travel >= SCROLL_DELTA_THRESHOLD) {
         requestFold(true);
-      } else if (delta <= -SCROLL_DELTA_THRESHOLD) {
+        state.anchorTop = metrics.top;
+      } else if (travel <= -SCROLL_DELTA_THRESHOLD) {
         requestFold(false);
+        state.anchorTop = metrics.top;
       }
+    };
+
+    const resetPointerFlag = () => {
+      if (!pointerActivatingRef.current) {
+        return;
+      }
+      if (pointerResetTimerRef.current !== null) {
+        window.clearTimeout(pointerResetTimerRef.current);
+      }
+      pointerResetTimerRef.current = window.setTimeout(() => {
+        pointerResetTimerRef.current = null;
+        pointerActivatingRef.current = false;
+      }, 0);
     };
 
     const capture = Boolean(containerSelector);
     host.addEventListener("scroll", onScroll, { passive: true, capture });
+    window.addEventListener("pointerup", resetPointerFlag, { passive: true });
+    window.addEventListener("pointercancel", resetPointerFlag, { passive: true });
     return () => {
       host.removeEventListener("scroll", onScroll, capture);
+      window.removeEventListener("pointerup", resetPointerFlag);
+      window.removeEventListener("pointercancel", resetPointerFlag);
       if (lockTimerRef.current !== null) {
         window.clearTimeout(lockTimerRef.current);
         lockTimerRef.current = null;
         lockedRef.current = false;
       }
+      if (pointerResetTimerRef.current !== null) {
+        window.clearTimeout(pointerResetTimerRef.current);
+        pointerResetTimerRef.current = null;
+      }
+      pointerActivatingRef.current = false;
     };
   }, [containerSelector, enabled, requestFold, unfold]);
 
+  // Pointer presses fire focus before click; deferring pointer-triggered unfold
+  // to click lets the first tap on a folded bar unfold without navigating.
+  const onPointerDownCapture = useCallback(() => {
+    pointerActivatingRef.current = true;
+    focusWithinRef.current = false;
+  }, []);
+
   const onFocusCapture = useCallback(() => {
+    if (pointerActivatingRef.current) {
+      return;
+    }
     focusWithinRef.current = true;
     unfold();
   }, [unfold]);
@@ -169,6 +233,6 @@ export const useScrollFold = ({ enabled, containerSelector }: UseScrollFoldOptio
   return {
     folded,
     unfold,
-    focusHandlers: { onFocusCapture, onBlurCapture },
+    focusHandlers: { onPointerDownCapture, onFocusCapture, onBlurCapture },
   };
 };

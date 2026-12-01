@@ -25,6 +25,7 @@ export const applyThemePreference = (theme: Theme, systemIsDark?: boolean) => {
   const isDark = theme === "dark" || (theme === "system" && systemIsDark === true);
   const colorScheme = isDark ? "dark" : "light";
   document.documentElement.classList.toggle("dark", isDark);
+  document.documentElement.dataset.theme = colorScheme;
   document.documentElement.style.colorScheme = colorScheme;
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     if (theme === "system") {

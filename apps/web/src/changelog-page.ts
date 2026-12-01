@@ -764,6 +764,7 @@ export const renderChangelogPage = (locale: Locale) => {
     ${renderAlternateLinks()}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/src/changelog.css" />
+    <script type="module" src="/src/static-theme.ts"></script>
     <meta property="og:type" content="website" />
     <meta property="og:url" content="${canonicalUrl}" />
     <meta property="og:site_name" content="Unquote" />

@@ -160,8 +160,10 @@ describe("useThemePreference", () => {
     expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
     act(() => result.current.setTheme("dark"));
     expect(metas()).toEqual(["#0d0f11", "#0d0f11"]);
+    expect(document.documentElement.dataset.theme).toBe("dark");
     act(() => result.current.setTheme("light"));
     expect(metas()).toEqual(["#f4f5f6", "#f4f5f6"]);
+    expect(document.documentElement.dataset.theme).toBe("light");
     act(() => result.current.setTheme("system"));
     expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
   });

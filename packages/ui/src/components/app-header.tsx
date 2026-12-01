@@ -5,6 +5,7 @@ import DownloadSimpleIcon from "@phosphor-icons/core/regular/download-simple.svg
 import DotsThreeIcon from "@phosphor-icons/core/regular/dots-three.svg?react";
 import ListBulletsIcon from "@phosphor-icons/core/regular/list-bullets.svg?react";
 import MagnifyingGlassIcon from "@phosphor-icons/core/regular/magnifying-glass.svg?react";
+import SlidersHorizontalIcon from "@phosphor-icons/core/regular/sliders-horizontal.svg?react";
 import XIcon from "@phosphor-icons/core/regular/x.svg?react";
 import { useTranslation } from "../i18n/context";
 import { isOutputView, type OutputView } from "../lib/output-view";
@@ -200,9 +201,14 @@ export const AppHeader = ({
             />
             <DropdownMenuContent align="end">
               {enabled ? (
-                <DropdownMenuItem disabled={tableDisabled} onClick={onOpenTable}>
-                  {t("table.title")}
-                </DropdownMenuItem>
+                <>
+                  <DropdownMenuItem disabled={actionsDisabled} onClick={onOpenCommandPalette}>
+                    {t("command.open")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={tableDisabled} onClick={onOpenTable}>
+                    {t("table.title")}
+                  </DropdownMenuItem>
+                </>
               ) : null}
               {onOpenDiff ? (
                 <DropdownMenuItem onClick={onOpenDiff}>{t("diff.title")}</DropdownMenuItem>
@@ -224,6 +230,17 @@ export const AppHeader = ({
             className="flex w-full items-center gap-1.5 rounded-md border border-border-medium bg-surface-50 px-2.5"
           >
             <SearchField {...search} />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="uq-icon-button shrink-0"
+              disabled={!enabled || actionsDisabled}
+              aria-label={t("command.openShort")}
+              onClick={onOpenCommandPalette}
+            >
+              <SlidersHorizontalIcon className="size-3.5" aria-hidden="true" />
+            </Button>
           </div>
         ) : null}
       </header>
