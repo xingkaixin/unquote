@@ -20,4 +20,10 @@ describe("styles.css cascade", () => {
   it("layers the shared 11px control size so call sites can override it", () => {
     expect(css).toMatch(/@layer components \{\s*\.uq-text-11 \{/);
   });
+
+  it("prevents iOS input zoom on coarse pointers without breaking desktop sizing", () => {
+    expect(css).toMatch(
+      /@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*input,\s*textarea,\s*select\s*\{[\s\S]*font-size:\s*16px/,
+    );
+  });
 });

@@ -89,7 +89,7 @@ describe("CommandPalette", () => {
 
     await user.type(commandFilter, "errors");
     const errorOption = screen.getByRole("option", { name: "Errors" });
-    fireEvent.mouseEnter(errorOption);
+    fireEvent.pointerEnter(errorOption, { pointerType: "mouse" });
     expect(errorOption).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(input, { key: "Enter" });
 

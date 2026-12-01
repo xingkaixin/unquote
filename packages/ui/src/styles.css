@@ -95,6 +95,11 @@
 }
 
 /* --- Base Styles --- */
+html {
+  background: var(--background);
+  -webkit-text-size-adjust: 100%;
+}
+
 html,
 body,
 #root {
@@ -151,11 +156,18 @@ mark {
 button,
 a,
 [role="button"] {
+  touch-action: manipulation;
   transition:
     color 150ms ease,
     background-color 150ms ease,
     border-color 150ms ease,
     box-shadow 150ms ease;
+}
+
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .uq-dropdown-popup {
@@ -237,6 +249,15 @@ a,
   }
 }
 
+/* Prevent iOS Safari automatic page zoom when focusing <16px form fields. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
 .uq-shell {
   display: flex;
   flex-direction: column;
@@ -245,6 +266,21 @@ a,
   overflow: hidden;
   background: var(--background);
   color: var(--foreground);
+}
+
+/* Extend top header background behind iOS status bar when viewport-fit=cover is active. */
+.uq-safe-top {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+/* Allow phone empty/guide pages to scroll with the document so iOS Safari's
+   bottom toolbar collapses naturally and content shows through behind it. */
+@media (max-width: 639px) {
+  .uq-shell[data-flow-scroll] {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
 }
 
 @media (min-width: 1024px) {

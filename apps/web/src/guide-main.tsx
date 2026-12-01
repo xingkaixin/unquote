@@ -73,7 +73,7 @@ interface GuideWelcomeProps {
 }
 
 const GuideWelcome = ({ controls, trySampleLabel, onTrySample }: GuideWelcomeProps) => (
-  <div className="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10">
+  <div className="uq-import-empty flex min-h-0 flex-1 justify-center px-4 pb-24 pt-6 sm:overflow-y-auto sm:px-6 sm:py-10">
     <div className="my-auto flex w-full max-w-[660px] flex-col gap-6">
       <AdoptedSlot node={adoptedHeader} />
       <div className="flex flex-col gap-2">

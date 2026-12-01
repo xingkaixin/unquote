@@ -13,6 +13,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type HTMLAttributes,
+  type PointerEvent,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -180,8 +181,16 @@ export const TooltipTrigger = ({ render, children, ...props }: TooltipTriggerPro
   const ctx = useContext(TooltipContext);
 
   const triggerHandlers = {
-    onMouseEnter: () => ctx?.openWithDelay(),
-    onMouseLeave: () => ctx?.closeWithDelay(),
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse") {
+        ctx?.openWithDelay();
+      }
+    },
+    onPointerLeave: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse") {
+        ctx?.closeWithDelay();
+      }
+    },
     onFocus: () => ctx?.openImmediately(),
     onBlur: () => ctx?.closeImmediately(),
     onPointerDown: () => ctx?.closeImmediately(),
@@ -199,13 +208,13 @@ export const TooltipTrigger = ({ render, children, ...props }: TooltipTriggerPro
         }
         assignRef(existingProps.ref, node);
       },
-      onMouseEnter: (event) => {
-        existingProps.onMouseEnter?.(event);
-        triggerHandlers.onMouseEnter();
+      onPointerEnter: (event) => {
+        existingProps.onPointerEnter?.(event);
+        triggerHandlers.onPointerEnter(event);
       },
-      onMouseLeave: (event) => {
-        existingProps.onMouseLeave?.(event);
-        triggerHandlers.onMouseLeave();
+      onPointerLeave: (event) => {
+        existingProps.onPointerLeave?.(event);
+        triggerHandlers.onPointerLeave(event);
       },
       onFocus: (event) => {
         existingProps.onFocus?.(event);
@@ -232,13 +241,13 @@ export const TooltipTrigger = ({ render, children, ...props }: TooltipTriggerPro
       }}
       aria-describedby={ctx?.open ? ctx.contentId : undefined}
       {...props}
-      onMouseEnter={(event) => {
-        props.onMouseEnter?.(event);
-        triggerHandlers.onMouseEnter();
+      onPointerEnter={(event) => {
+        props.onPointerEnter?.(event);
+        triggerHandlers.onPointerEnter(event);
       }}
-      onMouseLeave={(event) => {
-        props.onMouseLeave?.(event);
-        triggerHandlers.onMouseLeave();
+      onPointerLeave={(event) => {
+        props.onPointerLeave?.(event);
+        triggerHandlers.onPointerLeave(event);
       }}
       onFocus={(event) => {
         props.onFocus?.(event);

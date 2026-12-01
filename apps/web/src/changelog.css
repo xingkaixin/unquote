@@ -154,13 +154,15 @@
   text-decoration: none;
 }
 
-.language-links a:hover,
 .language-links a[aria-current="page"] {
   color: var(--accent);
+  font-weight: 600;
 }
 
-.language-links a[aria-current="page"] {
-  font-weight: 600;
+@media (hover: hover) {
+  .language-links a:hover {
+    color: var(--accent);
+  }
 }
 
 @media (max-width: 760px) {

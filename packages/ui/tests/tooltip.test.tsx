@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   Tooltip,
@@ -36,5 +36,23 @@ describe("TooltipContent", () => {
 
     const content = await screen.findByText("Helpful text");
     expect(content.parentElement).toHaveStyle({ transform: "translate(0px, -12px)" });
+  });
+
+  it("ignores touch pointer enter while opening on mouse pointer enter", () => {
+    render(
+      <TooltipProvider delay={0} closeDelay={0}>
+        <Tooltip>
+          <TooltipTrigger>Trigger</TooltipTrigger>
+          <TooltipContent>Touch-safe tip</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Trigger" });
+    fireEvent.pointerEnter(trigger, { pointerType: "touch" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Touch-safe tip");
   });
 });
