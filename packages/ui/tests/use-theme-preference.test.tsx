@@ -146,4 +146,23 @@ describe("useThemePreference", () => {
     unmount();
     expect(vi.mocked(mediaQuery.removeEventListener)).toHaveBeenCalledWith("change", listener);
   });
+
+  it("syncs media-scoped theme-color tags for explicit overrides and system mode", () => {
+    document.head.innerHTML =
+      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f5f6" />' +
+      '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0f11" />';
+    const { result } = renderHook(() => useThemePreference());
+    const metas = () =>
+      Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')).map(
+        (m) => m.content,
+      );
+
+    expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
+    act(() => result.current.setTheme("dark"));
+    expect(metas()).toEqual(["#0d0f11", "#0d0f11"]);
+    act(() => result.current.setTheme("light"));
+    expect(metas()).toEqual(["#f4f5f6", "#f4f5f6"]);
+    act(() => result.current.setTheme("system"));
+    expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
+  });
 });

@@ -26,9 +26,20 @@ export const applyThemePreference = (theme: Theme, systemIsDark?: boolean) => {
   const colorScheme = isDark ? "dark" : "light";
   document.documentElement.classList.toggle("dark", isDark);
   document.documentElement.style.colorScheme = colorScheme;
-  document
-    .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-    ?.setAttribute("content", themeColors[colorScheme]);
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    if (theme === "system") {
+      const media = meta.getAttribute("media") ?? "";
+      if (media.includes("dark")) {
+        meta.content = themeColors.dark;
+        continue;
+      }
+      if (media.includes("light")) {
+        meta.content = themeColors.light;
+        continue;
+      }
+    }
+    meta.content = themeColors[colorScheme];
+  }
 };
 
 export const initializeThemePreference = () => {

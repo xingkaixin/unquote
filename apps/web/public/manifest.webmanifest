@@ -1,0 +1,55 @@
+{
+  "id": "/",
+  "name": "Unquote — JSON, JSONL & SSE Viewer",
+  "short_name": "Unquote",
+  "description": "Local JSON, JSONL, and SSE viewer that recursively expands escaped JSON strings and inspects Codex and Claude Code logs in your browser.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f5f6",
+  "theme_color": "#f4f5f6",
+  "launch_handler": {
+    "client_mode": ["navigate-existing", "auto"]
+  },
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "JSONL Viewer Guide",
+      "short_name": "JSONL",
+      "url": "/jsonl-viewer/",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Agent Log Viewer",
+      "short_name": "Agent Logs",
+      "url": "/agent-log-viewer/",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Product Updates",
+      "short_name": "Updates",
+      "url": "/changelog/",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}
