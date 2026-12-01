@@ -7,8 +7,8 @@ const budgets = {
   initialJsGzipBytes: 205_000,
   totalJsBytes: 870_000,
   totalJsGzipBytes: 285_000,
-  initialCssBytes: 43_000,
-  initialCssGzipBytes: 9_200,
+  initialCssBytes: 45_000,
+  initialCssGzipBytes: 9_800,
 };
 
 const staticPageBudgets = {

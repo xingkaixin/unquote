@@ -122,8 +122,8 @@ modules without changing the amount of JavaScript loaded by either surface.
 | Initial JavaScript gzip | 205,000 bytes |
 | Total UI JavaScript | 870,000 bytes |
 | Total UI JavaScript gzip | 285,000 bytes |
-| Initial CSS | 43,000 bytes |
-| Initial CSS gzip | 9,200 bytes |
+| Initial CSS | 45,000 bytes |
+| Initial CSS gzip | 9,800 bytes |
 
 ## Baseline
 
@@ -338,7 +338,7 @@ Static changelogs import base chrome from `apps/web/src/static-page.css`.
 Interactive topic landing pages share the application stylesheet and adopt
 their build-time pre-rendered prose from the DOM instead of bundling localized
 guide copy into client JavaScript. The font declarations count toward the local
-CSS budgets; ceilings remain 43,000 bytes / 9,200 bytes gzip for the
+CSS budgets; ceilings remain 45,000 bytes / 9,800 bytes gzip for the
 application surfaces and interactive landing pages, and 10,000 bytes / 3,000
 bytes gzip for each static changelog page.
 
