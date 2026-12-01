@@ -362,23 +362,58 @@ describe("compact WorkspaceColumns", () => {
 });
 
 describe("virtualized JsonTree bottomBarInset clamping", () => {
-  it("clamps virtualizer scrollPaddingEnd to keep rows visible in a short 120px scroller", () => {
+  it("rebinds and clamps virtualizer scrollPaddingEnd across scroller remounts in a 120px viewport", () => {
     const entries = Object.fromEntries(Array.from({ length: 220 }, (_, i) => [`k${i}`, i]));
     const record = parseJsonlRecordLine(JSON.stringify(entries), 1);
+    const errorRecord = parseJsonlRecordLine("{broken", 2);
     let scrollTop = 0;
     const origGetComputedStyle = window.getComputedStyle;
     const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el) => {
       const style = origGetComputedStyle(el);
       if (el instanceof HTMLElement && el.hasAttribute("data-tree-scroller")) {
-        // SAFETY: JsonTree reads only scrollPaddingBottom and paddingBottom from the computed style.
-        return {
-          ...style,
-          scrollPaddingBottom: "140px",
-          paddingBottom: "140px",
-        } as CSSStyleDeclaration;
+        // SAFETY: JsonTree reads only scrollPaddingBottom from the computed style.
+        return { ...style, scrollPaddingBottom: "140px" } as CSSStyleDeclaration;
       }
       return style;
     });
+    const clientHeightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(120);
+    const scrollHeightSpy = vi
+      .spyOn(Element.prototype, "scrollHeight", "get")
+      .mockReturnValue(6000);
+    const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 390,
+      height: 24,
+      top: 0,
+      left: 0,
+      right: 390,
+      bottom: 24,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+    const scrollTopDesc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    const origScrollTo = Element.prototype.scrollTo;
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      configurable: true,
+      get() {
+        return this instanceof HTMLElement && this.hasAttribute("data-tree-scroller")
+          ? scrollTop
+          : 0;
+      },
+      set(v: number) {
+        if (this instanceof HTMLElement && this.hasAttribute("data-tree-scroller")) {
+          scrollTop = v;
+        }
+      },
+    });
+    Element.prototype.scrollTo = function (arg?: ScrollToOptions | number, y?: number) {
+      if (this instanceof HTMLElement && this.hasAttribute("data-tree-scroller")) {
+        const top = typeof arg === "number" ? y : arg?.top;
+        if (typeof top === "number") {
+          scrollTop = Math.max(0, Math.min(6000 - 120, top));
+        }
+      }
+    };
 
     const actions = {
       togglePath: vi.fn(),
@@ -390,49 +425,39 @@ describe("virtualized JsonTree bottomBarInset clamping", () => {
     };
 
     try {
-      const renderTree = (bottomBarInset: boolean) => (
+      const renderTree = (activeRecord: typeof record) => (
         <I18nProvider>
           <JsonTree
-            record={record}
+            record={activeRecord}
             expandedStringifiedPaths={new Set()}
             searchMatches={[]}
             activeMatchPath={null}
             scrollIntent={null}
             selectedPath={null}
-            bottomBarInset={bottomBarInset}
+            bottomBarInset
             actions={actions}
           />
         </I18nProvider>
       );
-      const { rerender } = render(renderTree(true));
-
+      // Start on an error record (no scroller mounted), then switch to a valid record
+      // while bottomBarInset stays true so remount rebinding is exercised directly.
+      const { rerender } = render(renderTree(errorRecord));
+      rerender(renderTree(record));
       const scroller = document.querySelector<HTMLElement>("[data-tree-scroller]")!;
-      Object.defineProperties(scroller, {
-        clientHeight: { value: 120, configurable: true },
-        scrollTop: {
-          get: () => scrollTop,
-          set: (v: number) => {
-            scrollTop = v;
-          },
-          configurable: true,
-        },
-        scrollTo: {
-          value: ({ top }: { top?: number }) => {
-            if (typeof top === "number") scrollTop = top;
-          },
-          configurable: true,
-        },
-      });
-      // Trigger layout re-measure now that clientHeight is 120px.
-      rerender(renderTree(false));
-      rerender(renderTree(true));
 
       fireEvent.keyDown(scroller, { key: "Home" });
       expect(scrollTop).toBe(0);
       fireEvent.keyDown(scroller, { key: "ArrowDown" });
-      expect(scrollTop).toBeLessThanOrEqual(24);
+      expect(scrollTop).toBe(24);
     } finally {
       styleSpy.mockRestore();
+      clientHeightSpy.mockRestore();
+      scrollHeightSpy.mockRestore();
+      rectSpy.mockRestore();
+      if (scrollTopDesc) {
+        Object.defineProperty(Element.prototype, "scrollTop", scrollTopDesc);
+      }
+      Element.prototype.scrollTo = origScrollTo;
     }
   });
 });

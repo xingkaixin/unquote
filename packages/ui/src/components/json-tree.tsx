@@ -48,7 +48,12 @@ export const JsonTree = memo(function JsonTree({
   actions,
 }: JsonTreeProps) {
   const { t } = useTranslation();
-  const parentRef = useRef<HTMLDivElement>(null);
+  const parentRef = useRef<HTMLDivElement | null>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const assignScrollRef = useCallback((node: HTMLDivElement | null) => {
+    parentRef.current = node;
+    setScrollElement(node);
+  }, []);
   const rows = useMemo(
     () =>
       measurePerfFn("recordRows:build", () => buildRecordRows(record, expandedStringifiedPaths)),
@@ -91,27 +96,26 @@ export const JsonTree = memo(function JsonTree({
   const [scrollPaddingEnd, setScrollPaddingEnd] = useState(0);
 
   useLayoutEffect(() => {
-    const el = parentRef.current;
-    if (!bottomBarInset || !el) {
+    if (!bottomBarInset || !scrollElement) {
       setScrollPaddingEnd(0);
       return;
     }
 
     const measure = () => {
-      if (el.clientHeight <= 0) {
+      if (scrollElement.clientHeight <= 0) {
         setScrollPaddingEnd(0);
         return;
       }
-      const style = window.getComputedStyle(el);
+      const style = window.getComputedStyle(scrollElement);
       const raw = parseFloat(style.scrollPaddingBottom) || 0;
-      setScrollPaddingEnd(Math.min(raw, Math.max(0, el.clientHeight - rowEstimateSize)));
+      setScrollPaddingEnd(Math.min(raw, Math.max(0, scrollElement.clientHeight - rowEstimateSize)));
     };
 
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(el);
+    observer.observe(scrollElement);
     return () => observer.disconnect();
-  }, [bottomBarInset]);
+  }, [bottomBarInset, scrollElement]);
 
   const shouldVirtualize = displayRows.length > virtualizationRowThreshold;
   const getRowKey = useCallback((index: number) => displayRows[index]?.id ?? index, [displayRows]);
@@ -319,7 +323,7 @@ export const JsonTree = memo(function JsonTree({
 
   return (
     <div
-      ref={parentRef}
+      ref={assignScrollRef}
       data-tree-scroller
       data-bottom-inset={bottomBarInset ? "" : undefined}
       className="group/tree min-h-0 flex-1 overflow-auto py-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
