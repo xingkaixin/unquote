@@ -4,27 +4,13 @@ const icons = {
   "128": "icon128.png",
 };
 
-// Safari has no clipboardRead permission. Clipboard file paste already
-// feature-detects navigator.clipboard.read, so it degrades on its own.
-const basePermissions = ["alarms", "contextMenus", "storage"] as const;
+const permissions = ["alarms", "contextMenus", "storage", "clipboardRead"] as const;
 
-const clipboardPermission = "clipboardRead";
-
-export const safariBrowserTarget = "safari";
-
-/**
- * The one definition of what the extension asks for. Every target — dev,
- * Chrome, Safari — builds from this, so a permission or command can only
- * differ where a browser genuinely differs.
- */
-export const createExtensionManifest = (browser: string) => ({
+export const createExtensionManifest = () => ({
   name: "__MSG_appName__",
   description: "__MSG_appDescription__",
   default_locale: "en",
-  permissions:
-    browser === safariBrowserTarget
-      ? [...basePermissions]
-      : [...basePermissions, clipboardPermission],
+  permissions: [...permissions],
   commands: {
     open_unquote: {
       suggested_key: {

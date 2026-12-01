@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { createExtensionManifest } from "../src/distribution";
 import baseConfig from "../wxt.config";
 import devConfig from "../wxt.dev.config";
-import safariConfig from "../wxt.safari.config";
 
 const manifestFor = (config: typeof baseConfig, browser: ConfigEnv["browser"]) => {
   const { manifest } = config;
@@ -13,26 +12,10 @@ const manifestFor = (config: typeof baseConfig, browser: ConfigEnv["browser"]) =
 };
 
 describe("extension manifest policy", () => {
-  it.each(["chrome", "firefox", "edge"])("asks for clipboard access on %s", (browser) => {
-    expect(createExtensionManifest(browser).permissions).toEqual([
-      "alarms",
-      "contextMenus",
-      "storage",
-      "clipboardRead",
-    ]);
-  });
+  it("declares the expected permissions, commands, locale, and icons", () => {
+    const manifest = createExtensionManifest();
 
-  it("drops clipboardRead on Safari, which has no such permission", () => {
-    expect(createExtensionManifest("safari").permissions).toEqual([
-      "alarms",
-      "contextMenus",
-      "storage",
-    ]);
-  });
-
-  it.each(["chrome", "safari"])("keeps commands, locale, and icons identical on %s", (browser) => {
-    const manifest = createExtensionManifest(browser);
-
+    expect(manifest.permissions).toEqual(["alarms", "contextMenus", "storage", "clipboardRead"]);
     expect(manifest.default_locale).toBe("en");
     expect(manifest.commands.open_unquote).toEqual({
       suggested_key: { default: "Ctrl+Shift+U", mac: "Command+Shift+U" },
@@ -50,21 +33,18 @@ describe("extension manifest policy", () => {
 describe("build target configuration", () => {
   it("gives every target its own output directory", () => {
     expect(baseConfig.outDirTemplate).toBe("extension");
-    expect(safariConfig.outDirTemplate).toBe("extension-safari");
     expect(devConfig.outDirTemplate).toBe("dev-extension");
   });
 
-  it("derives the dev and Safari manifests from the shipping one", () => {
+  it("derives the dev manifest from the shipping one", () => {
     // The output directory is the only difference a target is allowed to
     // declare; anything else would be drift.
-    expect(manifestFor(devConfig, "chrome")).toEqual(createExtensionManifest("chrome"));
-    expect(manifestFor(safariConfig, "safari")).toEqual(createExtensionManifest("safari"));
-    expect(manifestFor(baseConfig, "chrome")).toEqual(createExtensionManifest("chrome"));
+    expect(manifestFor(devConfig, "chrome")).toEqual(createExtensionManifest());
+    expect(manifestFor(baseConfig, "chrome")).toEqual(createExtensionManifest());
   });
 
   it("targets manifest v3 on every build", () => {
     expect(baseConfig.manifestVersion).toBe(3);
-    expect(safariConfig.manifestVersion).toBe(3);
     expect(devConfig.manifestVersion).toBe(3);
   });
 });

@@ -30,7 +30,6 @@
     "benchmark:case4-fixture": "node benchmark/generate-case4-fixture.mjs",
     "deploy:cf": "pnpm build:cf && cf deploy --prebuilt",
     "zip-extension": "pnpm --filter @unquote/extension zip",
-    "build:safari": "turbo run build:safari --filter=@unquote/extension && node scripts/sync-safari-extension.mjs",
     "build:cf": "pnpm --filter @unquote/web build && node scripts/prepare-cf-deploy.mjs"
   },
   "devDependencies": {
