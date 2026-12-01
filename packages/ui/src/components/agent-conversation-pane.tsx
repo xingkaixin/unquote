@@ -375,7 +375,7 @@ export const AgentConversationPane = ({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} data-scroll-inset="" className="min-h-0 flex-1 overflow-y-auto">
         <div
           role={entries.length === 0 ? undefined : "list"}
           aria-label={entries.length === 0 ? undefined : t("agent.conversation")}

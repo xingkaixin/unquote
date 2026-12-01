@@ -599,13 +599,35 @@ export const LoadedWorkspaceShell = ({
         onOpenReport={recordsReady ? () => onActiveOverlayChange("report") : undefined}
       />
 
+      {isCompact && hasData && agentSession ? (
+        <MobileBottomTabs
+          value={outputView}
+          jsonLabel={formatParseMode(result.format)}
+          onChange={handleManualOutputViewChange}
+        />
+      ) : null}
       <main
         id="main-content"
         tabIndex={-1}
         className="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
       >
         {hasData ? <h1 className="sr-only">Unquote — {t("empty.headline")}</h1> : null}
-        {hasData ? output : emptyState}
+        {hasData ? (
+          isCompact && agentSession ? (
+            <div
+              id="uq-mobile-tabpanel"
+              role="tabpanel"
+              aria-labelledby={`uq-mobile-tab-${outputView}`}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              {output}
+            </div>
+          ) : (
+            output
+          )
+        ) : (
+          emptyState
+        )}
       </main>
       <StatusBar
         summary={hasData ? toolbarSummary : t("status.empty")}
@@ -617,19 +639,12 @@ export const LoadedWorkspaceShell = ({
         sourceBusy={sourceFileBusy}
         sourceProgress={readingProgress}
         hasData={hasData}
-        hideOnCompact={!hasData || Boolean(agentSession)}
+        hideOnCompact={(!hasData || Boolean(agentSession)) && !sourceFileBusy}
         onClear={() => onSourceChange("")}
         {...(changelogUrls ? { changelogUrls } : {})}
         {...(chromeWebStoreUrl ? { chromeWebStoreUrl } : {})}
         {...(edgeAddonsUrl ? { edgeAddonsUrl } : {})}
       />
-      {isCompact && hasData && agentSession ? (
-        <MobileBottomTabs
-          value={outputView}
-          jsonLabel={formatParseMode(result.format)}
-          onChange={handleManualOutputViewChange}
-        />
-      ) : null}
       {activeOverlay ? (
         <DeferredLoadBoundary resetKey={activeOverlay}>
           {activeOverlay === "import" ? (

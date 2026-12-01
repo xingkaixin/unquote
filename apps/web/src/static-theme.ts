@@ -1,3 +1,3 @@
-import { initializeThemePreference } from "@unquote/ui/theme-preference";
+import { watchThemePreference } from "@unquote/ui/theme-preference";
 
-initializeThemePreference();
+watchThemePreference();

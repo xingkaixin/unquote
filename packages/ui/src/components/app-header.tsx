@@ -8,6 +8,7 @@ import MagnifyingGlassIcon from "@phosphor-icons/core/regular/magnifying-glass.s
 import SlidersHorizontalIcon from "@phosphor-icons/core/regular/sliders-horizontal.svg?react";
 import XIcon from "@phosphor-icons/core/regular/x.svg?react";
 import { useTranslation } from "../i18n/context";
+import { localeRegistry, supportedLocales } from "../i18n/i18n";
 import { isOutputView, type OutputView } from "../lib/output-view";
 import type { ThemeToggleProps } from "./theme-toggle";
 import { Button } from "./button";
@@ -15,6 +16,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "./dropdown-menu";
 import { LocaleToggle } from "./locale-toggle";
@@ -72,7 +75,7 @@ export const AppHeader = ({
   onExportFormattedJson,
   onOpenReport,
 }: AppHeaderProps) => {
-  const { t } = useTranslation();
+  const { locale, setLocale, t } = useTranslation();
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const compactSearchRef = useRef<HTMLDivElement>(null);
   if (!enabled && compactSearchOpen) {
@@ -212,6 +215,15 @@ export const AppHeader = ({
               ) : null}
               {onOpenDiff ? (
                 <DropdownMenuItem onClick={onOpenDiff}>{t("diff.title")}</DropdownMenuItem>
+              ) : null}
+              {enabled ? (
+                <DropdownMenuRadioGroup value={locale} onValueChange={setLocale}>
+                  {supportedLocales.map((optionLocale) => (
+                    <DropdownMenuRadioItem key={optionLocale} value={optionLocale}>
+                      {t(localeRegistry[optionLocale].label)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
               ) : null}
               {changelogUrl ? (
                 <DropdownMenuItem onClick={() => window.location.assign(changelogUrl)}>

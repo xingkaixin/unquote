@@ -25,7 +25,11 @@ export const applyThemePreference = (theme: Theme, systemIsDark?: boolean) => {
   const isDark = theme === "dark" || (theme === "system" && systemIsDark === true);
   const colorScheme = isDark ? "dark" : "light";
   document.documentElement.classList.toggle("dark", isDark);
-  document.documentElement.dataset.theme = colorScheme;
+  if (theme === "system") {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = theme;
+  }
   document.documentElement.style.colorScheme = colorScheme;
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     if (theme === "system") {
@@ -47,4 +51,18 @@ export const initializeThemePreference = () => {
   const theme = readThemePreference();
   const systemIsDark = theme === "system" && window.matchMedia(themeMediaQuery).matches;
   applyThemePreference(theme, systemIsDark);
+};
+
+export const watchThemePreference = () => {
+  const theme = readThemePreference();
+  const media = window.matchMedia(themeMediaQuery);
+  applyThemePreference(theme, media.matches);
+  if (theme !== "system") {
+    return () => undefined;
+  }
+  const handleChange = (event: MediaQueryListEvent) => {
+    applyThemePreference("system", event.matches);
+  };
+  media.addEventListener("change", handleChange);
+  return () => media.removeEventListener("change", handleChange);
 };

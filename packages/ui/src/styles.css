@@ -279,8 +279,11 @@ button,
 }
 
 .uq-safe-bottom {
+  height: auto;
+  min-height: 2rem;
   padding-left: max(0.875rem, env(safe-area-inset-left, 0px));
   padding-right: max(0.875rem, env(safe-area-inset-right, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 #main-content {
@@ -318,14 +321,13 @@ button,
     padding-top: max(0.5rem, env(safe-area-inset-top));
   }
 
-  .uq-safe-bottom {
-    height: auto;
-    min-height: 2rem;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-
   [data-bottom-inset] {
     padding-bottom: var(--uq-foot-inset);
+  }
+
+  html:has(.uq-foot-bar),
+  [data-scroll-inset],
+  [data-bottom-inset] {
     scroll-padding-bottom: var(--uq-foot-inset);
   }
 

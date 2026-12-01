@@ -7,7 +7,10 @@ import { TooltipProvider } from "../src/components/tooltip";
 import { WorkspaceColumns } from "../src/components/workspace-columns";
 import { I18nProvider } from "../src/i18n/context";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 const baseHeaderProps = (overrides: Partial<AppHeaderProps> = {}): AppHeaderProps => ({
   enabled: false,
@@ -98,7 +101,11 @@ describe("compact AppHeader", () => {
     expect(onOpenCommandPalette).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Clear" }));
+    await user.click(await screen.findByRole("menuitemradio", { name: "Chinese (Simplified)" }));
+    expect(screen.getByRole("button", { name: "更多操作" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "清空" }));
     expect(onClear).toHaveBeenCalledOnce();
   });
 
@@ -215,8 +222,9 @@ describe("MobileBottomTabs scroll folding", () => {
     const trajectory = screen.getByRole("tab", { name: "Trajectory" });
     const jsonl = screen.getByRole("tab", { name: "JSONL" });
 
+    expect(agent).toHaveAttribute("id", "uq-mobile-tab-agent");
     expect(agent).toHaveAttribute("tabindex", "0");
-    expect(agent).toHaveAttribute("aria-controls", "main-content");
+    expect(agent).toHaveAttribute("aria-controls", "uq-mobile-tabpanel");
     expect(trajectory).toHaveAttribute("tabindex", "-1");
     expect(jsonl).toHaveAttribute("tabindex", "-1");
 
@@ -274,7 +282,19 @@ describe("MobileBottomTabs scroll folding", () => {
       // Queues unfold during the 320ms hold lock and commits once lock expires.
       scrollByTo(950);
       expect(tablist).toHaveAttribute("data-folded", "");
-      scrollByTo(880);
+      // Bottom overscroll bounce (1000 -> 1020 -> 1000) must not unfold.
+      vi.advanceTimersByTime(350);
+      scrollByTo(1000);
+      scrollByTo(1020);
+      scrollByTo(1000);
+      expect(tablist).toHaveAttribute("data-folded", "");
+
+      scrollByTo(950);
+      expect(tablist).not.toHaveAttribute("data-folded");
+      vi.advanceTimersByTime(350);
+      scrollByTo(980);
+      expect(tablist).toHaveAttribute("data-folded", "");
+      scrollByTo(920);
       expect(tablist).toHaveAttribute("data-folded", "");
       act(() => {
         vi.advanceTimersByTime(350);

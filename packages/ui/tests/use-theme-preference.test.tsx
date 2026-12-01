@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useThemePreference } from "../src/hooks/use-theme-preference";
-import { initializeThemePreference } from "../src/lib/theme-preference";
+import { initializeThemePreference, watchThemePreference } from "../src/lib/theme-preference";
 
 describe("useThemePreference", () => {
   let systemMatches = false;
@@ -166,5 +166,34 @@ describe("useThemePreference", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     act(() => result.current.setTheme("system"));
     expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+
+  it("updates static pages when OS appearance changes in system mode", () => {
+    const stop = watchThemePreference();
+    expect(document.documentElement).not.toHaveClass("dark");
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+
+    // SAFETY: The theme listener consumes only matches; jsdom does not provide MediaQueryListEvent.
+    changeListener?.({ matches: true } as MediaQueryListEvent);
+    expect(document.documentElement).toHaveClass("dark");
+    expect(document.documentElement).toHaveStyle({ colorScheme: "dark" });
+
+    stop();
+    expect(vi.mocked(mediaQuery.removeEventListener)).toHaveBeenCalledWith(
+      "change",
+      expect.any(Function),
+    );
+  });
+
+  it("keeps explicit theme overrides on static pages without subscribing to OS changes", () => {
+    localStorage.setItem("unquote-theme", "light");
+    systemMatches = true;
+
+    const stop = watchThemePreference();
+    expect(document.documentElement).not.toHaveClass("dark");
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(vi.mocked(mediaQuery.addEventListener)).not.toHaveBeenCalled();
+    stop();
   });
 });

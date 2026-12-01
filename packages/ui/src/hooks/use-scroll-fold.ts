@@ -138,8 +138,9 @@ export const useScrollFold = ({ enabled, containerSelector }: UseScrollFoldOptio
 
       // Ignore overscroll bounce past top/bottom and programmatic >1-screen jumps.
       if (metrics.top < 0 || metrics.top > metrics.max) {
-        state.lastTop = metrics.top;
-        state.anchorTop = metrics.top;
+        const clamped = Math.max(0, Math.min(metrics.max, metrics.top));
+        state.lastTop = clamped;
+        state.anchorTop = clamped;
         state.dir = 0;
         return;
       }

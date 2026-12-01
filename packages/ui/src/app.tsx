@@ -447,7 +447,7 @@ export const UnquoteApp = ({
         sourceBusy={Boolean(readingFile)}
         sourceProgress={readingProgress}
         hasData={hasData}
-        hideOnCompact={!hasData}
+        hideOnCompact={!hasData && !readingFile}
         onClear={() => {
           setPendingToolbarSearch(null);
           handleSourceChange("");

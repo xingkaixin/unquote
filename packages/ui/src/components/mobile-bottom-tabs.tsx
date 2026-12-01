@@ -106,10 +106,11 @@ export const MobileBottomTabs = ({ value, jsonLabel, onChange }: MobileBottomTab
           return (
             <button
               key={id}
+              id={`uq-mobile-tab-${id}`}
               type="button"
               role="tab"
               aria-selected={active}
-              aria-controls="main-content"
+              aria-controls="uq-mobile-tabpanel"
               tabIndex={tabbableId === id ? 0 : -1}
               data-active={active ? "" : undefined}
               data-output-tab={id}

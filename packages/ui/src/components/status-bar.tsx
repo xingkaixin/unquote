@@ -74,6 +74,7 @@ export const StatusBar = ({
       className={cn(
         "uq-safe-bottom h-8 shrink-0 items-center gap-4 overflow-hidden border-t border-border bg-surface-100 px-3.5 font-mono text-[10.5px] text-text-tertiary",
         hideOnCompact ? "hidden sm:flex" : "flex",
+        sourceBusy ? "relative z-50" : "",
       )}
     >
       <span className="min-w-0 truncate">{summary}</span>
