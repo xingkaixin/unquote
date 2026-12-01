@@ -1,8 +1,11 @@
+import { useEffect, useRef, useState } from "react";
 import BracketsCurlyIcon from "@phosphor-icons/core/regular/brackets-curly.svg?react";
 import ClipboardTextIcon from "@phosphor-icons/core/regular/clipboard-text.svg?react";
 import DownloadSimpleIcon from "@phosphor-icons/core/regular/download-simple.svg?react";
 import DotsThreeIcon from "@phosphor-icons/core/regular/dots-three.svg?react";
 import ListBulletsIcon from "@phosphor-icons/core/regular/list-bullets.svg?react";
+import MagnifyingGlassIcon from "@phosphor-icons/core/regular/magnifying-glass.svg?react";
+import XIcon from "@phosphor-icons/core/regular/x.svg?react";
 import { useTranslation } from "../i18n/context";
 import { isOutputView, type OutputView } from "../lib/output-view";
 import type { ThemeToggleProps } from "./theme-toggle";
@@ -22,7 +25,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 export interface AppHeaderProps {
   enabled: boolean;
   actionsDisabled?: boolean | undefined;
+  isCompact?: boolean | undefined;
   sourceName: string | null;
+  changelogUrl?: string | undefined;
+  onClear?: (() => void) | undefined;
   onOpenImport: () => void;
   onOpenTable?: (() => void) | undefined;
   onOpenDiff?: () => void;
@@ -44,7 +50,10 @@ export interface AppHeaderProps {
 export const AppHeader = ({
   enabled,
   actionsDisabled = false,
+  isCompact = false,
   sourceName,
+  changelogUrl,
+  onClear,
   onOpenImport,
   onOpenTable,
   onOpenDiff,
@@ -63,13 +72,166 @@ export const AppHeader = ({
   onOpenReport,
 }: AppHeaderProps) => {
   const { t } = useTranslation();
+  const [compactSearchOpen, setCompactSearchOpen] = useState(false);
+  const compactSearchRef = useRef<HTMLDivElement>(null);
+  if (!enabled && compactSearchOpen) {
+    setCompactSearchOpen(false);
+  }
+  const showCompactSearch = isCompact && enabled && (compactSearchOpen || search.query.length > 0);
+
+  useEffect(() => {
+    if (compactSearchOpen && showCompactSearch) {
+      compactSearchRef.current
+        ?.querySelector<HTMLInputElement>('[data-benchmark-action="search-input"]')
+        ?.focus();
+    }
+  }, [compactSearchOpen, showCompactSearch]);
+
   const shortcut = navigator.platform.toLowerCase().includes("mac") ? "⌘K" : "Ctrl K";
   const copyHint = copyBlocked ? t("toolbar.copyBlocked") : undefined;
   const sourceLabel = sourceName ?? t(enabled ? "source.pasted" : "source.none");
   const tableDisabled = !enabled || !onOpenTable;
 
+  const exportMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            size={isCompact ? "icon" : "sm"}
+            className="uq-icon-button shrink-0 whitespace-nowrap"
+            disabled={!enabled || actionsDisabled}
+            aria-label={t("toolbar.export")}
+            title={t("toolbar.export")}
+          >
+            <DownloadSimpleIcon className="size-4 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:flex">{t("toolbar.export")}</span>
+          </Button>
+        }
+      />
+      <DropdownMenuContent align="end">
+        {onOpenReport ? (
+          <DropdownMenuItem onClick={onOpenReport}>{t("report.title")}</DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem title={copyHint} onClick={onCopyJsonl}>
+          <ListBulletsIcon className="mr-2 size-3.5" />
+          {t("toolbar.copyJsonl")}
+        </DropdownMenuItem>
+        <DropdownMenuItem title={copyHint} onClick={onCopyFormattedJson}>
+          <ClipboardTextIcon className="mr-2 size-3.5" />
+          {t("toolbar.copyFormattedJson")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onExportJsonl}>
+          <DownloadSimpleIcon className="mr-2 size-3.5" />
+          {t("toolbar.exportJsonl")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onExportFormattedJson}>
+          <BracketsCurlyIcon className="mr-2 size-3.5" />
+          {t("toolbar.exportJson")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  if (isCompact) {
+    return (
+      <header className="uq-safe-top flex shrink-0 flex-col gap-2 border-b border-border bg-surface-100 px-3 py-2">
+        <div className="flex w-full items-center gap-1.5">
+          {enabled ? (
+            <button
+              type="button"
+              className="flex h-7 min-w-0 flex-1 items-center gap-2 whitespace-nowrap rounded-md border border-border-medium bg-surface-50 px-2.5 text-text-secondary hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              onClick={onOpenImport}
+              aria-label={`${sourceLabel} ${t("source.change")}`}
+            >
+              <span className="shrink-0 font-mono text-[11px] text-accent" aria-hidden="true">
+                ◍
+              </span>
+              <span className="min-w-0 truncate font-mono text-[11px]">{sourceLabel}</span>
+            </button>
+          ) : (
+            <>
+              <div className="m-0 shrink-0 font-mono text-[12.5px] font-bold tracking-[var(--tracking-tag)] text-text-primary">
+                UNQUOTE
+              </div>
+              <span className="flex-1" />
+            </>
+          )}
+          {enabled ? (
+            <Button
+              type="button"
+              size="icon"
+              className="uq-icon-button shrink-0"
+              disabled={actionsDisabled}
+              aria-label={t("toolbar.searchToggle")}
+              aria-expanded={showCompactSearch}
+              onClick={() => {
+                if (showCompactSearch) {
+                  if (search.query.length > 0) {
+                    search.onClearQuery();
+                  }
+                  setCompactSearchOpen(false);
+                } else {
+                  setCompactSearchOpen(true);
+                }
+              }}
+            >
+              {showCompactSearch ? (
+                <XIcon className="size-4" aria-hidden="true" />
+              ) : (
+                <MagnifyingGlassIcon className="size-4" aria-hidden="true" />
+              )}
+            </Button>
+          ) : (
+            <LocaleToggle />
+          )}
+          <ThemeToggle theme={theme} onChange={onThemeChange} />
+          {enabled ? exportMenu : null}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="icon"
+                  className="uq-icon-button shrink-0"
+                  aria-label={t("toolbar.more")}
+                >
+                  <DotsThreeIcon className="size-4" />
+                </Button>
+              }
+            />
+            <DropdownMenuContent align="end">
+              {enabled ? (
+                <DropdownMenuItem disabled={tableDisabled} onClick={onOpenTable}>
+                  {t("table.title")}
+                </DropdownMenuItem>
+              ) : null}
+              {onOpenDiff ? (
+                <DropdownMenuItem onClick={onOpenDiff}>{t("diff.title")}</DropdownMenuItem>
+              ) : null}
+              {changelogUrl ? (
+                <DropdownMenuItem onClick={() => window.location.assign(changelogUrl)}>
+                  {t("app.changelog")}
+                </DropdownMenuItem>
+              ) : null}
+              {enabled && onClear ? (
+                <DropdownMenuItem onClick={onClear}>{t("status.clear")}</DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        {showCompactSearch ? (
+          <div
+            ref={compactSearchRef}
+            className="flex w-full items-center gap-1.5 rounded-md border border-border-medium bg-surface-50 px-2.5"
+          >
+            <SearchField {...search} />
+          </div>
+        ) : null}
+      </header>
+    );
+  }
+
   return (
-    <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-100 px-3 py-2">
+    <header className="uq-safe-top flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-100 px-3 py-2">
       <div className="m-0 hidden shrink-0 font-mono text-[12.5px] font-bold tracking-[var(--tracking-tag)] text-text-primary sm:flex">
         UNQUOTE
       </div>
@@ -177,43 +339,7 @@ export const AppHeader = ({
         </DropdownMenu>
         <LocaleToggle />
         <ThemeToggle theme={theme} onChange={onThemeChange} />
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                size="sm"
-                className="uq-icon-button shrink-0 whitespace-nowrap"
-                disabled={!enabled || actionsDisabled}
-                aria-label={t("toolbar.export")}
-                title={t("toolbar.export")}
-              >
-                <DownloadSimpleIcon className="size-4 sm:hidden" aria-hidden="true" />
-                <span className="hidden sm:flex">{t("toolbar.export")}</span>
-              </Button>
-            }
-          />
-          <DropdownMenuContent align="end">
-            {onOpenReport ? (
-              <DropdownMenuItem onClick={onOpenReport}>{t("report.title")}</DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem title={copyHint} onClick={onCopyJsonl}>
-              <ListBulletsIcon className="mr-2 size-3.5" />
-              {t("toolbar.copyJsonl")}
-            </DropdownMenuItem>
-            <DropdownMenuItem title={copyHint} onClick={onCopyFormattedJson}>
-              <ClipboardTextIcon className="mr-2 size-3.5" />
-              {t("toolbar.copyFormattedJson")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onExportJsonl}>
-              <DownloadSimpleIcon className="mr-2 size-3.5" />
-              {t("toolbar.exportJsonl")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onExportFormattedJson}>
-              <BracketsCurlyIcon className="mr-2 size-3.5" />
-              {t("toolbar.exportJson")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {exportMenu}
       </div>
     </header>
   );

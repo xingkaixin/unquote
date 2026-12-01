@@ -103,6 +103,7 @@ export const en = {
 
   "app.tab.agent": "Agent",
   "app.tab.trajectory": "Trajectory",
+  "app.views": "Views",
   "app.changelog": "Product updates",
   "app.chrome": "Chrome Extension",
   "app.edge": "Edge Extension",
@@ -129,6 +130,7 @@ export const en = {
   "toolbar.exportFailed": "Export failed",
   "toolbar.export": "Export",
   "toolbar.more": "More actions",
+  "toolbar.searchToggle": "Toggle search",
   "toolbar.exportJsonl": "Export JSONL",
   "toolbar.exportJson": "Export JSON",
   "toolbar.expandAll": "Expand All",

@@ -25,6 +25,7 @@ import { StatusBar } from "./components/status-bar";
 import { TooltipProvider } from "./components/tooltip";
 import { useTranslation } from "./i18n/context";
 import type { Locale } from "./i18n/i18n";
+import { useCompactViewport } from "./hooks/use-compact-viewport";
 import { useDeferredComponent } from "./hooks/use-deferred-component";
 import { useSourceLoader } from "./hooks/use-source-loader";
 import { useThemePreference } from "./hooks/use-theme-preference";
@@ -147,7 +148,8 @@ export const UnquoteApp = ({
   edgeAddonsUrl,
   onAnalyticsEvent,
 }: UnquoteAppProps) => {
-  const { t } = useTranslation();
+  const { locale, t } = useTranslation();
+  const isCompact = useCompactViewport();
   const [toastActivated, setToastActivated] = useState(toastHostActive);
   const ensureToasterMounted = useCallback(async () => {
     setToastActivated(true);
@@ -343,7 +345,7 @@ export const UnquoteApp = ({
   const emptyState = renderWelcome ? (
     renderWelcome(importPanel("h-[180px]"), handleSampleSelect, sampleOptions)
   ) : (
-    <div className="uq-import-empty flex min-h-0 flex-1 justify-center px-6 py-10 sm:overflow-y-auto">
+    <div className="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10">
       <div className="my-auto flex w-full max-w-[660px] flex-col gap-6">
         <div className="flex flex-col gap-2.5">
           <span className="font-mono text-[11px] uppercase tracking-[var(--tracking-tag)] text-accent">
@@ -381,7 +383,9 @@ export const UnquoteApp = ({
       <AppHeader
         enabled={hasData}
         actionsDisabled={hasData}
+        isCompact={isCompact}
         sourceName={sourceView.file?.name ?? null}
+        changelogUrl={changelogUrls?.[locale]}
         onOpenImport={() => handleActiveOverlayChange("import")}
         onOpenDiff={() => handleActiveOverlayChange("diff")}
         outputView={null}
@@ -443,6 +447,7 @@ export const UnquoteApp = ({
         sourceBusy={Boolean(readingFile)}
         sourceProgress={readingProgress}
         hasData={hasData}
+        hideOnCompact={!hasData}
         onClear={() => {
           setPendingToolbarSearch(null);
           handleSourceChange("");
@@ -506,6 +511,7 @@ export const UnquoteApp = ({
                 onShellDatasetChange: handleShellDatasetChange,
                 source,
                 sourceView,
+                isCompact,
                 readingFile,
                 readingProgress,
                 theme,

@@ -28,6 +28,7 @@ interface AgentSessionViewProps {
   session: AgentSession;
   model: AgentSessionModel;
   isDesktop: boolean;
+  isCompact?: boolean;
   detailSelection: AgentDetailSelection | null;
   reportSource: AgentReportSource | undefined;
   onDetailSelectionChange: (selection: AgentDetailSelection) => void;
@@ -38,6 +39,7 @@ export const AgentSessionView = ({
   session,
   model,
   isDesktop,
+  isCompact = false,
   detailSelection,
   reportSource,
   onDetailSelectionChange,
@@ -65,7 +67,10 @@ export const AgentSessionView = ({
     <div className="uq-agent-shell flex min-h-0 flex-1 flex-col">
       <WorkspaceColumns
         isDesktop={isDesktop}
+        isCompact={isCompact}
+        bottomBarInset={isCompact}
         leftWidth={250}
+        leftLabel={t("agent.timeline")}
         rightWidth={276}
         leftMobileHeight="30vh"
         rightLabel={t("agent.overview")}

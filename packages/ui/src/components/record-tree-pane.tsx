@@ -19,6 +19,7 @@ export interface RecordTreePaneProps {
   scrollIntent: ScrollIntent | null;
   selectedPath: string | null;
   expandedNestedCount: number;
+  bottomBarInset?: boolean;
   actions: RecordViewActions;
   onExpandAll: () => void;
   onCollapseAll: () => void;
@@ -37,6 +38,7 @@ export const RecordTreePane = ({
   scrollIntent,
   selectedPath,
   expandedNestedCount,
+  bottomBarInset = false,
   actions,
   onExpandAll,
   onCollapseAll,
@@ -104,6 +106,7 @@ export const RecordTreePane = ({
         activeMatchPath={activeMatchPath}
         scrollIntent={scrollIntent}
         selectedPath={selectedPath}
+        bottomBarInset={bottomBarInset}
         actions={actions}
       />
     </div>

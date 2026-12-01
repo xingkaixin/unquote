@@ -101,6 +101,7 @@ export const zhCN: Messages = {
 
   "app.tab.agent": "Agent",
   "app.tab.trajectory": "轨迹",
+  "app.views": "视图切换",
   "app.changelog": "更新日志",
   "app.chrome": "Chrome 插件",
   "app.edge": "Edge 插件",
@@ -126,6 +127,7 @@ export const zhCN: Messages = {
   "toolbar.exportFailed": "导出失败",
   "toolbar.export": "导出",
   "toolbar.more": "更多操作",
+  "toolbar.searchToggle": "展开或收起搜索",
   "toolbar.exportJsonl": "导出 JSONL",
   "toolbar.exportJson": "导出 JSON",
   "toolbar.expandAll": "展开全部",

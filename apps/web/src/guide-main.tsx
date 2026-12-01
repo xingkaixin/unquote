@@ -1,14 +1,16 @@
-import React, { useLayoutEffect, useRef, type ReactNode } from "react";
+import React, { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import ReactDOM from "react-dom/client";
-import { I18nProvider, UnquoteApp } from "@unquote/ui";
+import { I18nProvider, UnquoteApp, useCompactViewport, useScrollFold } from "@unquote/ui";
 import { initializeThemePreference } from "@unquote/ui/theme-preference";
 import "@unquote/ui/styles.css";
 import { changelogPaths } from "./changelog-routes";
-import { guideRuntimeMeta } from "./guide-meta";
+import { guideNavLabels, guideRuntimeMeta } from "./guide-meta";
 import { clearLegacySourceHash } from "./legacy-source-hash";
 import {
   CHROME_WEB_STORE_URL,
   EDGE_ADDONS_URL,
+  guidePath,
+  guideSlugs,
   isGuideLocale,
   isGuideSlug,
   type GuideLocale,
@@ -66,6 +68,73 @@ const AdoptedSlot = ({ node }: { node: HTMLElement | null }) => {
   return node ? <div ref={hostRef} /> : null;
 };
 
+const ChevronIcon = ({ direction }: { direction: "left" | "right" }) => (
+  <svg
+    className="size-3.5 shrink-0"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.75"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d={direction === "left" ? "M10 3.5L5.5 8l4.5 4.5" : "M6 3.5L10.5 8 6 12.5"} />
+  </svg>
+);
+
+const GuidePrevNextBar = () => {
+  const isCompact = useCompactViewport();
+  const { folded, unfold, focusHandlers } = useScrollFold({ enabled: isCompact });
+
+  if (!isCompact) {
+    return null;
+  }
+
+  const index = guideSlugs.indexOf(slug);
+  const prevSlug = guideSlugs[(index - 1 + guideSlugs.length) % guideSlugs.length]!;
+  const nextSlug = guideSlugs[(index + 1) % guideSlugs.length]!;
+  const prevTitle = guideRuntimeMeta[prevSlug].shortTitle[pageLocale];
+  const nextTitle = guideRuntimeMeta[nextSlug].shortTitle[pageLocale];
+  const labels = guideNavLabels[pageLocale];
+
+  const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (folded) {
+      event.preventDefault();
+      unfold();
+    }
+  };
+
+  return (
+    <div className="uq-foot-bar sm:hidden" {...focusHandlers}>
+      <nav
+        aria-label={labels.nav}
+        data-folded={folded ? "" : undefined}
+        className="uq-foot-capsule"
+      >
+        <a
+          href={guidePath(prevSlug, pageLocale)}
+          aria-label={`${labels.prev}: ${prevTitle}`}
+          onClick={handleClick}
+          className="uq-foot-item gap-1.5 px-3 text-[12px] font-medium text-text-secondary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <ChevronIcon direction="left" />
+          <span className="uq-foot-hide min-w-0 truncate">{prevTitle}</span>
+        </a>
+        <a
+          href={guidePath(nextSlug, pageLocale)}
+          aria-label={`${labels.next}: ${nextTitle}`}
+          onClick={handleClick}
+          className="uq-foot-item gap-1.5 px-3 text-[12px] font-medium text-text-primary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <span className="uq-foot-hide min-w-0 truncate">{nextTitle}</span>
+          <ChevronIcon direction="right" />
+        </a>
+      </nav>
+    </div>
+  );
+};
+
 interface GuideWelcomeProps {
   controls: ReactNode;
   trySampleLabel: string;
@@ -73,7 +142,10 @@ interface GuideWelcomeProps {
 }
 
 const GuideWelcome = ({ controls, trySampleLabel, onTrySample }: GuideWelcomeProps) => (
-  <div className="uq-import-empty flex min-h-0 flex-1 justify-center px-4 pb-24 pt-6 sm:overflow-y-auto sm:px-6 sm:py-10">
+  <div
+    data-bottom-inset=""
+    className="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10"
+  >
     <div className="my-auto flex w-full max-w-[660px] flex-col gap-6">
       <AdoptedSlot node={adoptedHeader} />
       <div className="flex flex-col gap-2">
@@ -92,6 +164,7 @@ const GuideWelcome = ({ controls, trySampleLabel, onTrySample }: GuideWelcomePro
       </div>
       <AdoptedSlot node={adoptedBody} />
     </div>
+    <GuidePrevNextBar />
   </div>
 );
 

@@ -33,6 +33,7 @@ interface JsonTreeProps {
   activeMatchPath: string | null;
   scrollIntent: ScrollIntent | null;
   selectedPath: string | null;
+  bottomBarInset?: boolean;
   actions: RecordViewActions;
 }
 
@@ -43,6 +44,7 @@ export const JsonTree = memo(function JsonTree({
   activeMatchPath,
   scrollIntent,
   selectedPath,
+  bottomBarInset = false,
   actions,
 }: JsonTreeProps) {
   const { t } = useTranslation();
@@ -293,6 +295,7 @@ export const JsonTree = memo(function JsonTree({
     <div
       ref={parentRef}
       data-tree-scroller
+      data-bottom-inset={bottomBarInset ? "" : undefined}
       className="group/tree min-h-0 flex-1 overflow-auto py-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
       role="tree"
       aria-label={record.summary}

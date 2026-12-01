@@ -27,6 +27,7 @@ import { toolbarSummary as buildToolbarSummary } from "../lib/toolbar-summary";
 import { AppHeader } from "./app-header";
 import { deferredComponent } from "./deferred-component";
 import { DeferredLoadBoundary } from "./deferred-load-boundary";
+import { MobileBottomTabs } from "./mobile-bottom-tabs";
 import { RecordWorkspace } from "./record-workspace";
 import { Toaster } from "./sonner";
 import { getTransferFile, isPotentialFileDrag } from "./source-import-panel";
@@ -90,6 +91,7 @@ export interface LoadedWorkspaceShellProps {
   onShellDatasetChange: (dataset: WorkspaceShellDataset) => void;
   source: PublishedSourceRevision;
   sourceView: SourceViewProjection;
+  isCompact: boolean;
   readingFile: File | null;
   readingProgress: number | null;
   theme: Theme;
@@ -118,6 +120,7 @@ export const LoadedWorkspaceShell = ({
   onShellDatasetChange,
   source,
   sourceView,
+  isCompact,
   readingFile,
   readingProgress,
   theme,
@@ -139,7 +142,7 @@ export const LoadedWorkspaceShell = ({
   chromeWebStoreUrl,
   edgeAddonsUrl,
 }: LoadedWorkspaceShellProps) => {
-  const { t } = useTranslation();
+  const { locale, t } = useTranslation();
   const isDesktop = useDesktopWorkspace();
   const {
     sourceRevision: resultRevision,
@@ -477,6 +480,7 @@ export const LoadedWorkspaceShell = ({
           session={agentSession}
           outputView={outputView}
           isDesktop={isDesktop}
+          isCompact={isCompact}
           filters={trajectoryFilters}
           detailSelection={recordWorkspace.agent.detailSelection}
           reportSource={recordsReady ? { source, records: result.records } : undefined}
@@ -487,7 +491,12 @@ export const LoadedWorkspaceShell = ({
           onOpenTrajectoryRecord={handleOpenTrajectoryRecord}
         />
       ) : (
-        <RecordWorkspace isDesktop={isDesktop} model={recordWorkspace.model} />
+        <RecordWorkspace
+          isDesktop={isDesktop}
+          isCompact={isCompact}
+          bottomBarInset={isCompact && Boolean(agentSession)}
+          model={recordWorkspace.model}
+        />
       )}
     </DeferredLoadBoundary>
   );
@@ -553,7 +562,10 @@ export const LoadedWorkspaceShell = ({
       </a>
       <AppHeader
         enabled={hasData}
+        isCompact={isCompact}
         sourceName={sourceView.file?.name ?? null}
+        changelogUrl={changelogUrls?.[locale]}
+        onClear={() => onSourceChange("")}
         onOpenImport={() => onActiveOverlayChange("import")}
         onOpenTable={recordsReady ? () => onActiveOverlayChange("table") : undefined}
         onOpenDiff={() => onActiveOverlayChange("diff")}
@@ -605,11 +617,19 @@ export const LoadedWorkspaceShell = ({
         sourceBusy={sourceFileBusy}
         sourceProgress={readingProgress}
         hasData={hasData}
+        hideOnCompact={!hasData || Boolean(agentSession)}
         onClear={() => onSourceChange("")}
         {...(changelogUrls ? { changelogUrls } : {})}
         {...(chromeWebStoreUrl ? { chromeWebStoreUrl } : {})}
         {...(edgeAddonsUrl ? { edgeAddonsUrl } : {})}
       />
+      {isCompact && hasData && agentSession ? (
+        <MobileBottomTabs
+          value={outputView}
+          jsonLabel={formatParseMode(result.format)}
+          onChange={handleManualOutputViewChange}
+        />
+      ) : null}
       {activeOverlay ? (
         <DeferredLoadBoundary resetKey={activeOverlay}>
           {activeOverlay === "import" ? (
