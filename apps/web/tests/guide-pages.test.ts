@@ -12,6 +12,7 @@ import {
   guideLocales,
   guidePath,
   guideSlugs,
+  homePath,
 } from "../src/site-links";
 
 const sitemap = readFileSync(new URL("../public/sitemap.xml", import.meta.url), "utf8");
@@ -25,8 +26,9 @@ describe("search landing pages", () => {
     "renders discoverable %s (%s) HTML with FAQ schema, hreflang, and interactive entry",
     (slug, locale) => {
       const document = new JSDOM(renderGuidePage(slug, locale)).window.document;
-      const homepage = new JSDOM(renderHomepage()).window.document;
+      const homepage = new JSDOM(renderHomepage(locale)).window.document;
       const url = `${SITE_ORIGIN}${guidePath(slug, locale)}`;
+      const expectedHomeHref = homePath(locale);
 
       expect(document.documentElement.lang).toBe(locale);
       expect(document.querySelectorAll("h1")).toHaveLength(1);
@@ -42,12 +44,12 @@ describe("search landing pages", () => {
       );
       expect(document.querySelector("[data-guide-header]")).not.toBeNull();
       expect(document.querySelector("[data-guide-body]")).not.toBeNull();
-      expect(document.querySelector('a[href="/"][data-umami-event="open-viewer"]')).not.toBeNull();
+      expect(
+        document.querySelector(`a[href="${expectedHomeHref}"][data-umami-event="open-viewer"]`),
+      ).not.toBeNull();
       expect(document.querySelector(`a[href="${CHROME_WEB_STORE_URL}"]`)).not.toBeNull();
       expect(document.querySelector(`a[href="${EDGE_ADDONS_URL}"]`)).not.toBeNull();
-      if (locale === "en") {
-        expect(homepage.querySelector(`a[href="${guidePath(slug, "en")}"]`)).not.toBeNull();
-      }
+      expect(homepage.querySelector(`a[href="${guidePath(slug, locale)}"]`)).not.toBeNull();
       expect(sitemap).toContain(`<loc>${url}</loc>`);
 
       const schemaText = document.querySelector('script[type="application/ld+json"]')?.textContent;
@@ -56,8 +58,11 @@ describe("search landing pages", () => {
         "@graph": Array<{
           "@type": string;
           mainEntity?: Array<{ name: string; acceptedAnswer: { text: string } }>;
+          itemListElement?: Array<{ position: number; item: string }>;
         }>;
       };
+      const breadcrumbNode = schema["@graph"].find((entry) => entry["@type"] === "BreadcrumbList");
+      expect(breadcrumbNode?.itemListElement?.[0]?.item).toBe(`${SITE_ORIGIN}${expectedHomeHref}`);
       const faqNode = schema["@graph"].find((entry) => entry["@type"] === "FAQPage");
       expect(faqNode?.mainEntity).toHaveLength(guides[slug][locale].faqs.length);
       for (const item of guides[slug][locale].faqs) {

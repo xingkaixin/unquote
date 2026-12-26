@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { renderChangelogPage } from "../src/changelog-page";
 import { changelogLocales, changelogPaths } from "../src/changelog-routes";
+import { homePaths } from "../src/site-links";
 
 const SITE_ORIGIN = "https://unquote.xingkaixin.me";
 
@@ -38,6 +39,12 @@ describe("product updates page", () => {
     expect(document.querySelector('link[rel="canonical"]')?.getAttribute("href")).toBe(
       canonicalUrl,
     );
+    expect(document.querySelector("a.brand")?.getAttribute("href")).toBe(homePaths[locale]);
+    expect(
+      document
+        .querySelector('a.primary-link[data-umami-event="open-viewer"]')
+        ?.getAttribute("href"),
+    ).toBe(homePaths[locale]);
     expect(document.querySelectorAll('link[rel="alternate"]')).toHaveLength(4);
     expect(document.querySelector('meta[property="og:locale"]')?.getAttribute("content")).toBe(
       { en: "en_US", "zh-CN": "zh_CN", ja: "ja_JP" }[locale],
@@ -50,10 +57,13 @@ describe("product updates page", () => {
         "@type": string;
         inLanguage?: string;
         blogPost?: Array<{ inLanguage: string; url: string }>;
+        itemListElement?: Array<{ position: number; item: string }>;
       }>;
     };
     const blog = schema["@graph"].find((entry) => entry["@type"] === "Blog");
+    const breadcrumb = schema["@graph"].find((entry) => entry["@type"] === "BreadcrumbList");
 
+    expect(breadcrumb?.itemListElement?.[0]?.item).toBe(`${SITE_ORIGIN}${homePaths[locale]}`);
     expect(blog?.inLanguage).toBe(locale);
     const releases = [...document.querySelectorAll("article.release")];
     expect(blog?.blogPost?.map(({ inLanguage, url }) => ({ inLanguage, url }))).toEqual(

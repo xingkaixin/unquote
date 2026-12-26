@@ -1,7 +1,16 @@
-import type { WelcomeCopy } from "./welcome-copy";
 import type { ReactNode } from "react";
-import type { createTranslator } from "@unquote/ui/i18n";
-import { CHROME_WEB_STORE_URL, EDGE_ADDONS_URL, GITHUB_URL, guidePath } from "./site-links";
+import type { Locale, createTranslator } from "@unquote/ui/i18n";
+import { changelogPaths } from "./changelog-routes.ts";
+import {
+  CHROME_WEB_STORE_URL,
+  EDGE_ADDONS_URL,
+  GITHUB_URL,
+  guidePath,
+  homeLocales,
+  homePaths,
+  localeMeta,
+} from "./site-links.ts";
+import type { WelcomeCopy } from "./welcome-copy.ts";
 
 export const welcomeExample = {
   input: JSON.stringify({ body: JSON.stringify({ user: { id: 42 } }) }, null, 2),
@@ -9,13 +18,22 @@ export const welcomeExample = {
 };
 
 interface ImportWelcomeProps {
+  locale: Locale;
   copy: WelcomeCopy;
   t: ReturnType<typeof createTranslator>;
   children: ReactNode;
   onTryExample?: () => void;
+  onSelectLocale?: (locale: Locale) => void;
 }
 
-export const ImportWelcome = ({ t, copy, children, onTryExample }: ImportWelcomeProps) => (
+export const ImportWelcome = ({
+  locale,
+  t,
+  copy,
+  children,
+  onTryExample,
+  onSelectLocale,
+}: ImportWelcomeProps) => (
   <div className="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10">
     <div className="my-auto flex w-full max-w-[660px] flex-col gap-6">
       <div className="flex flex-col gap-2.5">
@@ -145,6 +163,34 @@ export const ImportWelcome = ({ t, copy, children, onTryExample }: ImportWelcome
           ))}
         </ul>
       </nav>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-xs text-text-secondary">
+        <a
+          href={changelogPaths[locale]}
+          hrefLang={locale}
+          className="hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          {t("app.changelog")}
+        </a>
+        <nav aria-label={t("locale.toggle")} className="flex flex-wrap items-center gap-3">
+          {homeLocales.map((candidate) => (
+            <a
+              key={candidate}
+              href={homePaths[candidate]}
+              lang={candidate}
+              hrefLang={candidate}
+              aria-current={candidate === locale ? "page" : undefined}
+              onClick={onSelectLocale ? () => onSelectLocale(candidate) : undefined}
+              className={
+                candidate === locale
+                  ? "font-medium text-text-primary hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  : "hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              }
+            >
+              {localeMeta[candidate].languageLabel}
+            </a>
+          ))}
+        </nav>
+      </div>
     </div>
   </div>
 );

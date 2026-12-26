@@ -4,15 +4,33 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import svgr from "vite-plugin-svgr";
-import { renderHomepage } from "./src/homepage.tsx";
+import { renderHomepagePage } from "./src/homepage.tsx";
 import { renderChangelogPage } from "./src/changelog-page.ts";
 import { isChangelogLocale } from "./src/changelog-routes.ts";
 import { renderGuidePage } from "./src/guide-page.tsx";
 import { addAnalytics } from "./src/analytics.ts";
+import { isHomeLocale } from "./src/site-links.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const homeLocalePattern = /\sdata-home-locale="([^"]+)"/;
+
 const changelogLocalePattern = /\sdata-changelog-locale="([^"]+)"/;
+
+const homePagesPlugin = {
+  name: "unquote-homepage",
+  transformIndexHtml: {
+    order: "pre",
+    handler(html) {
+      const locale = html.match(homeLocalePattern)?.[1];
+      if (!locale) return html;
+      if (!isHomeLocale(locale)) {
+        throw new Error(`Unsupported home locale: ${locale}`);
+      }
+      return renderHomepagePage(locale);
+    },
+  },
+} satisfies Plugin;
 
 const changelogPagesPlugin = {
   name: "unquote-changelog-pages",
@@ -31,12 +49,7 @@ const changelogPagesPlugin = {
 
 export default defineConfig({
   plugins: [
-    {
-      name: "unquote-homepage",
-      transformIndexHtml(html) {
-        return html.replace("<!--unquote-homepage-->", renderHomepage());
-      },
-    },
+    homePagesPlugin,
     changelogPagesPlugin,
     {
       name: "unquote-guide-pages",
@@ -72,6 +85,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         app: path.resolve(__dirname, "./index.html"),
+        appZhCN: path.resolve(__dirname, "./zh-CN/index.html"),
+        appJa: path.resolve(__dirname, "./ja/index.html"),
         changelog: path.resolve(__dirname, "./changelog/index.html"),
         changelogZhCN: path.resolve(__dirname, "./zh-CN/changelog/index.html"),
         changelogJa: path.resolve(__dirname, "./ja/changelog/index.html"),

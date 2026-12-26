@@ -8,6 +8,7 @@ import {
   guideLocales,
   guidePath,
   guideSlugs,
+  homePath,
   isGuideLocale,
   isGuideSlug,
   type GuideLocale,
@@ -74,6 +75,8 @@ export const renderGuidePage = (slugInput: string, localeInput: string = "en") =
   const ui = chromeCopy[locale];
   const url = `${SITE_ORIGIN}${guidePath(slug, locale)}`;
   const enUrl = `${SITE_ORIGIN}${guidePath(slug, "en")}`;
+  const homeHref = homePath(locale);
+  const homeUrl = `${SITE_ORIGIN}${homeHref}`;
   const otherLocaleHref = guidePath(slug, otherLocale);
 
   const schema = {
@@ -90,9 +93,9 @@ export const renderGuidePage = (slugInput: string, localeInput: string = "en") =
       {
         "@type": "SoftwareApplication",
         name: "Unquote",
-        url: `${SITE_ORIGIN}/`,
+        url: homeUrl,
         applicationCategory: "DeveloperApplication",
-        operatingSystem: "Web, Chrome, Edge, Safari",
+        operatingSystem: "Web, Chrome, Edge",
         isAccessibleForFree: true,
         offers: {
           "@type": "Offer",
@@ -116,7 +119,7 @@ export const renderGuidePage = (slugInput: string, localeInput: string = "en") =
       {
         "@type": "BreadcrumbList",
         itemListElement: [
-          { "@type": "ListItem", position: 1, name: "Unquote", item: `${SITE_ORIGIN}/` },
+          { "@type": "ListItem", position: 1, name: "Unquote", item: homeUrl },
           { "@type": "ListItem", position: 2, name: guide.heading, item: url },
         ],
       },
@@ -189,7 +192,7 @@ export const renderGuidePage = (slugInput: string, localeInput: string = "en") =
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
                     <nav aria-label="Breadcrumb" className="flex items-center gap-2 font-mono">
                       <a
-                        href="/"
+                        href={homeHref}
                         data-umami-event="open-viewer"
                         data-umami-event-guide={slug}
                         className="text-accent hover:underline"
@@ -208,6 +211,7 @@ export const renderGuidePage = (slugInput: string, localeInput: string = "en") =
                       </a>
                       <a
                         href={otherLocaleHref}
+                        lang={otherLocale}
                         hrefLang={otherLocale}
                         className="text-text-secondary hover:text-accent hover:underline"
                       >
@@ -226,7 +230,7 @@ export const renderGuidePage = (slugInput: string, localeInput: string = "en") =
                 <p className="m-0 rounded-md border border-border bg-surface-100 p-4 text-sm text-text-secondary">
                   {ui.enableJavaScript}{" "}
                   <a
-                    href="/"
+                    href={homeHref}
                     data-umami-event="open-viewer"
                     data-umami-event-guide={slug}
                     className="font-medium text-text-primary underline underline-offset-2 hover:text-accent"

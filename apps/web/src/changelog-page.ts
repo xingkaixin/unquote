@@ -1,7 +1,6 @@
 import type { Locale } from "@unquote/ui";
 import { changelogLocales, changelogPaths } from "./changelog-routes.ts";
-
-const SITE_ORIGIN = "https://unquote.xingkaixin.me";
+import { SITE_ORIGIN, homePaths, localeMeta } from "./site-links.ts";
 
 interface ReleaseCopy {
   version: string;
@@ -603,12 +602,6 @@ const changelogCopy = {
   },
 } satisfies Record<Locale, ChangelogCopy>;
 
-const localeMetadata = {
-  en: { ogLocale: "en_US", languageLabel: "English" },
-  "zh-CN": { ogLocale: "zh_CN", languageLabel: "简体中文" },
-  ja: { ogLocale: "ja_JP", languageLabel: "日本語" },
-} as const satisfies Record<Locale, { ogLocale: string; languageLabel: string }>;
-
 const escapeHtml = (value: string) =>
   value.replace(
     /[&<>"']/g,
@@ -640,7 +633,7 @@ const renderOgLocaleAlternates = (locale: Locale) =>
     .filter((candidate) => candidate !== locale)
     .map(
       (candidate) =>
-        `<meta property="og:locale:alternate" content="${localeMetadata[candidate].ogLocale}" />`,
+        `<meta property="og:locale:alternate" content="${localeMeta[candidate].ogLocale}" />`,
     )
     .join("\n    ");
 
@@ -684,7 +677,7 @@ const renderSchema = (locale: Locale, copy: ChangelogCopy, canonicalUrl: string)
               "@type": "ListItem",
               position: 1,
               name: "Unquote",
-              item: `${SITE_ORIGIN}/`,
+              item: absoluteUrl(homePaths[locale]),
             },
             {
               "@type": "ListItem",
@@ -734,7 +727,7 @@ const renderLanguageLinks = (locale: Locale, label: string) =>
           ${changelogLocales
             .map(
               (candidate) =>
-                `<a href="${changelogPaths[candidate]}" lang="${candidate}" hreflang="${candidate}"${candidate === locale ? ' aria-current="page"' : ""}>${localeMetadata[candidate].languageLabel}</a>`,
+                `<a href="${changelogPaths[candidate]}" lang="${candidate}" hreflang="${candidate}"${candidate === locale ? ' aria-current="page"' : ""}>${localeMeta[candidate].languageLabel}</a>`,
             )
             .join("\n          ")}
         </nav>`;
@@ -774,7 +767,7 @@ export const renderChangelogPage = (locale: Locale) => {
     <meta property="og:image:alt" content="${escapeHtml(copy.socialImageAlt)}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:locale" content="${localeMetadata[locale].ogLocale}" />
+    <meta property="og:locale" content="${localeMeta[locale].ogLocale}" />
     ${renderOgLocaleAlternates(locale)}
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${escapeHtml(copy.title)}" />
@@ -788,13 +781,13 @@ export const renderChangelogPage = (locale: Locale) => {
     <a class="skip-link" href="#main-content">${escapeHtml(copy.skipLink)}</a>
     <header class="site-header">
       <div class="header-inner">
-        <a class="brand" href="/" aria-label="${escapeHtml(copy.homeLabel)}">
+        <a class="brand" href="${homePaths[locale]}" aria-label="${escapeHtml(copy.homeLabel)}">
           <img src="/favicon.svg" width="26" height="26" alt="" />
           <span>UNQUOTE</span>
         </a>
         <nav aria-label="${escapeHtml(copy.primaryNavigationLabel)}">
           <a class="nav-link" href="#latest">${escapeHtml(copy.latestNavigation)}</a>
-          <a class="primary-link" href="/" data-umami-event="open-viewer" data-umami-event-source="changelog">${escapeHtml(copy.openUnquote)}</a>
+          <a class="primary-link" href="${homePaths[locale]}" data-umami-event="open-viewer" data-umami-event-source="changelog">${escapeHtml(copy.openUnquote)}</a>
         </nav>
       </div>
     </header>

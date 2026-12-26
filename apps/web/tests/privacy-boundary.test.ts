@@ -6,7 +6,8 @@ import { addAnalytics } from "../src/analytics";
 import { renderChangelogPage } from "../src/changelog-page";
 import { changelogLocales } from "../src/changelog-routes";
 import { renderGuidePage } from "../src/guide-page";
-import { guideLocales, guideSlugs } from "../src/site-links";
+import { renderHomepagePage } from "../src/homepage";
+import { guideLocales, guideSlugs, homeLocales } from "../src/site-links";
 
 const readWebFile = (relativePath: string) =>
   readFileSync(fileURLToPath(new URL(`../${relativePath}`, import.meta.url)), "utf8");
@@ -35,7 +36,7 @@ const parseContentSecurityPolicy = (headers: string) => {
 
 describe("web privacy boundary", () => {
   it.each([
-    ["home", readWebFile("index.html")],
+    ...homeLocales.map((locale) => [`home ${locale}`, renderHomepagePage(locale)]),
     ...changelogLocales.map((locale) => [`changelog ${locale}`, renderChangelogPage(locale)]),
     ...guideSlugs.flatMap((slug) =>
       guideLocales.map((locale) => [`${locale}/${slug}`, renderGuidePage(slug, locale)]),
