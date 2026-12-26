@@ -8,19 +8,12 @@ catalog:
   react-dom: ^19.3.1
   sonner: ^2.0.8
   tailwindcss: ^4.3.5
-  vite: ^8.3.8
+  vite: ^8.4.6
 
 overrides:
+  domutils: '>=4.1.2'
   react: 'catalog:'
   react-dom: 'catalog:'
 
 allowBuilds:
   esbuild: true
-
-audit:
-  ignore:
-    # Temporary while the development-only picomatch versions lack fixes.
-    - GHSA-fc5q-39xc-vjpf
-
-minimumReleaseAgeExclude:
-  - '@types/node@24.19.4'

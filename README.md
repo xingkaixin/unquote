@@ -43,7 +43,7 @@
 
 ## 开发
 
-需要 [mise](https://mise.jdx.dev/)。仓库通过 `mise.toml` 固定 Node.js 24.20.0 和 pnpm 12.3.4。
+需要 [mise](https://mise.jdx.dev/)。仓库通过 `mise.toml` 固定 Node.js 24.24.0 和 pnpm 12.31.0。
 
 ```bash
 mise install
