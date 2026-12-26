@@ -17,6 +17,8 @@ const createBuild = (webHtml: string) => {
   temporaryRoots.push(root);
   const files = {
     "dist/web/index.html": `${webHtml}<link rel="stylesheet" href="/assets/index.css">`,
+    "dist/web/zh-CN/index.html": `${webHtml}<link rel="stylesheet" href="/assets/index.css">`,
+    "dist/web/ja/index.html": `${webHtml}<link rel="stylesheet" href="/assets/index.css">`,
     "dist/web/changelog/index.html": '<link rel="stylesheet" href="/assets/changelog.css">',
     "dist/web/zh-CN/changelog/index.html": '<link rel="stylesheet" href="/assets/changelog.css">',
     "dist/web/ja/changelog/index.html": '<link rel="stylesheet" href="/assets/changelog.css">',
@@ -69,6 +71,8 @@ describe("UI bundle budget", () => {
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("web: initial JS 10 bytes");
+    expect(result.stdout).toContain("web home zh-CN: initial JS 10 bytes");
+    expect(result.stdout).toContain("web home ja: initial JS 10 bytes");
     expect(result.stdout).toContain("web landing sse-viewer: initial JS 10 bytes");
     expect(result.stdout).toContain("extension: initial JS 10 bytes");
   });

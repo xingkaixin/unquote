@@ -102,10 +102,11 @@ each surface:
 
 Static Web pages (localized changelogs) are measured separately because their
 styles are not downloaded with the application entry. Each static page has a
-10,000 byte / 3,000 byte gzip CSS budget. Interactive topic landing pages
-(`/jsonl-viewer/`, `/json-unescape/`, `/agent-log-viewer/`, `/sse-viewer/`, and
-their `/zh-CN/` counterparts) share the application entry assets and are gated
-against the Web initial JavaScript and CSS budgets.
+10,000 byte / 3,000 byte gzip CSS budget. Localized homepages (`/zh-CN/`,
+`/ja/`) and interactive topic landing pages (`/jsonl-viewer/`,
+`/json-unescape/`, `/agent-log-viewer/`, `/sse-viewer/`, and their `/zh-CN/`
+counterparts) share the application entry assets and are gated against the Web
+initial JavaScript and CSS budgets.
 
 The current Web build measures about 569 KiB / 184 KiB gzip for initial JS and
 806 KiB / 263 KiB gzip for all UI JS. The extension carries a small options-page

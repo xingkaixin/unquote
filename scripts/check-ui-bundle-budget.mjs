@@ -55,6 +55,8 @@ const staticPages = [
 ];
 
 const interactiveLandingPages = [
+  { name: "web home zh-CN", root: "dist/web", html: "dist/web/zh-CN/index.html" },
+  { name: "web home ja", root: "dist/web", html: "dist/web/ja/index.html" },
   { name: "web landing jsonl-viewer", root: "dist/web", html: "dist/web/jsonl-viewer/index.html" },
   {
     name: "web landing json-unescape",
