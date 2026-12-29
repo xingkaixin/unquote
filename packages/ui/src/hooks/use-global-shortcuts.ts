@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { onSettled, type Accessor } from "solid-js";
 
 export const isTextEditingElement = (element: Element | null) =>
   element instanceof HTMLInputElement ||
@@ -18,15 +18,12 @@ export interface GlobalShortcut {
 }
 
 // A single window keydown listener dispatching to a command table, instead of
-// one effect per shortcut. Shortcuts are read from a ref so callers can pass a
-// fresh array every render without tearing down and re-adding the listener.
-export const useGlobalShortcuts = (shortcuts: GlobalShortcut[]): void => {
-  const shortcutsRef = useRef(shortcuts);
-  shortcutsRef.current = shortcuts;
-
-  useEffect(() => {
+// one effect per shortcut. Callers supply an accessor so the listener reads the
+// current shortcut table without tearing down and re-registering.
+export const useGlobalShortcuts = (getShortcuts: Accessor<GlobalShortcut[]>): void => {
+  onSettled(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      for (const shortcut of shortcutsRef.current) {
+      for (const shortcut of getShortcuts()) {
         if (!shortcut.matches(event)) {
           continue;
         }
@@ -44,5 +41,5 @@ export const useGlobalShortcuts = (shortcuts: GlobalShortcut[]): void => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  });
 };

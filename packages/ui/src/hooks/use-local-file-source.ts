@@ -1,6 +1,13 @@
 import type { JsonlRecord } from "@unquote/core";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onSettled,
+  untrack,
+  type Accessor,
+} from "solid-js";
+import { toast } from "solid-sonner";
 import { useTranslation } from "../i18n/context";
 import { reportDiagnostic } from "../lib/diagnostics";
 import { cacheFullRecords, type FullRecordCacheEntries } from "../lib/full-record-cache";
@@ -65,147 +72,147 @@ const createFullRecordCache = (sourceRevision: SourceRevision): FullRecordCache 
  * `useSearchWorker`; this hook owns only browse-time record state.
  */
 export const useLocalFileSource = (
-  access: LocalFileRecordAccess | null,
-  sourceRevision: SourceRevision,
+  access: Accessor<LocalFileRecordAccess | null>,
+  sourceRevision: Accessor<SourceRevision>,
 ): LocalFileSource => {
   const { t } = useTranslation();
-  const [fullRecordCache, setFullRecordCache] = useState<FullRecordCache>(() =>
-    createFullRecordCache(sourceRevision),
+  const [fullRecordCache, setFullRecordCache] = createSignal<FullRecordCache>(
+    createFullRecordCache(untrack(sourceRevision)),
   );
-  // A revision-changing render runs before the layout-effect reset, so reject
-  // the previous revision's cache on the read path too.
-  const fullRecordsByLine = belongsToSourceRevision(sourceRevision, fullRecordCache)
-    ? fullRecordCache.recordsByLine
-    : emptyFullRecordsByLine;
-  const fullRecordScopeRef = useRef<FullRecordScope>(createFullRecordScope(access, sourceRevision));
-
-  // Replace the whole scope before browser events can request Full Records from
-  // a newly committed source.
-  useLayoutEffect(() => {
-    const previous = fullRecordScopeRef.current;
-    if (belongsToSourceRevision(sourceRevision, previous) && previous.access === access) {
-      return;
-    }
-
-    previous.controller.abort();
-    fullRecordScopeRef.current = createFullRecordScope(access, sourceRevision);
-    setFullRecordCache(createFullRecordCache(sourceRevision));
-  }, [access, sourceRevision]);
-
-  useEffect(
-    () => () => {
-      fullRecordScopeRef.current.controller.abort();
-    },
-    [],
+  // Reject the previous revision's cache on the read path before the effect reset runs.
+  const fullRecordsByLine = createMemo(() => {
+    const cache = fullRecordCache();
+    return belongsToSourceRevision(sourceRevision(), cache)
+      ? cache.recordsByLine
+      : emptyFullRecordsByLine;
+  });
+  let fullRecordScope: FullRecordScope = createFullRecordScope(
+    untrack(access),
+    untrack(sourceRevision),
   );
 
-  // Runs once per tick per scope: collects every line queued by
-  // `requestFullRecord` since the last flush and resolves them with one scan
-  // instead of one per record.
-  const flushFullRecordScope = useCallback(
-    (scope: FullRecordScope) => {
-      scope.flushScheduled = false;
-      if (fullRecordScopeRef.current !== scope || scope.controller.signal.aborted) {
-        scope.pendingLines.clear();
-        return;
-      }
-
-      const batch = scope.pendingLines;
-      scope.pendingLines = new Set();
-      if (batch.size === 0 || !scope.access) {
-        return;
-      }
-
-      for (const lineNumber of batch) {
-        scope.inFlightLines.add(lineNumber);
-      }
-
-      void scope.access
-        .readRecords(batch, scope.controller.signal)
-        .then((records) => {
-          if (fullRecordScopeRef.current !== scope || scope.controller.signal.aborted) {
-            return;
-          }
-
-          setFullRecordCache((current) => {
-            if (fullRecordScopeRef.current !== scope) {
-              return current;
-            }
-
-            const currentCacheBelongsToScope = belongsToSourceRevision(
-              scope.sourceRevision,
-              current,
-            );
-            const currentRecords = currentCacheBelongsToScope
-              ? current.recordsByLine
-              : emptyFullRecordsByLine;
-            const next = cacheFullRecords(currentRecords, records.values());
-            if (currentCacheBelongsToScope && next === current.recordsByLine) {
-              return current;
-            }
-
-            return { sourceRevision: scope.sourceRevision, recordsByLine: next };
-          });
-        })
-        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
-        .catch((error: unknown) => {
-          if (fullRecordScopeRef.current === scope && !scope.controller.signal.aborted) {
-            reportDiagnostic("source.full-record", error);
-            toast.error(t("input.readFailed"));
-          }
-        })
-        .finally(() => {
-          if (fullRecordScopeRef.current === scope) {
-            // Clearing the in-flight marks also lets failed lines retry when
-            // they scroll back into view.
-            for (const lineNumber of batch) {
-              scope.inFlightLines.delete(lineNumber);
-            }
-          }
-        });
-    },
-    [t],
-  );
-
-  const requestFullRecord = useCallback(
-    (record: JsonlRecord) => {
-      if (!access || record.status !== "preview") {
-        return;
-      }
-
-      const lineNumber = record.lineNumber;
-      const scope = fullRecordScopeRef.current;
+  createEffect(
+    () => ({ access: access(), sourceRevision: sourceRevision() }),
+    ({ access: nextAccess, sourceRevision: nextRevision }) => {
       if (
-        !belongsToSourceRevision(sourceRevision, scope) ||
-        scope.access !== access ||
-        fullRecordsByLine.has(lineNumber) ||
-        scope.inFlightLines.has(lineNumber) ||
-        scope.pendingLines.has(lineNumber)
+        belongsToSourceRevision(nextRevision, fullRecordScope) &&
+        fullRecordScope.access === nextAccess
       ) {
         return;
       }
 
-      scope.pendingLines.add(lineNumber);
-      if (!scope.flushScheduled) {
-        scope.flushScheduled = true;
-        queueMicrotask(() => flushFullRecordScope(scope));
-      }
+      fullRecordScope.controller.abort();
+      fullRecordScope = createFullRecordScope(nextAccess, nextRevision);
+      setFullRecordCache(createFullRecordCache(nextRevision));
     },
-    [access, flushFullRecordScope, fullRecordsByLine, sourceRevision],
   );
 
-  const resolveRecord = useCallback(
-    (record: JsonlRecord) => fullRecordsByLine.get(record.lineNumber)?.record ?? record,
-    [fullRecordsByLine],
-  );
+  onSettled(() => () => {
+    fullRecordScope.controller.abort();
+  });
 
-  const resolveRecords = useCallback(
-    async (records: JsonlRecord[], signal?: AbortSignal, maxBytes?: number) => {
-      signal?.throwIfAborted();
-      return access ? access.resolveRecords(records.map(resolveRecord), signal, maxBytes) : records;
-    },
-    [access, resolveRecord],
-  );
+  // Runs once per tick per scope: collects every line queued by
+  // `requestFullRecord` since the last flush and resolves them with one scan
+  // instead of one per record.
+  const flushFullRecordScope = (scope: FullRecordScope) => {
+    scope.flushScheduled = false;
+    if (fullRecordScope !== scope || scope.controller.signal.aborted) {
+      scope.pendingLines.clear();
+      return;
+    }
+
+    const batch = scope.pendingLines;
+    scope.pendingLines = new Set();
+    if (batch.size === 0 || !scope.access) {
+      return;
+    }
+
+    for (const lineNumber of batch) {
+      scope.inFlightLines.add(lineNumber);
+    }
+
+    void scope.access
+      .readRecords(batch, scope.controller.signal)
+      .then((records) => {
+        if (fullRecordScope !== scope || scope.controller.signal.aborted) {
+          return;
+        }
+
+        setFullRecordCache((current) => {
+          if (fullRecordScope !== scope) {
+            return current;
+          }
+
+          const currentCacheBelongsToScope = belongsToSourceRevision(scope.sourceRevision, current);
+          const currentRecords = currentCacheBelongsToScope
+            ? current.recordsByLine
+            : emptyFullRecordsByLine;
+          const next = cacheFullRecords(currentRecords, records.values());
+          if (currentCacheBelongsToScope && next === current.recordsByLine) {
+            return current;
+          }
+
+          return { sourceRevision: scope.sourceRevision, recordsByLine: next };
+        });
+      })
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
+      .catch((error: unknown) => {
+        if (fullRecordScope === scope && !scope.controller.signal.aborted) {
+          reportDiagnostic("source.full-record", error);
+          toast.error(t("input.readFailed"));
+        }
+      })
+      .finally(() => {
+        if (fullRecordScope === scope) {
+          // Clearing the in-flight marks also lets failed lines retry when
+          // they scroll back into view.
+          for (const lineNumber of batch) {
+            scope.inFlightLines.delete(lineNumber);
+          }
+        }
+      });
+  };
+
+  const requestFullRecord = (record: JsonlRecord) => {
+    const currentAccess = untrack(access);
+    if (!currentAccess || record.status !== "preview") {
+      return;
+    }
+
+    const currentRevision = untrack(sourceRevision);
+    const lineNumber = record.lineNumber;
+    const scope = fullRecordScope;
+    if (
+      !belongsToSourceRevision(currentRevision, scope) ||
+      scope.access !== currentAccess ||
+      untrack(fullRecordsByLine).has(lineNumber) ||
+      scope.inFlightLines.has(lineNumber) ||
+      scope.pendingLines.has(lineNumber)
+    ) {
+      return;
+    }
+
+    scope.pendingLines.add(lineNumber);
+    if (!scope.flushScheduled) {
+      scope.flushScheduled = true;
+      queueMicrotask(() => flushFullRecordScope(scope));
+    }
+  };
+
+  const resolveRecord = (record: JsonlRecord) =>
+    fullRecordsByLine().get(record.lineNumber)?.record ?? record;
+
+  const resolveRecords = async (
+    records: JsonlRecord[],
+    signal?: AbortSignal,
+    maxBytes?: number,
+  ) => {
+    signal?.throwIfAborted();
+    const currentAccess = access();
+    return currentAccess
+      ? currentAccess.resolveRecords(records.map(resolveRecord), signal, maxBytes)
+      : records;
+  };
 
   return {
     resolveRecord,

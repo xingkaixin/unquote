@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js";
 import { resolveSourceWork } from "../lib/published-source";
 import type { PublishedSourceRevision } from "../lib/published-source";
 import type { SearchOptions, SearchResultSet } from "../lib/record-search";
@@ -27,10 +27,10 @@ type SearchWorkerStateUpdate =
   | ((current: SearchWorkerState) => SearchWorkerState);
 
 export interface SearchWorkerResult {
-  sourceRevision: SourceRevision;
-  result: SearchResultSet | null;
-  status: SearchStatus;
-  errorKind: SearchErrorKind | null;
+  readonly sourceRevision: SourceRevision;
+  readonly result: SearchResultSet | null;
+  readonly status: SearchStatus;
+  readonly errorKind: SearchErrorKind | null;
   requestWindow: (matchIndexes: Float64Array) => void;
   flushDebounce: () => void;
 }
@@ -94,145 +94,177 @@ const hasSameIndexes = (left: Float64Array, right: Float64Array) => {
   return true;
 };
 
-export const useSearchWorker = (params: {
-  source: PublishedSourceRevision;
-  query: string;
-  options: SearchOptions;
-  debounceMs?: number;
-}): SearchWorkerResult => {
-  const { source, query, options: requestedOptions, debounceMs = 0 } = params;
-  const { text, forcedFormat, sourceAccess, sourceRevision } = resolveSourceWork(source);
-  const options = useMemo<SearchOptions>(
+export interface UseSearchWorkerParams {
+  readonly source: PublishedSourceRevision;
+  readonly query: string;
+  readonly options: SearchOptions;
+  readonly debounceMs?: number | undefined;
+}
+
+export const useSearchWorker = (params: UseSearchWorkerParams): SearchWorkerResult => {
+  const work = createMemo(() => resolveSourceWork(params.source), {
+    equals: (prev, next) =>
+      prev.sourceRevision === next.sourceRevision &&
+      prev.text === next.text &&
+      prev.forcedFormat === next.forcedFormat &&
+      prev.sourceAccess === next.sourceAccess,
+  });
+  const debounceMs = createMemo(() => params.debounceMs ?? 0);
+  const options = createMemo<SearchOptions>(
     () => ({
-      syntax: requestedOptions.syntax,
-      caseSensitive: requestedOptions.caseSensitive,
+      syntax: params.options.syntax,
+      caseSensitive: params.options.caseSensitive,
     }),
-    [requestedOptions.caseSensitive, requestedOptions.syntax],
+    {
+      equals: (prev, next) =>
+        prev.syntax === next.syntax && prev.caseSensitive === next.caseSensitive,
+    },
   );
-  const searchIdentity = useMemo(
-    () => createSearchIdentity(sourceRevision, query, options),
-    [options, query, sourceRevision],
+  const searchIdentity = createMemo(
+    () => createSearchIdentity(work().sourceRevision, params.query, options()),
+    { equals: hasSameSearchIdentity },
   );
-  const [state, setState] = useState<SearchWorkerState>(() =>
-    query ? pendingResult(searchIdentity) : idleResult(searchIdentity),
+
+  const initialIdentity = untrack(searchIdentity);
+  const [state, setState] = createSignal<SearchWorkerState>(
+    initialIdentity.query ? pendingResult(initialIdentity) : idleResult(initialIdentity),
   );
-  const commitState = useCallback((update: SearchWorkerStateUpdate) => {
+  const commitState = (update: SearchWorkerStateUpdate) => {
     setState((current) =>
       commitSourceRevisionResult(current, typeof update === "function" ? update(current) : update),
     );
-  }, []);
-  const [executor] = useState(createSearchExecutor);
-  const [windowRequest, setWindowRequest] = useState<SearchWindowRequest | null>(null);
-  const activeWindowIndexes =
-    windowRequest && hasSameSearchIdentity(windowRequest, searchIdentity)
-      ? windowRequest.matchIndexes
-      : undefined;
-  const canRequestWindow = hasSameSearchIdentity(state, searchIdentity) && state.result !== null;
-  const requestWindow = useCallback(
-    (matchIndexes: Float64Array) => {
-      if (!canRequestWindow || matchIndexes.length === 0) {
-        return;
-      }
-      const nextIndexes = Float64Array.from(matchIndexes);
-      setWindowRequest((current) => {
-        if (
-          current &&
-          hasSameSearchIdentity(current, searchIdentity) &&
-          hasSameIndexes(current.matchIndexes, nextIndexes)
-        ) {
-          return current;
-        }
-        return { ...searchIdentity, matchIndexes: nextIndexes };
-      });
-    },
-    [canRequestWindow, searchIdentity],
-  );
+  };
+  const executor = createSearchExecutor();
+  const [windowRequest, setWindowRequest] = createSignal<SearchWindowRequest | null>(null);
+  const activeWindowIndexes = createMemo(() => {
+    const req = windowRequest();
+    const identity = searchIdentity();
+    return req && hasSameSearchIdentity(req, identity) ? req.matchIndexes : undefined;
+  });
+  const canRequestWindow = createMemo(() => {
+    const current = state();
+    return hasSameSearchIdentity(current, searchIdentity()) && current.result !== null;
+  });
 
-  const pendingDispatchRef = useRef<(() => void) | null>(null);
-  const flushDebounce = useCallback(() => pendingDispatchRef.current?.(), []);
-
-  useEffect(() => () => executor.dispose(), [executor]);
-
-  useEffect(() => {
-    if (!query) {
-      executor.invalidate();
-      setWindowRequest(null);
-      commitState(idleResult(searchIdentity));
+  const requestWindow = (matchIndexes: Float64Array) => {
+    if (!untrack(canRequestWindow) || matchIndexes.length === 0) {
       return;
     }
-    if (!activeWindowIndexes) {
-      setWindowRequest(null);
-      commitState(pendingResult(searchIdentity));
-    }
+    const identity = untrack(searchIdentity);
+    const nextIndexes = Float64Array.from(matchIndexes);
+    setWindowRequest((current) => {
+      if (
+        current &&
+        hasSameSearchIdentity(current, identity) &&
+        hasSameIndexes(current.matchIndexes, nextIndexes)
+      ) {
+        return current;
+      }
+      return { ...identity, matchIndexes: nextIndexes };
+    });
+  };
 
-    let executionCleanup: (() => void) | undefined;
-    const dispatch = () => {
-      executionCleanup = executor.run(
-        {
-          sourceRevision,
-          text,
-          forcedFormat,
-          sourceAccess,
-          query,
-          options,
-          ...(activeWindowIndexes ? { windowIndexes: activeWindowIndexes } : {}),
-        },
-        {
-          onComplete: (result) => commitState(completedResult(searchIdentity, result)),
-          onWindowComplete: (resultWindow) =>
-            commitState((current) =>
-              hasSameSearchIdentity(current, searchIdentity) && current.result
-                ? { ...current, result: { ...current.result, window: resultWindow } }
-                : current,
-            ),
-          onFailure: (errorKind) => commitState(failedResult(searchIdentity, errorKind)),
-        },
-      );
-    };
+  let pendingDispatch: (() => void) | null = null;
+  const flushDebounce = () => pendingDispatch?.();
 
-    if (debounceMs > 0 && !activeWindowIndexes) {
-      const dispatchPending = () => {
-        window.clearTimeout(debounceTimeoutId);
-        pendingDispatchRef.current = null;
-        dispatch();
+  onSettled(() => () => executor.dispose());
+
+  createEffect(
+    () => ({
+      identity: searchIdentity(),
+      work: work(),
+      options: options(),
+      debounceMs: debounceMs(),
+      windowIndexes: activeWindowIndexes(),
+    }),
+    ({
+      identity,
+      work: currentWork,
+      options: currentOptions,
+      debounceMs: currentDebounceMs,
+      windowIndexes,
+    }) => {
+      if (!identity.query) {
+        executor.invalidate();
+        setWindowRequest(null);
+        commitState(idleResult(identity));
+        return;
+      }
+      if (!windowIndexes) {
+        setWindowRequest(null);
+        commitState(pendingResult(identity));
+      }
+
+      let executionCleanup: (() => void) | undefined;
+      const dispatch = () => {
+        executionCleanup = executor.run(
+          {
+            sourceRevision: currentWork.sourceRevision,
+            text: currentWork.text,
+            forcedFormat: currentWork.forcedFormat,
+            sourceAccess: currentWork.sourceAccess,
+            query: identity.query,
+            options: currentOptions,
+            ...(windowIndexes ? { windowIndexes } : {}),
+          },
+          {
+            onComplete: (result) => commitState(completedResult(identity, result)),
+            onWindowComplete: (resultWindow) =>
+              commitState((current) =>
+                hasSameSearchIdentity(current, identity) && current.result
+                  ? { ...current, result: { ...current.result, window: resultWindow } }
+                  : current,
+              ),
+            onFailure: (errorKind) => commitState(failedResult(identity, errorKind)),
+          },
+        );
       };
-      const debounceTimeoutId = window.setTimeout(dispatchPending, debounceMs);
-      pendingDispatchRef.current = dispatchPending;
-      return () => {
-        window.clearTimeout(debounceTimeoutId);
-        if (pendingDispatchRef.current === dispatchPending) {
-          pendingDispatchRef.current = null;
-        }
-        executionCleanup?.();
-      };
-    }
 
-    dispatch();
-    return () => executionCleanup?.();
-  }, [
-    activeWindowIndexes,
-    commitState,
-    debounceMs,
-    executor,
-    forcedFormat,
-    options,
-    query,
-    searchIdentity,
-    sourceAccess,
-    sourceRevision,
-    text,
-  ]);
+      if (currentDebounceMs > 0 && !windowIndexes) {
+        const dispatchPending = () => {
+          window.clearTimeout(debounceTimeoutId);
+          pendingDispatch = null;
+          dispatch();
+        };
+        const debounceTimeoutId = window.setTimeout(dispatchPending, currentDebounceMs);
+        pendingDispatch = dispatchPending;
+        return () => {
+          window.clearTimeout(debounceTimeoutId);
+          if (pendingDispatch === dispatchPending) {
+            pendingDispatch = null;
+          }
+          executionCleanup?.();
+        };
+      }
 
-  const snapshot = hasSameSearchIdentity(state, searchIdentity)
-    ? state
-    : query
-      ? pendingResult(searchIdentity)
-      : idleResult(searchIdentity);
+      dispatch();
+      return () => executionCleanup?.();
+    },
+  );
+
+  const snapshot = createMemo(() => {
+    const current = state();
+    const identity = searchIdentity();
+    return hasSameSearchIdentity(current, identity)
+      ? current
+      : identity.query
+        ? pendingResult(identity)
+        : idleResult(identity);
+  });
+
   return {
-    sourceRevision: snapshot.sourceRevision,
-    result: snapshot.result,
-    status: snapshot.status,
-    errorKind: snapshot.errorKind,
+    get sourceRevision() {
+      return snapshot().sourceRevision;
+    },
+    get result() {
+      return snapshot().result;
+    },
+    get status() {
+      return snapshot().status;
+    },
+    get errorKind() {
+      return snapshot().errorKind;
+    },
     requestWindow,
     flushDebounce,
   };

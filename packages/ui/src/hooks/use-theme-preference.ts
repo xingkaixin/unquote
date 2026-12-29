@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createEffect, createSignal } from "solid-js";
 import {
   applyThemePreference,
   readThemePreference,
@@ -8,16 +8,16 @@ import {
 } from "../lib/theme-preference";
 
 export const useThemePreference = () => {
-  const [theme, setTheme] = useState<Theme>(readThemePreference);
+  const [theme, setTheme] = createSignal<Theme>(readThemePreference());
 
-  useEffect(() => {
+  createEffect(theme, (currentTheme) => {
     try {
-      localStorage.setItem(themeStorageKey, theme);
+      localStorage.setItem(themeStorageKey, currentTheme);
     } catch {
       // Theme application must continue when persistence is unavailable.
     }
-    if (theme !== "system") {
-      applyThemePreference(theme);
+    if (currentTheme !== "system") {
+      applyThemePreference(currentTheme);
       return;
     }
 
@@ -28,7 +28,7 @@ export const useThemePreference = () => {
     applySystemTheme(mediaQuery);
     mediaQuery.addEventListener("change", applySystemTheme);
     return () => mediaQuery.removeEventListener("change", applySystemTheme);
-  }, [theme]);
+  });
 
   return { theme, setTheme };
 };

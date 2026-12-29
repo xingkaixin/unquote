@@ -1,43 +1,49 @@
-import { useCallback, useEffect } from "react";
+import { createMemo, type Accessor } from "solid-js";
 import type { AgentSession } from "../lib/agent-session";
 import type { OutputView } from "../lib/output-view";
 import type { SourceRevision } from "../lib/source-revision";
 import { useSourceRevisionState } from "./use-source-revision-state";
 
 interface OutputViewState {
-  selected: OutputView;
-  hasDefaultedAgent: boolean;
+  selected: OutputView | null;
 }
 
 const createInitialOutputViewState = (): OutputViewState => ({
-  selected: "json",
-  hasDefaultedAgent: false,
+  selected: null,
 });
 
 export const useOutputView = (
-  sourceRevision: SourceRevision,
-  agentSession: AgentSession | null,
+  sourceRevision: Accessor<SourceRevision>,
+  agentSession: Accessor<AgentSession | null>,
 ) => {
-  const [state, updateState] = useSourceRevisionState(sourceRevision, createInitialOutputViewState);
-  const hasAgentSession = agentSession !== null;
-  const setOutputView = useCallback(
-    (view: OutputView) => {
-      updateState((current) =>
-        current.selected === view ? current : { ...current, selected: view },
-      );
-    },
-    [updateState],
+  const [state, , , updateForRevision] = useSourceRevisionState(
+    sourceRevision,
+    createInitialOutputViewState,
   );
+  const hasAgentSession = () => agentSession() !== null;
+  const setOutputView = createMemo(() => {
+    const revision = sourceRevision();
+    const initial = createInitialOutputViewState();
+    return (view: OutputView) => {
+      updateForRevision(revision, initial, (current) =>
+        current.selected === view ? current : { selected: view },
+      );
+    };
+  });
 
-  useEffect(() => {
-    if (!hasAgentSession || state.hasDefaultedAgent) {
-      return;
+  const outputView = createMemo<OutputView>(() => {
+    if (!hasAgentSession()) {
+      return "json";
     }
+    return state().selected ?? "agent";
+  });
 
-    updateState((current) =>
-      current.hasDefaultedAgent ? current : { selected: "agent", hasDefaultedAgent: true },
-    );
-  }, [hasAgentSession, state.hasDefaultedAgent, updateState]);
-
-  return { outputView: hasAgentSession ? state.selected : "json", setOutputView };
+  return {
+    get outputView() {
+      return outputView();
+    },
+    get setOutputView() {
+      return setOutputView();
+    },
+  };
 };

@@ -1,16 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { createSignal, onSettled, type Accessor } from "solid-js";
 
 const desktopWorkspaceQuery = "(min-width: 64rem)";
 
-export const useDesktopWorkspace = () => {
-  const mediaQuery = useMemo(() => window.matchMedia(desktopWorkspaceQuery), []);
-  const [isDesktop, setIsDesktop] = useState(mediaQuery.matches);
+export const useDesktopWorkspace = (): Accessor<boolean> => {
+  const mediaQuery = window.matchMedia(desktopWorkspaceQuery);
+  const [isDesktop, setIsDesktop] = createSignal(mediaQuery.matches);
 
-  useEffect(() => {
+  onSettled(() => {
     const syncViewport = () => setIsDesktop(mediaQuery.matches);
     mediaQuery.addEventListener("change", syncViewport);
     return () => mediaQuery.removeEventListener("change", syncViewport);
-  }, [mediaQuery]);
+  });
 
   return isDesktop;
 };

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { createMemo, createSignal, untrack, type Accessor } from "solid-js";
 import {
   createSourceRevisionState,
   readSourceRevisionState,
@@ -8,27 +8,37 @@ import {
 import type { SourceRevision, SourceRevisionUpdater } from "../lib/source-revision";
 
 export const useSourceRevisionState = <Value>(
-  sourceRevision: SourceRevision,
+  sourceRevision: Accessor<SourceRevision>,
   createInitialValue: () => Value,
 ) => {
-  const initialValue = useMemo(createInitialValue, [createInitialValue, sourceRevision]);
-  const [storedState, setStoredState] = useState(() =>
-    createSourceRevisionState(sourceRevision, initialValue),
+  const initialValue = createMemo(() => {
+    sourceRevision();
+    return createInitialValue();
+  });
+  const [storedState, setStoredState] = createSignal(
+    createSourceRevisionState(untrack(sourceRevision), untrack(initialValue)),
   );
-  const value = readSourceRevisionState(sourceRevision, storedState, initialValue);
-
-  const update = useCallback(
-    (updater: SourceRevisionUpdater<Value>) => {
-      setStoredState((current) =>
-        updateSourceRevisionState(current, sourceRevision, initialValue, updater),
-      );
-    },
-    [initialValue, sourceRevision],
+  const value = createMemo(() =>
+    readSourceRevisionState(sourceRevision(), storedState(), initialValue()),
   );
 
-  const replaceForRevision = useCallback((revision: SourceRevision, nextValue: Value) => {
+  const updateForRevision = (
+    revision: SourceRevision,
+    revisionInitialValue: Value,
+    updater: SourceRevisionUpdater<Value>,
+  ) => {
+    setStoredState((current) =>
+      updateSourceRevisionState(current, revision, revisionInitialValue, updater),
+    );
+  };
+
+  const update = (updater: SourceRevisionUpdater<Value>) => {
+    updateForRevision(sourceRevision(), initialValue(), updater);
+  };
+
+  const replaceForRevision = (revision: SourceRevision, nextValue: Value) => {
     setStoredState((current) => replaceSourceRevisionState(current, revision, nextValue));
-  }, []);
+  };
 
-  return [value, update, replaceForRevision] as const;
+  return [value, update, replaceForRevision, updateForRevision] as const;
 };

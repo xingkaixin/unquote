@@ -1,20 +1,20 @@
 import type { ParseResult } from "@unquote/core";
-import { toast } from "sonner";
-import { useCallback, useLayoutEffect, useMemo } from "react";
+import { createEffect, createMemo, untrack } from "solid-js";
+import { toast } from "solid-sonner";
 import { useTranslation } from "../i18n/context";
 import type { AgentDetailSelection, AgentSession } from "../lib/agent-session";
+import { isCopyRecordCountAboveThreshold } from "../lib/copy-limits";
 import { resolveSourceWork } from "../lib/published-source";
 import type { PublishedSourceRevision } from "../lib/published-source";
 import {
   getExpandedStringifiedPaths,
   groupExpandedStringifiedPaths,
 } from "../lib/record-expansion";
-import { isCopyRecordCountAboveThreshold } from "../lib/copy-limits";
 import { recordContainsStringifiedJson } from "../lib/record-filter";
 import type { NestedFilterScope } from "../lib/record-filter";
+import type { SearchMatch } from "../lib/record-search";
 import type { RecordViewActions } from "../lib/record-view";
 import { narrowPathToRecord } from "../lib/record-view";
-import type { SearchMatch } from "../lib/record-search";
 import type { RecordWorkspaceModel } from "../lib/record-workspace-model";
 import { projectSelectedNode } from "../lib/selected-node";
 import { projectWorkspaceSelection } from "../lib/workspace-selection";
@@ -29,9 +29,9 @@ const emptySearchMatches: SearchMatch[] = [];
 type QueryInteraction = ReturnType<typeof useQueryInteraction>;
 
 interface RecordWorkspaceQuery {
-  navigation: QueryInteraction["navigation"];
-  searchExpansionRevision: QueryInteraction["searchExpansionRevision"];
-  snapshot: Pick<
+  readonly navigation: QueryInteraction["navigation"];
+  readonly searchExpansionRevision: QueryInteraction["searchExpansionRevision"];
+  readonly snapshot: Pick<
     QueryInteraction["snapshot"],
     | "activeSearchMatch"
     | "fileOverview"
@@ -43,121 +43,108 @@ interface RecordWorkspaceQuery {
     | "visibleRecords"
     | "visibleStats"
   >;
-  intent: Pick<QueryInteraction["intent"], "revealAllRecords" | "setFilter">;
+  readonly intent: Pick<QueryInteraction["intent"], "revealAllRecords" | "setFilter">;
 }
 
 interface UseRecordWorkspaceParams {
-  source: PublishedSourceRevision;
-  result: ParseResult;
-  agentSession: AgentSession | null;
-  query: RecordWorkspaceQuery;
+  readonly source: PublishedSourceRevision;
+  readonly result: ParseResult;
+  readonly agentSession: AgentSession | null;
+  readonly query: RecordWorkspaceQuery;
 }
 
-export const useRecordWorkspace = ({
-  source,
-  result,
-  agentSession,
-  query,
-}: UseRecordWorkspaceParams) => {
+export const useRecordWorkspace = (params: UseRecordWorkspaceParams) => {
   const { t } = useTranslation();
-  const { sourceAccess, sourceRevision } = resolveSourceWork(source);
-  const localFileSource = useLocalFileSource(sourceAccess, sourceRevision);
-  const {
-    activeSearchMatch,
-    recordInsights,
-    recordsById,
-    visibleRecords,
-    visibleRecordAppend,
-    visibleStats,
-    visibleMatches,
-  } = query.snapshot;
-  const queryMatches = visibleMatches ?? emptySearchMatches;
-  const groupedSearchExpandedPaths = useMemo(
-    () => groupExpandedStringifiedPaths(queryMatches),
-    [queryMatches],
+  const work = createMemo(() => resolveSourceWork(params.source));
+  const localFileSource = useLocalFileSource(
+    () => work().sourceAccess,
+    () => work().sourceRevision,
+  );
+  const queryMatches = () => params.query.snapshot.visibleMatches ?? emptySearchMatches;
+  const groupedSearchExpandedPaths = createMemo(() =>
+    groupExpandedStringifiedPaths(queryMatches()),
   );
   const workspace = useWorkspaceSession(
-    sourceRevision,
+    () => work().sourceRevision,
     groupedSearchExpandedPaths,
-    query.searchExpansionRevision,
+    () => params.query.searchExpansionRevision,
   );
-  const displayedExpandedPaths = workspace.displayedExpandedPaths;
-  const selectionVisibility = useMemo<WorkspaceSelectionVisibility>(
-    () => ({
+  const selectionVisibility = createMemo<WorkspaceSelectionVisibility>(() => {
+    const visibleRecords = params.query.snapshot.visibleRecords;
+    return {
       firstRecordId: visibleRecords[0]?.id ?? null,
       recordIds:
-        query.snapshot.recordFilter === "all"
-          ? recordsById
+        params.query.snapshot.recordFilter === "all"
+          ? params.query.snapshot.recordsById
           : new Set(visibleRecords.map((record) => record.id)),
-    }),
-    [query.snapshot.recordFilter, recordsById, visibleRecords],
+    };
+  });
+  const projectedSelection = createMemo(() =>
+    projectWorkspaceSelection(
+      workspace.state.selection,
+      selectionVisibility(),
+      params.query.snapshot.visibleRecordAppend,
+    ),
   );
-  const projectedSelection = useMemo(
-    () =>
-      projectWorkspaceSelection(
-        workspace.state.selection,
-        selectionVisibility,
-        visibleRecordAppend,
-      ),
-    [selectionVisibility, visibleRecordAppend, workspace.state.selection],
-  );
-  useLayoutEffect(() => {
-    if (query.navigation) {
-      workspace.navigate(query.navigation.target);
-    }
-  }, [query.navigation, workspace.navigate]);
-  const activeRecord = projectedSelection.activeRecordId
-    ? (recordsById.get(projectedSelection.activeRecordId) ?? null)
-    : null;
-  const displayedRecordId = activeRecord?.id ?? "";
-  const resolveRecordById = useCallback(
-    (recordId: string) => {
-      const record = recordsById.get(recordId);
-      return record ? localFileSource.resolveRecord(record) : null;
-    },
-    [localFileSource.resolveRecord, recordsById],
-  );
-  const requestFullRecordById = useCallback(
-    (recordId: string) => {
-      const record = recordsById.get(recordId);
-      if (record) {
-        localFileSource.requestFullRecord(record);
+
+  createEffect(
+    () => ({ navigation: params.query.navigation, navigate: workspace.navigate }),
+    ({ navigation, navigate }) => {
+      if (navigation) {
+        navigate(navigation.target);
       }
     },
-    [localFileSource.requestFullRecord, recordsById],
   );
-  const renderedActiveRecord = useMemo(
-    () => (activeRecord ? resolveRecordById(activeRecord.id) : null),
-    [activeRecord, resolveRecordById],
+
+  const activeRecord = createMemo(() => {
+    const activeRecordId = projectedSelection().activeRecordId;
+    return activeRecordId ? (params.query.snapshot.recordsById.get(activeRecordId) ?? null) : null;
+  });
+  const displayedRecordId = () => activeRecord()?.id ?? "";
+
+  const resolveRecordById = (recordId: string) => {
+    const record = params.query.snapshot.recordsById.get(recordId);
+    return record ? localFileSource.resolveRecord(record) : null;
+  };
+  const requestFullRecordById = (recordId: string) => {
+    const record = untrack(() => params.query.snapshot.recordsById.get(recordId));
+    if (record) {
+      localFileSource.requestFullRecord(record);
+    }
+  };
+
+  const renderedActiveRecord = createMemo(() => {
+    const record = activeRecord();
+    return record ? resolveRecordById(record.id) : null;
+  });
+  const activeRecordHasNestedJson = createMemo(() => {
+    const record = renderedActiveRecord();
+    return Boolean(record && recordContainsStringifiedJson(record));
+  });
+  const selectedNode = createMemo(() =>
+    projectSelectedNode(renderedActiveRecord(), projectedSelection().selectedPath),
   );
-  const activeRecordHasNestedJson = useMemo(
-    () => Boolean(renderedActiveRecord && recordContainsStringifiedJson(renderedActiveRecord)),
-    [renderedActiveRecord],
-  );
-  const selectedNode = useMemo(
-    () => projectSelectedNode(renderedActiveRecord, projectedSelection.selectedPath),
-    [projectedSelection.selectedPath, renderedActiveRecord],
-  );
-  const expandedNestedCount = getExpandedStringifiedPaths(
-    displayedExpandedPaths,
-    displayedRecordId,
-  ).size;
-  const turnIndexByRecordId = useMemo(() => {
-    if (!agentSession) {
+  const expandedNestedCount = () =>
+    getExpandedStringifiedPaths(workspace.displayedExpandedPaths, displayedRecordId()).size;
+
+  const turnIndexByRecordId = createMemo(() => {
+    const session = params.agentSession;
+    if (!session) {
       return null;
     }
 
     const turnIndexes = new Map<string, number>();
-    for (const event of agentSession.events) {
+    for (const event of session.events) {
       if (event.turnIndex !== undefined && !turnIndexes.has(event.recordId)) {
         turnIndexes.set(event.recordId, event.turnIndex);
       }
     }
     return turnIndexes;
-  }, [agentSession]);
-  const visibleMatchesByRecord = useMemo(() => {
+  });
+
+  const visibleMatchesByRecord = createMemo(() => {
     const matchesByRecord = new Map<string, SearchMatch[]>();
-    for (const match of queryMatches) {
+    for (const match of queryMatches()) {
       const matches = matchesByRecord.get(match.recordId);
       if (matches) {
         matches.push(match);
@@ -166,185 +153,179 @@ export const useRecordWorkspace = ({
       }
     }
     return matchesByRecord;
-  }, [queryMatches]);
-  const isCopyBlocked = isCopyRecordCountAboveThreshold(visibleRecords.length);
-  const nestedFilterScope: NestedFilterScope =
-    query.snapshot.fileOverview.structurePrecision === "exact" ? "all-levels" : "top-level";
-  const exportActions = useExportActions({
-    visibleRecords,
-    resolveRecords: localFileSource.resolveRecords,
-    sourceAccess,
-    format: result.format,
-    isCopyBlocked,
-    sourceRevision,
   });
-  const recordView = useMemo<RecordViewActions>(
-    () => ({
-      togglePath: workspace.togglePath,
-      copyRecord: exportActions.onCopyRecord,
-      copyRawLine: exportActions.onCopyRawLine,
-      copyError: exportActions.onCopyRecordError,
-      selectNode: workspace.selectNode,
-      requestFullRecord: localFileSource.requestFullRecord,
-    }),
-    [
-      exportActions.onCopyRawLine,
-      exportActions.onCopyRecord,
-      exportActions.onCopyRecordError,
-      localFileSource.requestFullRecord,
-      workspace.selectNode,
-      workspace.togglePath,
-    ],
-  );
-  const expandAll = useCallback(() => {
-    workspace.expandAll(renderedActiveRecord ? [renderedActiveRecord] : []);
-  }, [renderedActiveRecord, workspace.expandAll]);
-  const collapseAll = useCallback(() => {
-    workspace.collapseAll(activeRecord ? [activeRecord.id] : []);
-  }, [activeRecord, workspace.collapseAll]);
-  const copySelectedValue = useCallback(() => {
-    const selectedNodeCopy = selectedNode.copy;
+
+  const isCopyBlocked = () =>
+    isCopyRecordCountAboveThreshold(params.query.snapshot.visibleRecords.length);
+  const nestedFilterScope = (): NestedFilterScope =>
+    params.query.snapshot.fileOverview.structurePrecision === "exact" ? "all-levels" : "top-level";
+
+  const exportActions = useExportActions({
+    get visibleRecords() {
+      return params.query.snapshot.visibleRecords;
+    },
+    resolveRecords: localFileSource.resolveRecords,
+    get sourceAccess() {
+      return work().sourceAccess;
+    },
+    get format() {
+      return params.result.format;
+    },
+    get isCopyBlocked() {
+      return isCopyBlocked();
+    },
+    get sourceRevision() {
+      return work().sourceRevision;
+    },
+  });
+
+  const recordView: RecordViewActions = {
+    togglePath: (recordId, path) => workspace.togglePath(recordId, path),
+    copyRecord: exportActions.onCopyRecord,
+    copyRawLine: exportActions.onCopyRawLine,
+    copyError: exportActions.onCopyRecordError,
+    selectNode: (record, row) => workspace.selectNode(record, row),
+    requestFullRecord: localFileSource.requestFullRecord,
+  };
+
+  const expandAll = () => {
+    const record = renderedActiveRecord();
+    workspace.expandAll(record ? [record] : []);
+  };
+  const collapseAll = () => {
+    const record = activeRecord();
+    workspace.collapseAll(record ? [record.id] : []);
+  };
+  const copySelectedValue = () => {
+    const currentSelected = selectedNode();
+    const selectedNodeCopy = currentSelected.copy;
     if (selectedNodeCopy.kind === "blocked") {
-      if (selectedNode.kind === "too-large" || selectedNode.kind === "value") {
+      if (currentSelected.kind === "too-large" || currentSelected.kind === "value") {
         toast.warning(t("inspector.copyBlocked"));
       }
       return;
     }
 
     return exportActions.copyText(() => selectedNodeCopy.format());
-  }, [exportActions.copyText, selectedNode, t]);
-  const copySelectedPath = useCallback(
-    () => exportActions.copyText(async () => projectedSelection.selectedPath?.pathText ?? null),
-    [exportActions.copyText, projectedSelection.selectedPath],
-  );
-  const openRecord = useCallback(
-    (recordId: string) => {
-      const record = recordsById.get(recordId);
-      if (!record) {
-        return false;
-      }
-      query.intent.revealAllRecords();
-      workspace.selectRecord(record);
-      return true;
-    },
-    [query.intent.revealAllRecords, recordsById, workspace.selectRecord],
-  );
-  const openAgentEndpoint = useCallback(
-    (selection: AgentDetailSelection, recordId: string, options?: { reveal: boolean }) => {
-      if (!recordsById.has(recordId)) {
-        return false;
-      }
-      if (options?.reveal) {
-        query.intent.revealAllRecords();
-      }
-      workspace.openAgentRecord(selection, recordId);
-      return true;
-    },
-    [query.intent.revealAllRecords, recordsById, workspace.openAgentRecord],
-  );
-  const selectRailRecord = useCallback(
-    (record: ParseResult["records"][number]) => workspace.selectRecord(record, { scroll: false }),
-    [workspace.selectRecord],
-  );
-  const model = useMemo<RecordWorkspaceModel>(
-    () => ({
-      filter: {
-        mode: query.snapshot.recordFilter,
-        shown: visibleStats.total,
-        total: result.stats.total,
-        nestedScope: nestedFilterScope,
-      },
-      records: {
-        visible: visibleRecords,
-        insights: recordInsights,
-        turnIndexByRecordId,
-      },
-      active: {
-        id: displayedRecordId,
-        record: renderedActiveRecord,
-        expandedStringifiedPaths: getExpandedStringifiedPaths(
-          displayedExpandedPaths,
-          displayedRecordId,
-        ),
-        searchMatches: visibleMatchesByRecord.get(displayedRecordId) ?? emptySearchMatches,
-        activeMatchPath: narrowPathToRecord(activeSearchMatch, displayedRecordId),
-        selectedPath: narrowPathToRecord(projectedSelection.selectedPath, displayedRecordId),
-        selectedNode,
-        expandedNestedCount,
-        hasNestedJson: activeRecordHasNestedJson,
-      },
-      scrollIntent: projectedSelection.scrollIntent,
-      intent: {
-        setFilter: query.intent.setFilter,
-        selectRecord: selectRailRecord,
-        recordView,
-        expandAll,
-        collapseAll,
-        copySelectedValue,
-        copySelectedPath,
-      },
-    }),
-    [
-      activeSearchMatch,
-      activeRecordHasNestedJson,
-      collapseAll,
-      copySelectedPath,
-      copySelectedValue,
-      displayedExpandedPaths,
-      displayedRecordId,
-      expandAll,
-      projectedSelection.scrollIntent,
-      projectedSelection.selectedPath,
-      query.intent.setFilter,
-      query.snapshot.recordFilter,
-      nestedFilterScope,
-      recordInsights,
-      recordView,
-      renderedActiveRecord,
-      result.stats.total,
-      selectedNode,
-      selectRailRecord,
-      turnIndexByRecordId,
-      visibleMatchesByRecord,
-      visibleRecords,
-      visibleStats.total,
-    ],
-  );
+  };
+  const copySelectedPath = () =>
+    exportActions.copyText(async () => projectedSelection().selectedPath?.pathText ?? null);
 
-  const toolbar = useMemo(
-    () => ({
-      copyBlocked: isCopyBlocked,
-      copyJsonl: exportActions.onCopyJsonl,
-      copyFormattedJson: exportActions.onCopyFormattedJson,
-      exportJsonl: exportActions.onExportJsonl,
-      exportFormattedJson: exportActions.onExportFormattedJson,
-    }),
-    [
-      exportActions.onCopyFormattedJson,
-      exportActions.onCopyJsonl,
-      exportActions.onExportFormattedJson,
-      exportActions.onExportJsonl,
-      isCopyBlocked,
-    ],
-  );
-  const agent = useMemo(
-    () => ({
-      detailSelection: projectedSelection.detailSelection,
-      selectDetail: workspace.selectAgentDetail,
-      openRecord,
-      openEndpoint: openAgentEndpoint,
-      resolveRecordById,
-      requestFullRecordById,
-    }),
-    [
-      openAgentEndpoint,
-      openRecord,
-      projectedSelection.detailSelection,
-      requestFullRecordById,
-      resolveRecordById,
-      workspace.selectAgentDetail,
-    ],
-  );
+  const openRecord = (recordId: string) => {
+    const record = params.query.snapshot.recordsById.get(recordId);
+    if (!record) {
+      return false;
+    }
+    params.query.intent.revealAllRecords();
+    workspace.selectRecord(record);
+    return true;
+  };
+  const openAgentEndpoint = (
+    selection: AgentDetailSelection,
+    recordId: string,
+    options?: { reveal: boolean },
+  ) => {
+    if (!params.query.snapshot.recordsById.has(recordId)) {
+      return false;
+    }
+    if (options?.reveal) {
+      params.query.intent.revealAllRecords();
+    }
+    workspace.openAgentRecord(selection, recordId);
+    return true;
+  };
+  const selectRailRecord = (record: ParseResult["records"][number]) =>
+    workspace.selectRecord(record, { scroll: false });
+
+  const model: RecordWorkspaceModel = {
+    filter: {
+      get mode() {
+        return params.query.snapshot.recordFilter;
+      },
+      get shown() {
+        return params.query.snapshot.visibleStats.total;
+      },
+      get total() {
+        return params.result.stats.total;
+      },
+      get nestedScope() {
+        return nestedFilterScope();
+      },
+    },
+    records: {
+      get visible() {
+        return params.query.snapshot.visibleRecords;
+      },
+      get insights() {
+        return params.query.snapshot.recordInsights;
+      },
+      get turnIndexByRecordId() {
+        return turnIndexByRecordId();
+      },
+    },
+    active: {
+      get id() {
+        return displayedRecordId();
+      },
+      get record() {
+        return renderedActiveRecord();
+      },
+      get expandedStringifiedPaths() {
+        return getExpandedStringifiedPaths(workspace.displayedExpandedPaths, displayedRecordId());
+      },
+      get searchMatches() {
+        return visibleMatchesByRecord().get(displayedRecordId()) ?? emptySearchMatches;
+      },
+      get activeMatchPath() {
+        return narrowPathToRecord(params.query.snapshot.activeSearchMatch, displayedRecordId());
+      },
+      get selectedPath() {
+        return narrowPathToRecord(projectedSelection().selectedPath, displayedRecordId());
+      },
+      get selectedNode() {
+        return selectedNode();
+      },
+      get expandedNestedCount() {
+        return expandedNestedCount();
+      },
+      get hasNestedJson() {
+        return activeRecordHasNestedJson();
+      },
+    },
+    get scrollIntent() {
+      return projectedSelection().scrollIntent;
+    },
+    intent: {
+      setFilter: (filter) => params.query.intent.setFilter(filter),
+      selectRecord: selectRailRecord,
+      recordView,
+      expandAll,
+      collapseAll,
+      copySelectedValue,
+      copySelectedPath,
+    },
+  };
+
+  const toolbar = {
+    get copyBlocked() {
+      return isCopyBlocked();
+    },
+    copyJsonl: exportActions.onCopyJsonl,
+    copyFormattedJson: exportActions.onCopyFormattedJson,
+    exportJsonl: exportActions.onExportJsonl,
+    exportFormattedJson: exportActions.onExportFormattedJson,
+  };
+
+  const agent = {
+    get detailSelection() {
+      return projectedSelection().detailSelection;
+    },
+    selectDetail: (selection: AgentDetailSelection) => workspace.selectAgentDetail(selection),
+    openRecord,
+    openEndpoint: openAgentEndpoint,
+    resolveRecordById,
+    requestFullRecordById,
+  };
 
   return {
     model,

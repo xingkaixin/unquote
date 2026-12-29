@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent, useState } from "react";
-import { toast } from "sonner";
+import { createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js";
+import { toast } from "solid-sonner";
 import { useTranslation } from "../i18n/context";
 import { mightContainAgentSession } from "../lib/agent-session/probe";
 import { isWithinMainThreadBudget } from "../lib/main-thread-budget";
@@ -17,61 +17,101 @@ import { belongsToSourceRevision, commitSourceRevisionResult } from "../lib/sour
 export type { ParserSnapshot } from "../lib/parser-executor";
 
 export interface UseParserOptions {
-  source: PublishedSourceRevision;
-  onAgentSessionDetected?: (() => void) | undefined;
+  readonly source: PublishedSourceRevision;
+  readonly onAgentSessionDetected?: (() => void) | undefined;
 }
 
-export const useParser = ({ source, onAgentSessionDetected }: UseParserOptions) => {
-  const { text: input, forcedFormat, sourceAccess, sourceRevision } = resolveSourceWork(source);
+export const useParser = (options: UseParserOptions): ParserSnapshot => {
   const { t } = useTranslation();
-  const [synchronousSource] = useState(() =>
-    !sourceAccess &&
-    isWithinMainThreadBudget(input.length) &&
-    (forcedFormat === "json" || !mightContainAgentSession(input))
-      ? source
-      : null,
-  );
-  const [parserState, setParserState] = useState<ParserSnapshot>(() =>
+  const work = createMemo(() => resolveSourceWork(options.source));
+  const initialSource = untrack(() => options.source);
+  const initialWork = untrack(work);
+  const synchronousSource =
+    !initialWork.sourceAccess &&
+    isWithinMainThreadBudget(initialWork.text.length) &&
+    (initialWork.forcedFormat === "json" || !mightContainAgentSession(initialWork.text))
+      ? initialSource
+      : null;
+
+  const [parserState, setParserState] = createSignal<ParserSnapshot>(
     synchronousSource
-      ? { sourceRevision, ...parseInitialText(input, forcedFormat), recordAppend: null }
-      : pendingParserSnapshot(sourceRevision, forcedFormat, sourceAccess !== null),
+      ? {
+          sourceRevision: initialWork.sourceRevision,
+          ...parseInitialText(initialWork.text, initialWork.forcedFormat),
+          recordAppend: null,
+        }
+      : pendingParserSnapshot(
+          initialWork.sourceRevision,
+          initialWork.forcedFormat,
+          initialWork.sourceAccess !== null,
+        ),
   );
-  const commitParserState = useEffectEvent((update: ParserStateUpdate) => {
+
+  const commitParserState = (update: ParserStateUpdate) => {
     setParserState((current) =>
       commitSourceRevisionResult(current, typeof update === "function" ? update(current) : update),
     );
-  });
-  const reportFileReadError = useEffectEvent(() => {
-    toast.error(t("input.readFailed"));
-  });
-  const reportInputTooLarge = useEffectEvent(() => {
-    toast.error(t("input.tooLargeWithoutWorker"));
-  });
-  const reportAgentSessionDetected = useEffectEvent(() => {
-    onAgentSessionDetected?.();
-  });
-  const [executor] = useState(createParserExecutor);
+  };
+  const reportFileReadError = () => {
+    toast.error(untrack(() => t("input.readFailed")));
+  };
+  const reportInputTooLarge = () => {
+    toast.error(untrack(() => t("input.tooLargeWithoutWorker")));
+  };
+  const reportAgentSessionDetected = () => {
+    options.onAgentSessionDetected?.();
+  };
+  const executor = createParserExecutor();
 
-  useEffect(() => {
-    if (source === synchronousSource) {
-      return;
-    }
+  createEffect(
+    () => ({ source: options.source, work: work() }),
+    ({ source, work: currentWork }) => {
+      if (source === synchronousSource) {
+        return;
+      }
 
-    return executor.run({
-      sourceRevision,
-      input,
-      forcedFormat,
-      sourceFile: sourceAccess?.getFile() ?? null,
-      commit: commitParserState,
-      onReadError: reportFileReadError,
-      onTooLarge: reportInputTooLarge,
-      onAgentSessionDetected: reportAgentSessionDetected,
-    });
-  }, [executor, forcedFormat, input, source, sourceAccess, sourceRevision, synchronousSource]);
+      return executor.run({
+        sourceRevision: currentWork.sourceRevision,
+        input: currentWork.text,
+        forcedFormat: currentWork.forcedFormat,
+        sourceFile: currentWork.sourceAccess?.getFile() ?? null,
+        commit: commitParserState,
+        onReadError: reportFileReadError,
+        onTooLarge: reportInputTooLarge,
+        onAgentSessionDetected: reportAgentSessionDetected,
+      });
+    },
+  );
 
-  useEffect(() => () => executor.dispose(), [executor]);
+  onSettled(() => () => executor.dispose());
 
-  return belongsToSourceRevision(sourceRevision, parserState)
-    ? parserState
-    : pendingParserSnapshot(sourceRevision, forcedFormat, sourceAccess !== null);
+  const snapshot = createMemo(() => {
+    const currentWork = work();
+    const currentState = parserState();
+    return belongsToSourceRevision(currentWork.sourceRevision, currentState)
+      ? currentState
+      : pendingParserSnapshot(
+          currentWork.sourceRevision,
+          currentWork.forcedFormat,
+          currentWork.sourceAccess !== null,
+        );
+  });
+
+  return {
+    get sourceRevision() {
+      return snapshot().sourceRevision;
+    },
+    get result() {
+      return snapshot().result;
+    },
+    get progress() {
+      return snapshot().progress;
+    },
+    get agentSession() {
+      return snapshot().agentSession;
+    },
+    get recordAppend() {
+      return snapshot().recordAppend;
+    },
+  };
 };
