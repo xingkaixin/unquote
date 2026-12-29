@@ -112,7 +112,9 @@ describe("UnquoteApp", () => {
       await user.click(screen.getAllByRole("button", { name: "Export" })[0]!);
       await user.click(await screen.findByText("Copy JSONL"));
 
-      expect(writeText).toHaveBeenLastCalledWith('{"level":"info","payload":{"nested":true}}');
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith('{"level":"info","payload":{"nested":true}}'),
+      );
 
       await user.click(screen.getAllByRole("button", { name: "Export" })[0]!);
       await user.click(await screen.findByText("Export JSONL"));
@@ -200,8 +202,10 @@ describe("UnquoteApp", () => {
       expect(screen.queryByText("{2}")).not.toBeInTheDocument();
 
       await user.keyboard("{Control>}c{/Control}");
-      expect(writeText).toHaveBeenLastCalledWith(
-        `"payload": ${JSON.stringify({ ok: true, nested: { count: 2 } }, null, 2)}`,
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith(
+          `"payload": ${JSON.stringify({ ok: true, nested: { count: 2 } }, null, 2)}`,
+        ),
       );
     });
 
@@ -359,11 +363,12 @@ describe("UnquoteApp", () => {
         expect(screen.getAllByText("Line 2, column 2").length).toBeGreaterThan(0),
       );
       await user.click(screen.getAllByRole("button", { name: /Copy raw line/ })[0]!);
-
-      expect(writeText).toHaveBeenLastCalledWith("{bad}");
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("{bad}"));
 
       await user.click(screen.getAllByRole("button", { name: /Copy error/ })[0]!);
-      expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Line 2, column 2"));
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Line 2, column 2")),
+      );
     });
   });
 });
