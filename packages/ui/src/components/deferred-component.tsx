@@ -1,5 +1,8 @@
-import type { ComponentType } from "react";
-import { useDeferredComponent } from "../hooks/use-deferred-component";
+import { Show, createComponent, createMemo } from "solid-js";
+import {
+  useDeferredComponent,
+  type DeferredRenderComponent,
+} from "../hooks/use-deferred-component";
 
 export class DeferredComponentLoadError extends Error {
   constructor() {
@@ -8,14 +11,11 @@ export class DeferredComponentLoadError extends Error {
   }
 }
 
-// React.lazy reveals a resolved chunk in a Suspense retry, which React 19
-// throttles to 300 ms after the fallback commit. Rendering nothing until the
-// module resolves keeps the reveal in an ordinary update.
 export const deferredComponent = <TProps extends object>(
-  load: () => Promise<ComponentType<TProps>>,
+  load: () => Promise<DeferredRenderComponent<TProps>>,
 ) => {
-  let loaded: ComponentType<TProps> | null = null;
-  let pending: Promise<ComponentType<TProps>> | null = null;
+  let loaded: DeferredRenderComponent<TProps> | null = null;
+  let pending: Promise<DeferredRenderComponent<TProps>> | null = null;
 
   const preload = () => {
     pending ??= load().then(
@@ -33,13 +33,19 @@ export const deferredComponent = <TProps extends object>(
   };
 
   const DeferredComponent = (props: TProps) => {
-    const deferred = useDeferredComponent(preload, loaded === null);
-    if (deferred.failed) {
-      throw new DeferredComponentLoadError();
-    }
+    const deferred = useDeferredComponent(preload, () => loaded === null);
+    const resolved = createMemo(() => {
+      if (deferred.failed()) {
+        throw new DeferredComponentLoadError();
+      }
+      return loaded ?? deferred.component();
+    });
 
-    const Component = loaded ?? deferred.component;
-    return Component ? <Component {...props} /> : null;
+    return (
+      <Show when={resolved()} keyed>
+        {(Component) => createComponent(Component, props)}
+      </Show>
+    );
   };
 
   return Object.assign(DeferredComponent, { preload });

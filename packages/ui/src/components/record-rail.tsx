@@ -1,8 +1,7 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
 import type { JsonlRecord } from "@unquote/core";
 import { isParsed } from "@unquote/core";
-import type { CSSProperties } from "react";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import type { JSX } from "@solidjs/web";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import type { MessageKey } from "../i18n/i18n";
 import { formatClockTime } from "../lib/format";
@@ -10,6 +9,7 @@ import { preferredScrollBehavior } from "../lib/motion-preference";
 import type { RecordInsights } from "../lib/record-derivation";
 import type { RecordInsight, RecordInsightKind } from "../lib/record-insight";
 import { resolveRecordScrollIndex, type ScrollIntent } from "../lib/scroll-intent";
+import { createVirtualizer } from "../lib/solid-virtualizer";
 
 export const recordRailVirtualizationThreshold = 160;
 
@@ -34,86 +34,85 @@ const kindLabel: Record<RecordInsightKind, MessageKey> = {
   event: "insight.kind.event",
 };
 
-const RailRow = ({
-  record,
-  insight,
-  turnIndex,
-  active,
-  onSelect,
-  virtualized = false,
-  virtualIndex,
-  collectionSize,
-  positionInSet,
-  style,
-}: {
+interface RailRowProps {
   record: JsonlRecord;
   insight: RecordInsight | undefined;
   turnIndex: number | undefined;
   active: boolean;
   onSelect: (record: JsonlRecord) => void;
-  virtualized?: boolean;
-  virtualIndex?: number;
-  collectionSize?: number;
-  positionInSet?: number;
-  style?: CSSProperties;
-}) => {
-  const { locale, t } = useTranslation();
-  const parsed = isParsed(record);
-  const kind: RecordInsightKind = parsed ? (insight?.kind ?? "event") : "error";
-  const time = formatClockTime(insight?.timestamp, locale);
-  const meta = [
-    t("rail.line", { line: record.lineNumber }),
-    time,
-    turnIndex === undefined ? "" : t("rail.turn", { turn: turnIndex }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  virtualized?: boolean | undefined;
+  virtualIndex?: number | undefined;
+  collectionSize?: number | undefined;
+  positionInSet?: number | undefined;
+  style?: JSX.CSSProperties | undefined;
+}
+
+const RailRow = (props: RailRowProps) => {
+  const i18n = useTranslation();
+  const parsed = () => isParsed(props.record);
+  const kind = (): RecordInsightKind => (parsed() ? (props.insight?.kind ?? "event") : "error");
+  const meta = createMemo(() => {
+    const time = formatClockTime(props.insight?.timestamp, i18n.locale);
+    return [
+      i18n.t("rail.line", { line: props.record.lineNumber }),
+      time,
+      props.turnIndex === undefined ? "" : i18n.t("rail.turn", { turn: props.turnIndex }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  });
 
   return (
     <div
       role="listitem"
-      aria-current={active ? "true" : undefined}
-      aria-setsize={collectionSize}
-      aria-posinset={positionInSet}
-      data-index={virtualized ? virtualIndex : undefined}
-      className={virtualized ? "absolute left-0 top-0 w-full" : ""}
-      style={style}
+      aria-current={props.active ? "true" : undefined}
+      aria-setsize={props.collectionSize}
+      aria-posinset={props.positionInSet}
+      data-index={props.virtualized ? props.virtualIndex : undefined}
+      class={props.virtualized ? "absolute left-0 top-0 w-full" : undefined}
+      style={props.style}
     >
       <button
         type="button"
-        data-record-id={record.id}
-        onClick={() => onSelect(record)}
+        data-record-id={props.record.id}
+        onClick={() => props.onSelect(props.record)}
         style={{ height: `${railRowHeight}px` }}
-        className={`flex w-full gap-2.5 overflow-hidden border-b border-l-[3px] border-b-border px-3.5 py-[11px] text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
-          active ? "border-l-accent bg-accent-soft" : "border-l-transparent hover:bg-surface-200"
-        }`}
+        class={[
+          "flex w-full gap-2.5 overflow-hidden border-b border-l-[3px] border-b-border px-3.5 py-[11px] text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
+          props.active
+            ? "border-l-accent bg-accent-soft"
+            : "border-l-transparent hover:bg-surface-200",
+        ]}
       >
-        <span className="min-w-[2.25rem] shrink-0 whitespace-nowrap pt-px font-mono text-[11px] tabular-nums text-text-tertiary">
-          #{record.lineNumber}
+        <span class="min-w-[2.25rem] shrink-0 whitespace-nowrap pt-px font-mono text-[11px] tabular-nums text-text-tertiary">
+          #{props.record.lineNumber}
         </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <span className="flex items-center justify-between gap-2">
-            {insight?.event ? (
+        <span class="flex min-w-0 flex-1 flex-col gap-1.5">
+          <span class="flex items-center justify-between gap-2">
+            <Show when={props.insight?.event}>
+              {(eventName) => (
+                <span
+                  class={[
+                    "min-w-0 truncate font-mono text-[11.5px] font-medium",
+                    props.active ? "text-text-primary" : "text-text-secondary",
+                  ]}
+                >
+                  {eventName()}
+                </span>
+              )}
+            </Show>
+            <span class="uq-label ml-auto flex shrink-0 items-center gap-1.5">
               <span
-                className={`min-w-0 truncate font-mono text-[11.5px] font-medium ${
-                  active ? "text-text-primary" : "text-text-secondary"
-                }`}
-              >
-                {insight.event}
-              </span>
-            ) : null}
-            <span className="uq-label ml-auto flex shrink-0 items-center gap-1.5">
-              <span
-                className="size-[7px] shrink-0 rounded-full"
-                style={{ background: kindDot[kind] }}
+                class="size-[7px] shrink-0 rounded-full"
+                style={{ background: kindDot[kind()] }}
               />
-              {parsed ? t(kindLabel[kind]) : t("error.parseFailed")}
+              {parsed() ? i18n.t(kindLabel[kind()]) : i18n.t("error.parseFailed")}
             </span>
           </span>
-          <span className="truncate text-[12px] text-text-secondary">
-            {insight?.title ?? record.summary}
+          <span class="truncate text-[12px] text-text-secondary">
+            {props.insight?.title ?? props.record.summary}
           </span>
-          <span className="truncate font-mono text-[10px] text-text-tertiary">{meta}</span>
+          <span class="truncate font-mono text-[10px] text-text-tertiary">{meta()}</span>
         </span>
       </button>
     </div>
@@ -129,29 +128,43 @@ export interface RecordRailProps {
   onSelect: (record: JsonlRecord) => void;
 }
 
-export const RecordRail = ({
-  records,
-  recordInsights,
-  turnIndexByRecordId,
-  activeRecordId,
-  scrollIntent,
-  onSelect,
-}: RecordRailProps) => {
+export const RecordRail = (props: RecordRailProps) => {
   const { t } = useTranslation();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const shouldVirtualize = records.length > recordRailVirtualizationThreshold;
-  const rowVirtualizer = useVirtualizer({
-    count: records.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => railRowHeight,
-    overscan: 12,
-    getItemKey: (index) => records[index]?.id ?? index,
-    enabled: shouldVirtualize,
+  const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | null>(null);
+  const shouldVirtualize = createMemo(
+    () => props.records.length > recordRailVirtualizationThreshold,
+  );
+  const rowVirtualizer = createVirtualizer<HTMLDivElement, HTMLElement>(() => {
+    const records = props.records;
+    const scrollElement = scrollEl();
+    return {
+      count: records.length,
+      getScrollElement: () => scrollElement,
+      estimateSize: () => railRowHeight,
+      overscan: 12,
+      getItemKey: (index) => records[index]?.id ?? index,
+      enabled: shouldVirtualize(),
+    };
   });
 
-  const scrollToRecord = useCallback(
-    (index: number) => {
-      if (shouldVirtualize) {
+  createEffect(
+    () => ({
+      records: props.records,
+      scrollIntent: props.scrollIntent,
+      virtualized: shouldVirtualize(),
+      scrollElement: scrollEl(),
+    }),
+    ({ records, scrollIntent, virtualized, scrollElement }) => {
+      if (!scrollElement) {
+        return;
+      }
+
+      const index = resolveRecordScrollIndex(records, scrollIntent);
+      if (index === -1) {
+        return;
+      }
+
+      if (virtualized) {
         rowVirtualizer.scrollToIndex(index, { align: "center" });
         return;
       }
@@ -162,70 +175,68 @@ export const RecordRail = ({
       }
 
       const frame = requestAnimationFrame(() => {
-        scrollRef.current
-          ?.querySelector<HTMLElement>(`[data-record-id="${record.id}"]`)
+        scrollElement
+          .querySelector<HTMLElement>(`[data-record-id="${record.id}"]`)
           ?.scrollIntoView({ block: "center", behavior: preferredScrollBehavior() });
       });
 
       return () => cancelAnimationFrame(frame);
     },
-    [records, rowVirtualizer, shouldVirtualize],
-  );
-
-  useLayoutEffect(() => {
-    const index = resolveRecordScrollIndex(records, scrollIntent);
-    if (index === -1) {
-      return;
-    }
-
-    return scrollToRecord(index);
-  }, [records, scrollIntent, scrollToRecord]);
-
-  const renderRow = (record: JsonlRecord, index: number, style?: CSSProperties) => (
-    <RailRow
-      key={record.id}
-      record={record}
-      insight={recordInsights.get(record.id)}
-      turnIndex={turnIndexByRecordId?.get(record.id)}
-      active={record.id === activeRecordId}
-      onSelect={onSelect}
-      {...(style
-        ? {
-            virtualized: true,
-            virtualIndex: index,
-            collectionSize: records.length,
-            positionInSet: index + 1,
-            style,
-          }
-        : {})}
-    />
   );
 
   return (
-    <div ref={scrollRef} data-record-rail className="min-h-0 flex-1 overflow-y-auto">
-      {records.length === 0 ? (
-        <p className="m-0 px-3.5 py-4 text-[12px] text-text-tertiary">{t("rail.empty")}</p>
-      ) : shouldVirtualize ? (
-        <div
-          role="list"
-          aria-label={t("rail.records")}
-          className="relative w-full"
-          style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+    <div ref={(el) => setScrollEl(el)} data-record-rail="" class="min-h-0 flex-1 overflow-y-auto">
+      <Show
+        when={props.records.length > 0}
+        fallback={<p class="m-0 px-3.5 py-4 text-[12px] text-text-tertiary">{t("rail.empty")}</p>}
+      >
+        <Show
+          when={shouldVirtualize()}
+          fallback={
+            <div role="list" aria-label={t("rail.records")}>
+              <For each={props.records} keyed={(record) => record.id}>
+                {(record) => (
+                  <RailRow
+                    record={record()}
+                    insight={props.recordInsights.get(record().id)}
+                    turnIndex={props.turnIndexByRecordId?.get(record().id)}
+                    active={record().id === props.activeRecordId}
+                    onSelect={(nextRecord) => props.onSelect(nextRecord)}
+                  />
+                )}
+              </For>
+            </div>
+          }
         >
-          {rowVirtualizer.getVirtualItems().map((virtualItem) => {
-            const record = records[virtualItem.index];
-            return record
-              ? renderRow(record, virtualItem.index, {
-                  transform: `translateY(${virtualItem.start}px)`,
-                })
-              : null;
-          })}
-        </div>
-      ) : (
-        <div role="list" aria-label={t("rail.records")}>
-          {records.map((record, index) => renderRow(record, index))}
-        </div>
-      )}
+          <div
+            role="list"
+            aria-label={t("rail.records")}
+            class="relative w-full"
+            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+          >
+            <For each={rowVirtualizer.getVirtualItems()}>
+              {(virtualItem) => (
+                <Show when={props.records[virtualItem.index]}>
+                  {(record) => (
+                    <RailRow
+                      record={record()}
+                      insight={props.recordInsights.get(record().id)}
+                      turnIndex={props.turnIndexByRecordId?.get(record().id)}
+                      active={record().id === props.activeRecordId}
+                      onSelect={(nextRecord) => props.onSelect(nextRecord)}
+                      virtualized
+                      virtualIndex={virtualItem.index}
+                      collectionSize={props.records.length}
+                      positionInSet={virtualItem.index + 1}
+                      style={{ transform: `translateY(${virtualItem.start}px)` }}
+                    />
+                  )}
+                </Show>
+              )}
+            </For>
+          </div>
+        </Show>
+      </Show>
     </div>
   );
 };

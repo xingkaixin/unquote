@@ -1,11 +1,11 @@
-import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import FileCodeIcon from "@phosphor-icons/core/regular/file-code.svg?react";
+import FileCodeIcon from "@phosphor-icons/core/regular/file-code.svg?solid";
+import { For, createMemo, createSignal, onSettled, untrack } from "solid-js";
 import { useTranslation } from "../i18n/context";
-import { cn } from "../lib/utils";
+import type { DomEvent } from "../lib/solid-events";
+import type { SourceCandidate, SourceMode } from "../lib/source-candidate";
 import { detectSourceFormat } from "../lib/source-detect";
 import type { SourceDetection } from "../lib/source-detect";
-import type { SourceCandidate, SourceMode } from "../lib/source-candidate";
+import { cn } from "../lib/utils";
 import { Button } from "./button";
 
 export interface SourceSampleOption {
@@ -121,66 +121,55 @@ const detectionHint = (
   }
 };
 
-export const SourceImportPanel = ({
-  initialDraft,
-  initialFile,
-  initialMode,
-  onCommit,
-  samples,
-  onSampleSelect,
-  textareaClassName,
-}: SourceImportPanelProps) => {
+export const SourceImportPanel = (props: SourceImportPanelProps) => {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState(initialDraft);
-  const [mode, setMode] = useState(initialMode);
-  const [isDraggingFile, setIsDraggingFile] = useState(false);
-  const dragDepth = useRef(0);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const candidateAcquisitionGeneration = useRef(0);
-  const detection = useMemo(() => detectSourceFormat(draft), [draft]);
+  const [draft, setDraft] = createSignal(untrack(() => props.initialDraft));
+  const [mode, setMode] = createSignal(untrack(() => props.initialMode));
+  const [isDraggingFile, setIsDraggingFile] = createSignal(false);
+  let dragDepth = 0;
+  let fileInputEl: HTMLInputElement | undefined;
+  let candidateAcquisitionGeneration = 0;
+  const detection = createMemo(() => detectSourceFormat(draft()));
 
-  useEffect(
-    () => () => {
-      candidateAcquisitionGeneration.current += 1;
-    },
-    [],
-  );
+  onSettled(() => () => {
+    candidateAcquisitionGeneration += 1;
+  });
 
   const invalidateCandidateAcquisition = () => {
-    candidateAcquisitionGeneration.current += 1;
+    candidateAcquisitionGeneration += 1;
   };
 
   const beginCandidateAcquisition = () => {
     invalidateCandidateAcquisition();
-    return candidateAcquisitionGeneration.current;
+    return candidateAcquisitionGeneration;
   };
 
   const commitCandidate = (candidate: SourceCandidate) => {
     invalidateCandidateAcquisition();
-    onCommit(candidate);
+    props.onCommit(candidate);
   };
 
   const resetDragState = () => {
-    dragDepth.current = 0;
+    dragDepth = 0;
     setIsDraggingFile(false);
   };
 
   const commitFile = (file: File) => {
-    commitCandidate({ kind: "file", file, mode });
+    commitCandidate({ kind: "file", file, mode: mode() });
   };
 
-  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
-    if (!isPotentialFileDrag(event.dataTransfer)) {
+  const handleDragEnter = (event: DomEvent<HTMLDivElement, DragEvent>) => {
+    if (!event.dataTransfer || !isPotentialFileDrag(event.dataTransfer)) {
       return;
     }
 
     event.preventDefault();
-    dragDepth.current += 1;
+    dragDepth += 1;
     setIsDraggingFile(true);
   };
 
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (!isPotentialFileDrag(event.dataTransfer)) {
+  const handleDragOver = (event: DomEvent<HTMLDivElement, DragEvent>) => {
+    if (!event.dataTransfer || !isPotentialFileDrag(event.dataTransfer)) {
       return;
     }
 
@@ -188,20 +177,20 @@ export const SourceImportPanel = ({
     event.dataTransfer.dropEffect = "copy";
   };
 
-  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
-    if (!isDraggingFile && !isPotentialFileDrag(event.dataTransfer)) {
+  const handleDragLeave = (event: DomEvent<HTMLDivElement, DragEvent>) => {
+    if (!isDraggingFile() && (!event.dataTransfer || !isPotentialFileDrag(event.dataTransfer))) {
       return;
     }
 
     event.preventDefault();
-    dragDepth.current = Math.max(0, dragDepth.current - 1);
-    if (dragDepth.current === 0) {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
       setIsDraggingFile(false);
     }
   };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    if (!isPotentialFileDrag(event.dataTransfer)) {
+  const handleDrop = (event: DomEvent<HTMLDivElement, DragEvent>) => {
+    if (!event.dataTransfer || !isPotentialFileDrag(event.dataTransfer)) {
       return;
     }
 
@@ -214,7 +203,10 @@ export const SourceImportPanel = ({
     }
   };
 
-  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+  const handlePaste = (event: DomEvent<HTMLTextAreaElement, ClipboardEvent>) => {
+    if (!event.clipboardData) {
+      return;
+    }
     const acquisitionGeneration = beginCandidateAcquisition();
     const file = getTransferFile(event.clipboardData);
     if (file) {
@@ -228,16 +220,17 @@ export const SourceImportPanel = ({
       return;
     }
 
+    const currentMode = mode();
     void readClipboardFile(pastedFileName ?? "clipboard.json")
       .then((clipboardFile) => {
-        if (clipboardFile && acquisitionGeneration === candidateAcquisitionGeneration.current) {
-          commitCandidate({ kind: "file", file: clipboardFile, mode });
+        if (clipboardFile && acquisitionGeneration === candidateAcquisitionGeneration) {
+          commitCandidate({ kind: "file", file: clipboardFile, mode: currentMode });
         }
       })
       .catch(() => undefined);
   };
 
-  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleFileInputChange = (event: DomEvent<HTMLInputElement, Event>) => {
     invalidateCandidateAcquisition();
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
@@ -247,17 +240,18 @@ export const SourceImportPanel = ({
   };
 
   const commitDraft = () => {
-    if (initialFile && draft === initialDraft) {
-      commitFile(initialFile);
+    const currentDraft = draft();
+    if (props.initialFile && currentDraft === props.initialDraft) {
+      commitFile(props.initialFile);
       return;
     }
 
-    if (draft.trim()) {
-      commitCandidate({ kind: "text", text: draft, mode });
+    if (currentDraft.trim()) {
+      commitCandidate({ kind: "text", text: currentDraft, mode: mode() });
     }
   };
 
-  const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleTextareaKeyDown = (event: DomEvent<HTMLTextAreaElement, KeyboardEvent>) => {
     invalidateCandidateAcquisition();
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
       event.preventDefault();
@@ -266,11 +260,11 @@ export const SourceImportPanel = ({
   };
 
   return (
-    <div className="flex flex-col gap-3.5">
+    <div class="flex flex-col gap-3.5">
       <div
-        className={cn(
+        class={cn(
           "flex flex-col gap-3 rounded-lg border border-dashed p-4 transition-[background-color,border-color]",
-          isDraggingFile ? "border-accent bg-accent-soft" : "border-border-medium bg-surface-50",
+          isDraggingFile() ? "border-accent bg-accent-soft" : "border-border-medium bg-surface-50",
         )}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
@@ -278,119 +272,124 @@ export const SourceImportPanel = ({
         onDragEnd={resetDragState}
         onDrop={handleDrop}
       >
-        <div className="flex items-center gap-2.5">
-          <span className={cn("uq-label", isDraggingFile && "text-accent")}>
-            {t(isDraggingFile ? "input.dropRelease" : "input.dropIdle")}
+        <div class="flex items-center gap-2.5">
+          <span class={cn("uq-label", isDraggingFile() && "text-accent")}>
+            {t(isDraggingFile() ? "input.dropRelease" : "input.dropIdle")}
           </span>
-          <span className="flex-1" />
-          <span className="font-mono text-[10.5px] text-text-tertiary" translate="no">
+          <span class="flex-1" />
+          <span class="font-mono text-[10.5px] text-text-tertiary" translate="no">
             {t("input.acceptedTypes")}
           </span>
         </div>
         <textarea
           aria-label={t("input.sourceLabel")}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          value={draft()}
+          onInput={(event) => setDraft(event.currentTarget.value)}
+          onChange={(event) => setDraft(event.currentTarget.value)}
           onPaste={handlePaste}
           onKeyDown={handleTextareaKeyDown}
-          spellCheck={false}
+          spellcheck={false}
           placeholder={t("input.placeholder")}
-          className={cn(
+          class={cn(
             "uq-area w-full resize-none rounded-md border border-border bg-surface-100 p-3 font-mono text-[12px] leading-5 text-text-primary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-            textareaClassName,
+            props.textareaClassName,
           )}
         />
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-2.5">
           <Button
             type="button"
             variant="outline"
             size={null}
-            className="h-8 gap-2 px-3.5"
+            class="h-8 gap-2 px-3.5"
             onClick={() => {
               invalidateCandidateAcquisition();
-              fileInputRef.current?.click();
+              fileInputEl?.click();
             }}
           >
             {t("input.chooseFile")}
           </Button>
           <input
-            ref={fileInputRef}
+            ref={(el) => {
+              fileInputEl = el;
+            }}
             type="file"
             data-benchmark-action="source-file-input"
             accept=".json,.jsonl,.ndjson,.sse,.log,application/json,text/event-stream,text/plain"
-            className="sr-only"
-            tabIndex={-1}
+            class="sr-only"
+            tabindex={-1}
             onChange={handleFileInputChange}
           />
-          <span className="flex-1" />
+          <span class="flex-1" />
           <span
-            className={cn(
+            class={cn(
               "font-mono text-[11px]",
-              detection.kind === "invalid" ? "text-error" : "text-text-tertiary",
+              detection().kind === "invalid" ? "text-error" : "text-text-tertiary",
             )}
           >
-            {detectionHint(detection, t)}
+            {detectionHint(detection(), t)}
           </span>
           <Button
             type="button"
             variant="secondary"
             size={null}
-            className="h-8 gap-2 px-4"
+            class="h-8 gap-2 px-4"
             onClick={commitDraft}
-            disabled={!initialFile && detection.kind === "empty"}
+            disabled={!props.initialFile && detection().kind === "empty"}
           >
             {t("import.parse")}
           </Button>
         </div>
         <div
-          className="flex flex-wrap items-center gap-2"
+          class="flex flex-wrap items-center gap-2"
           role="group"
           aria-label={t("samples.ariaLabel")}
         >
-          <span className="uq-label mr-0.5">{t("samples.label")}</span>
-          {samples.map((sample) => (
-            <Button
-              key={sample.id}
-              type="button"
-              variant="outline"
-              size={null}
-              radius="sm"
-              className="h-7 gap-2 px-2.5 text-[10px]"
-              onClick={() => {
-                invalidateCandidateAcquisition();
-                onSampleSelect(sample);
-              }}
-            >
-              <FileCodeIcon className="size-3" />
-              <span>{sample.label}</span>
-            </Button>
-          ))}
+          <span class="uq-label mr-0.5">{t("samples.label")}</span>
+          <For each={props.samples}>
+            {(sample) => (
+              <Button
+                type="button"
+                variant="outline"
+                size={null}
+                radius="sm"
+                class="h-7 gap-2 px-2.5 text-[10px]"
+                onClick={() => {
+                  invalidateCandidateAcquisition();
+                  props.onSampleSelect(sample);
+                }}
+              >
+                <FileCodeIcon class="size-3" />
+                <span>{sample.label}</span>
+              </Button>
+            )}
+          </For>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span className="uq-label">{t("import.formatLabel")}</span>
-        <div className="flex items-center gap-1.5" role="group" aria-label={t("input.modeLabel")}>
-          {modeOptions.map((option) => (
-            <Button
-              key={option}
-              type="button"
-              variant={mode === option ? "selected" : "outline"}
-              size={null}
-              radius="sm"
-              className="h-7 gap-2 px-2.5 font-mono"
-              aria-pressed={mode === option}
-              translate={option === "auto" ? undefined : "no"}
-              onClick={() => {
-                invalidateCandidateAcquisition();
-                setMode(option);
-              }}
-            >
-              {t(`input.mode.${option}`)}
-            </Button>
-          ))}
+      <div class="flex flex-wrap items-center gap-2.5">
+        <span class="uq-label">{t("import.formatLabel")}</span>
+        <div class="flex items-center gap-1.5" role="group" aria-label={t("input.modeLabel")}>
+          <For each={modeOptions}>
+            {(option) => (
+              <Button
+                type="button"
+                variant={mode() === option ? "selected" : "outline"}
+                size={null}
+                radius="sm"
+                class="h-7 gap-2 px-2.5 font-mono"
+                aria-pressed={mode() === option ? "true" : "false"}
+                translate={option === "auto" ? undefined : "no"}
+                onClick={() => {
+                  invalidateCandidateAcquisition();
+                  setMode(option);
+                }}
+              >
+                {t(`input.mode.${option}`)}
+              </Button>
+            )}
+          </For>
         </div>
-        <span className="flex-1" />
-        <span className="text-[11.5px] text-text-tertiary">{t("import.formatHint")}</span>
+        <span class="flex-1" />
+        <span class="text-[11.5px] text-text-tertiary">{t("import.formatHint")}</span>
       </div>
     </div>
   );

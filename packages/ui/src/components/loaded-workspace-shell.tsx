@@ -1,15 +1,6 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import type { JSX } from "@solidjs/web";
 import type { ParseResult } from "@unquote/core";
-import { useTranslation } from "../i18n/context";
-import type { Locale } from "../i18n/i18n";
+import { Show, createEffect, createMemo } from "solid-js";
 import { useDesktopWorkspace } from "../hooks/use-desktop-workspace";
 import { useGlobalShortcuts } from "../hooks/use-global-shortcuts";
 import { useOutputView } from "../hooks/use-output-view";
@@ -17,6 +8,8 @@ import { useParser } from "../hooks/use-parser";
 import { useQueryInteraction } from "../hooks/use-query-interaction";
 import { useRecordWorkspace } from "../hooks/use-record-workspace";
 import { useTrajectoryFilters } from "../hooks/use-trajectory-filters";
+import { useTranslation } from "../i18n/context";
+import type { Locale } from "../i18n/i18n";
 import type { AgentDetailSelection } from "../lib/agent-session/session-types";
 import { formatFileSize } from "../lib/format";
 import type { PublishedSourceRevision, SourceViewProjection } from "../lib/published-source";
@@ -78,6 +71,10 @@ export interface PendingSearchFocus {
   selectionDirection: "forward" | "backward" | "none" | null;
 }
 
+export interface PendingSearchFocusBox {
+  current: PendingSearchFocus | null;
+}
+
 export interface WorkspaceShellDataset {
   parseState: "complete" | "pending";
   agentSession: "true" | "false";
@@ -106,238 +103,206 @@ export interface LoadedWorkspaceShellProps {
   onConsumeSampleExpansion: (revision: SourceRevision) => void;
   pendingToolbarSearch: PendingToolbarSearch | null;
   onConsumeToolbarSearch: () => void;
-  handoffSearchFocusRef: RefObject<PendingSearchFocus | null>;
+  handoffSearchFocusRef: PendingSearchFocusBox;
   onSourceChange: (value: string, sourceMode?: SourceMode) => SourceRevision;
   onFileDrop: (file: File, sourceMode?: SourceMode) => Promise<void>;
-  emptyState: ReactNode;
-  importPanel: (textareaClassName: string) => ReactNode;
+  renderEmptyState: () => JSX.Element;
+  importPanel: (textareaClassName: string) => JSX.Element;
   changelogUrls?: Readonly<Record<Locale, string>> | undefined;
   chromeWebStoreUrl?: string | undefined;
   edgeAddonsUrl?: string | undefined;
 }
 
-export const LoadedWorkspaceShell = ({
-  onShellDatasetChange,
-  source,
-  sourceView,
-  isCompact,
-  readingFile,
-  readingProgress,
-  theme,
-  onThemeChange,
-  activeOverlay,
-  onActiveOverlayChange,
-  onParseComplete,
-  onSwitchView,
-  pendingSampleExpansion,
-  onConsumeSampleExpansion,
-  pendingToolbarSearch,
-  onConsumeToolbarSearch,
-  handoffSearchFocusRef,
-  onSourceChange,
-  onFileDrop,
-  emptyState,
-  importPanel,
-  changelogUrls,
-  chromeWebStoreUrl,
-  edgeAddonsUrl,
-}: LoadedWorkspaceShellProps) => {
-  const { locale, t } = useTranslation();
+export const LoadedWorkspaceShell = (props: LoadedWorkspaceShellProps) => {
+  const i18n = useTranslation();
   const isDesktop = useDesktopWorkspace();
-  const {
-    sourceRevision: resultRevision,
-    result,
-    progress,
-    agentSession,
-    recordAppend,
-  } = useParser({ source, onAgentSessionDetected: AgentOutput.preload });
-  const hasData = sourceView.hasData;
+  const parser = useParser({
+    get source() {
+      return props.source;
+    },
+    onAgentSessionDetected: AgentOutput.preload,
+  });
+  const hasData = () => props.sourceView.hasData;
 
-  const translateError = useCallback(
-    (reason: "invalid" | "not-found") => t(reason === "invalid" ? "path.invalid" : "path.notFound"),
-    [t],
-  );
+  const translateError = (reason: "invalid" | "not-found") =>
+    i18n.t(reason === "invalid" ? "path.invalid" : "path.notFound");
+
   const query = useQueryInteraction({
-    source,
-    resultRevision,
-    result,
-    recordAppend,
+    get source() {
+      return props.source;
+    },
+    get resultRevision() {
+      return parser.sourceRevision;
+    },
+    get result() {
+      return parser.result;
+    },
+    get recordAppend() {
+      return parser.recordAppend;
+    },
     translateError,
   });
+
   const recordWorkspace = useRecordWorkspace({
-    source,
-    result,
-    agentSession,
+    get source() {
+      return props.source;
+    },
+    get result() {
+      return parser.result;
+    },
+    get agentSession() {
+      return parser.agentSession;
+    },
     query,
   });
-  const {
-    searchQuery,
-    searchRegex,
-    searchCaseSensitive,
-    searchJq,
-    recordFilter,
-    toolbarQuery,
-    commandInput,
-    pathError,
-    pathErrorReason,
-    pathMatchCount,
-    currentPathMatchIndex,
-    currentMatchIndex,
-    mode: queryMode,
-    searchRegexInvalid,
-    searchStatus,
-    searchErrorKind,
-    fileOverview,
-    visibleStats,
-    matchCount,
-  } = query.snapshot;
-  const { intent: queryIntent } = query;
-  const { outputView, setOutputView } = useOutputView(resultRevision, agentSession);
-  const trajectoryFilters = useTrajectoryFilters(resultRevision);
 
-  useLayoutEffect(() => {
-    if (!pendingSampleExpansion) {
-      return;
-    }
-
-    recordWorkspace.setSampleExpansions(
-      pendingSampleExpansion.revision,
-      pendingSampleExpansion.expandedPathsByRecord,
-    );
-    onConsumeSampleExpansion(pendingSampleExpansion.revision);
-  }, [onConsumeSampleExpansion, pendingSampleExpansion, recordWorkspace]);
-
-  useLayoutEffect(() => {
-    if (!pendingToolbarSearch) {
-      return;
-    }
-
-    if (pendingToolbarSearch.revision === source.sourceRevision) {
-      if (pendingToolbarSearch.submitted) {
-        queryIntent.submitToolbarQuery(pendingToolbarSearch.query);
-      } else {
-        queryIntent.changeToolbarQuery(pendingToolbarSearch.query);
-      }
-      if (pendingToolbarSearch.query.trim()) {
-        setOutputView("json");
-      }
-    }
-    onConsumeToolbarSearch();
-  }, [
-    onConsumeToolbarSearch,
-    pendingToolbarSearch,
-    queryIntent,
-    setOutputView,
-    source.sourceRevision,
-  ]);
-
-  useLayoutEffect(() => {
-    const pendingFocus = handoffSearchFocusRef.current;
-    if (!pendingFocus) {
-      return;
-    }
-
-    const input = document.querySelector<HTMLInputElement>(
-      '[data-benchmark-action="search-input"]',
-    );
-    if (!input || input.disabled) {
-      handoffSearchFocusRef.current = null;
-      return;
-    }
-
-    input.focus({ preventScroll: true });
-    if (pendingToolbarSearch) {
-      return;
-    }
-
-    handoffSearchFocusRef.current = null;
-    if (pendingFocus.selectionStart !== null && pendingFocus.selectionEnd !== null) {
-      const maxOffset = input.value.length;
-      input.setSelectionRange(
-        Math.min(pendingFocus.selectionStart, maxOffset),
-        Math.min(pendingFocus.selectionEnd, maxOffset),
-        pendingFocus.selectionDirection ?? undefined,
-      );
-    }
-  }, [handoffSearchFocusRef, pendingToolbarSearch, toolbarQuery]);
-
-  const handleOpenCommandPalette = useCallback(() => {
-    queryIntent.prepareCommandInput();
-    onActiveOverlayChange("command");
-  }, [onActiveOverlayChange, queryIntent]);
-
-  const handleToolbarQueryChange = useCallback(
-    (value: string) => {
-      queryIntent.changeToolbarQuery(value);
-      if (value.trim()) {
-        setOutputView("json");
-      }
-    },
-    [queryIntent, setOutputView],
+  const outputViewState = useOutputView(
+    () => parser.sourceRevision,
+    () => parser.agentSession,
   );
-  const handleToolbarQuerySubmit = useCallback(
-    (value: string) => {
-      queryIntent.submitToolbarQuery(value);
-      if (value.trim()) {
-        setOutputView("json");
-      }
-    },
-    [queryIntent, setOutputView],
-  );
-  const handlePreviousResult = useCallback(() => {
-    queryIntent.previousResult();
-    setOutputView("json");
-  }, [queryIntent, setOutputView]);
-  const handleNextResult = useCallback(() => {
-    queryIntent.nextResult();
-    setOutputView("json");
-  }, [queryIntent, setOutputView]);
-  const handleCommandSearch = useCallback(
-    (value: string) => {
-      queryIntent.searchFromCommand(value);
-      if (value.trim()) {
-        setOutputView("json");
-      }
-    },
-    [queryIntent, setOutputView],
-  );
-  const handleCommandFilterChange = useCallback(
-    (filter: typeof recordFilter) => {
-      queryIntent.setFilter(filter);
-      setOutputView("json");
-    },
-    [queryIntent, setOutputView],
-  );
-  const handleSelectFailed = useCallback(() => {
-    queryIntent.setFilter("errors");
-    setOutputView("json");
-  }, [queryIntent, setOutputView]);
+  const trajectoryFilters = useTrajectoryFilters(() => parser.sourceRevision);
 
-  const handleOpenRecord = useCallback(
-    (recordId: string) => {
-      if (recordWorkspace.agent.openRecord(recordId)) {
-        setOutputView("json");
-      }
-    },
-    [recordWorkspace.agent.openRecord, setOutputView],
-  );
-  const handleOpenTrajectoryRecord = useCallback(
-    (selection: AgentDetailSelection, endpointRecordId: string) => {
-      if (!recordWorkspace.agent.openEndpoint(selection, endpointRecordId, { reveal: true })) {
+  createEffect(
+    () => ({
+      pending: props.pendingSampleExpansion,
+      onConsume: props.onConsumeSampleExpansion,
+    }),
+    ({ pending, onConsume }) => {
+      if (!pending) {
         return;
       }
 
-      setOutputView("json");
+      recordWorkspace.setSampleExpansions(pending.revision, pending.expandedPathsByRecord);
+      onConsume(pending.revision);
     },
-    [recordWorkspace.agent.openEndpoint, setOutputView],
   );
 
-  useEffect(() => {
-    if (!hasData) {
+  createEffect(
+    () => ({
+      pending: props.pendingToolbarSearch,
+      sourceRevision: props.source.sourceRevision,
+      intent: query.intent,
+      setOutputView: outputViewState.setOutputView,
+      onConsume: props.onConsumeToolbarSearch,
+    }),
+    ({ pending, sourceRevision, intent, setOutputView, onConsume }) => {
+      if (!pending) {
+        return;
+      }
+
+      if (pending.revision === sourceRevision) {
+        if (pending.submitted) {
+          intent.submitToolbarQuery(pending.query);
+        } else {
+          intent.changeToolbarQuery(pending.query);
+        }
+        if (pending.query.trim()) {
+          setOutputView("json");
+        }
+      }
+      onConsume();
+    },
+  );
+
+  createEffect(
+    () => ({
+      pendingToolbarSearch: props.pendingToolbarSearch,
+      toolbarQuery: query.snapshot.toolbarQuery,
+      handoffSearchFocusRef: props.handoffSearchFocusRef,
+    }),
+    ({ pendingToolbarSearch, handoffSearchFocusRef }) => {
+      const pendingFocus = handoffSearchFocusRef.current;
+      if (!pendingFocus) {
+        return;
+      }
+
+      const input = document.querySelector<HTMLInputElement>(
+        '[data-benchmark-action="search-input"]',
+      );
+      if (!input || input.disabled) {
+        handoffSearchFocusRef.current = null;
+        return;
+      }
+
+      input.focus({ preventScroll: true });
+      if (pendingToolbarSearch) {
+        return;
+      }
+
+      handoffSearchFocusRef.current = null;
+      if (pendingFocus.selectionStart !== null && pendingFocus.selectionEnd !== null) {
+        const maxOffset = input.value.length;
+        input.setSelectionRange(
+          Math.min(pendingFocus.selectionStart, maxOffset),
+          Math.min(pendingFocus.selectionEnd, maxOffset),
+          pendingFocus.selectionDirection ?? undefined,
+        );
+      }
+    },
+  );
+
+  const handleOpenCommandPalette = () => {
+    query.intent.prepareCommandInput();
+    props.onActiveOverlayChange("command");
+  };
+
+  const handleToolbarQueryChange = (value: string) => {
+    query.intent.changeToolbarQuery(value);
+    if (value.trim()) {
+      outputViewState.setOutputView("json");
+    }
+  };
+  const handleToolbarQuerySubmit = (value: string) => {
+    query.intent.submitToolbarQuery(value);
+    if (value.trim()) {
+      outputViewState.setOutputView("json");
+    }
+  };
+  const handlePreviousResult = () => {
+    query.intent.previousResult();
+    outputViewState.setOutputView("json");
+  };
+  const handleNextResult = () => {
+    query.intent.nextResult();
+    outputViewState.setOutputView("json");
+  };
+  const handleCommandSearch = (value: string) => {
+    query.intent.searchFromCommand(value);
+    if (value.trim()) {
+      outputViewState.setOutputView("json");
+    }
+  };
+  const handleCommandFilterChange = (filter: typeof query.snapshot.recordFilter) => {
+    query.intent.setFilter(filter);
+    outputViewState.setOutputView("json");
+  };
+  const handleSelectFailed = () => {
+    query.intent.setFilter("errors");
+    outputViewState.setOutputView("json");
+  };
+
+  const handleOpenRecord = (recordId: string) => {
+    if (recordWorkspace.agent.openRecord(recordId)) {
+      outputViewState.setOutputView("json");
+    }
+  };
+  const handleOpenTrajectoryRecord = (
+    selection: AgentDetailSelection,
+    endpointRecordId: string,
+  ) => {
+    if (!recordWorkspace.agent.openEndpoint(selection, endpointRecordId, { reveal: true })) {
       return;
     }
 
-    const handleWindowDragOver = (event: globalThis.DragEvent) => {
+    outputViewState.setOutputView("json");
+  };
+
+  createEffect(hasData, (active) => {
+    if (!active) {
+      return;
+    }
+
+    const handleWindowDragOver = (event: DragEvent) => {
       if (
         event.defaultPrevented ||
         !event.dataTransfer ||
@@ -349,7 +314,7 @@ export const LoadedWorkspaceShell = ({
       event.dataTransfer.dropEffect = "copy";
     };
 
-    const handleWindowDrop = (event: globalThis.DragEvent) => {
+    const handleWindowDrop = (event: DragEvent) => {
       if (
         event.defaultPrevented ||
         !event.dataTransfer ||
@@ -360,8 +325,8 @@ export const LoadedWorkspaceShell = ({
       event.preventDefault();
       const file = getTransferFile(event.dataTransfer);
       if (file) {
-        void onFileDrop(file, "auto");
-        onActiveOverlayChange(null);
+        void props.onFileDrop(file, "auto");
+        props.onActiveOverlayChange(null);
       }
     };
 
@@ -371,14 +336,14 @@ export const LoadedWorkspaceShell = ({
       window.removeEventListener("dragover", handleWindowDragOver);
       window.removeEventListener("drop", handleWindowDrop);
     };
-  }, [hasData, onActiveOverlayChange, onFileDrop]);
+  });
 
-  useGlobalShortcuts([
+  useGlobalShortcuts(() => [
     {
       matches: (event) => (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k",
       allowInTextEditing: true,
       handler: () => {
-        if (!hasData || activeOverlay === "import") {
+        if (!hasData() || props.activeOverlay === "import") {
           return false;
         }
 
@@ -390,11 +355,11 @@ export const LoadedWorkspaceShell = ({
       allowInTextEditing: true,
       // Escape never preventDefault()s: it has no browser default to suppress here.
       handler: () => {
-        if (activeOverlay === "import" && !hasData) {
+        if (props.activeOverlay === "import" && !hasData()) {
           return false;
         }
 
-        onActiveOverlayChange(null);
+        props.onActiveOverlayChange(null);
         return false;
       },
     },
@@ -402,9 +367,9 @@ export const LoadedWorkspaceShell = ({
       matches: (event) => (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c",
       handler: () => {
         if (
-          outputView !== "json" ||
+          outputViewState.outputView !== "json" ||
           !recordWorkspace.model.active.selectedPath ||
-          activeOverlay !== null
+          props.activeOverlay !== null
         ) {
           return false;
         }
@@ -420,303 +385,366 @@ export const LoadedWorkspaceShell = ({
     },
   ]);
 
-  const sourceFileStatus = readingFile
-    ? t("input.readingFile", {
+  const sourceFileStatus = () => {
+    const readingFile = props.readingFile;
+    if (readingFile) {
+      return i18n.t("input.readingFile", {
         name: readingFile.name,
         size: formatFileSize(readingFile.size),
-      })
-    : sourceView.file
-      ? t(progress.done ? "input.loadedFile" : "input.parsingFile", {
-          name: sourceView.file.name,
-          size: formatFileSize(sourceView.file.size),
-          processed: result.stats.total,
-        })
-      : undefined;
-  const sourceFileBusy = Boolean(readingFile || (sourceView.file && !progress.done));
-  const toolbarSummary = useMemo(
-    () =>
-      buildToolbarSummary(
-        {
-          progress,
-          stats: result.stats,
-          visibleStats,
-          recordFilter,
-          searchQuery,
-          searchStatus,
-          searchErrorKind,
-          pathError,
-          matchCount,
-        },
-        t,
-      ),
-    [
-      matchCount,
-      pathError,
-      progress,
-      recordFilter,
-      result.stats,
-      searchErrorKind,
-      searchQuery,
-      searchStatus,
-      t,
-      visibleStats,
-    ],
+      });
+    }
+    const viewFile = props.sourceView.file;
+    if (viewFile) {
+      return i18n.t(parser.progress.done ? "input.loadedFile" : "input.parsingFile", {
+        name: viewFile.name,
+        size: formatFileSize(viewFile.size),
+        processed: parser.result.stats.total,
+      });
+    }
+    return undefined;
+  };
+
+  const sourceFileBusy = () =>
+    Boolean(props.readingFile || (props.sourceView.file && !parser.progress.done));
+
+  const toolbarSummary = createMemo(() =>
+    buildToolbarSummary(
+      {
+        progress: parser.progress,
+        stats: parser.result.stats,
+        visibleStats: query.snapshot.visibleStats,
+        recordFilter: query.snapshot.recordFilter,
+        searchQuery: query.snapshot.searchQuery,
+        searchStatus: query.snapshot.searchStatus,
+        searchErrorKind: query.snapshot.searchErrorKind,
+        pathError: query.snapshot.pathError,
+        matchCount: query.snapshot.matchCount,
+      },
+      i18n.t,
+    ),
   );
-  const toolbarInPathMode = queryMode === "path";
-  const searchFieldError = searchRegexInvalid
-    ? t("search.invalidRegex")
-    : toolbarInPathMode && pathErrorReason === "invalid"
-      ? pathError
-      : searchStatus === "error"
-        ? t("search.failed")
-        : null;
-  const recordsReady = progress.done && resultRevision === source.sourceRevision;
-  const output = (
-    <DeferredLoadBoundary resetKey={`${resultRevision}:${outputView}`}>
-      {agentSession && outputView !== "json" ? (
-        <AgentOutput
+
+  const toolbarInPathMode = () => query.snapshot.mode === "path";
+  const searchFieldError = () =>
+    query.snapshot.searchRegexInvalid
+      ? i18n.t("search.invalidRegex")
+      : toolbarInPathMode() && query.snapshot.pathErrorReason === "invalid"
+        ? query.snapshot.pathError
+        : query.snapshot.searchStatus === "error"
+          ? i18n.t("search.failed")
+          : null;
+
+  const recordsReady = () =>
+    parser.progress.done && parser.sourceRevision === props.source.sourceRevision;
+
+  const renderOutput = () => (
+    <DeferredLoadBoundary resetKey={`${parser.sourceRevision}:${outputViewState.outputView}`}>
+      <Show
+        when={
+          parser.agentSession && outputViewState.outputView !== "json" ? parser.agentSession : null
+        }
+        fallback={
+          <RecordWorkspace
+            isDesktop={isDesktop()}
+            isCompact={props.isCompact}
+            bottomBarInset={props.isCompact && Boolean(parser.agentSession)}
+            model={recordWorkspace.model}
+          />
+        }
+      >
+        {(session) => (
           // Turn selections belong to one Source Revision.
-          key={resultRevision}
-          session={agentSession}
-          outputView={outputView}
-          isDesktop={isDesktop}
-          isCompact={isCompact}
-          filters={trajectoryFilters}
-          detailSelection={recordWorkspace.agent.detailSelection}
-          reportSource={recordsReady ? { source, records: result.records } : undefined}
-          resolveRecordById={recordWorkspace.agent.resolveRecordById}
-          requestFullRecordById={recordWorkspace.agent.requestFullRecordById}
-          onDetailSelectionChange={recordWorkspace.agent.selectDetail}
-          onOpenRecord={handleOpenRecord}
-          onOpenTrajectoryRecord={handleOpenTrajectoryRecord}
-        />
-      ) : (
-        <RecordWorkspace
-          isDesktop={isDesktop}
-          isCompact={isCompact}
-          bottomBarInset={isCompact && Boolean(agentSession)}
-          model={recordWorkspace.model}
-        />
-      )}
+          <Show when={`${parser.sourceRevision}`} keyed>
+            {(_revisionKey) => (
+              <AgentOutput
+                session={session()}
+                outputView={outputViewState.outputView === "trajectory" ? "trajectory" : "agent"}
+                isDesktop={isDesktop()}
+                isCompact={props.isCompact}
+                filters={trajectoryFilters}
+                detailSelection={recordWorkspace.agent.detailSelection}
+                reportSource={
+                  recordsReady()
+                    ? { source: props.source, records: parser.result.records }
+                    : undefined
+                }
+                resolveRecordById={recordWorkspace.agent.resolveRecordById}
+                requestFullRecordById={recordWorkspace.agent.requestFullRecordById}
+                onDetailSelectionChange={recordWorkspace.agent.selectDetail}
+                onOpenRecord={handleOpenRecord}
+                onOpenTrajectoryRecord={handleOpenTrajectoryRecord}
+              />
+            )}
+          </Show>
+        )}
+      </Show>
     </DeferredLoadBoundary>
   );
 
-  const parseState = progress.done ? "complete" : "pending";
-  const agentSessionAttr = agentSession ? "true" : "false";
-  const outputViewAttr = agentSession ? outputView : "json";
-  const expandedNested = recordWorkspace.model.active.expandedNestedCount;
+  let reportedParseRevision: SourceRevision | null = null;
+  const handleManualOutputViewChange = (next: "agent" | "trajectory" | "json") => {
+    if (next !== outputViewState.outputView) {
+      props.onSwitchView?.(next);
+    }
+    outputViewState.setOutputView(next);
+  };
 
-  const reportedParseRevisionRef = useRef<SourceRevision | null>(null);
-  const handleManualOutputViewChange = useCallback(
-    (next: "agent" | "trajectory" | "json") => {
-      if (next !== outputView) {
-        onSwitchView?.(next);
+  createEffect(
+    () => ({
+      hasData: hasData(),
+      recordsReady: recordsReady(),
+      resultRevision: parser.sourceRevision,
+      format: parser.result.format,
+      mode: props.source.mode,
+      hasAgent: Boolean(parser.agentSession),
+      onParseComplete: props.onParseComplete,
+    }),
+    ({
+      hasData: active,
+      recordsReady: ready,
+      resultRevision,
+      format,
+      mode,
+      hasAgent,
+      onParseComplete,
+    }) => {
+      if (!active || !ready || reportedParseRevision === resultRevision) {
+        return;
       }
-      setOutputView(next);
+      reportedParseRevision = resultRevision;
+      onParseComplete?.(format, mode, hasAgent);
     },
-    [onSwitchView, outputView, setOutputView],
   );
 
-  useEffect(() => {
-    if (!hasData || !recordsReady || reportedParseRevisionRef.current === resultRevision) {
-      return;
-    }
-    reportedParseRevisionRef.current = resultRevision;
-    onParseComplete?.(result.format, source.mode, Boolean(agentSession));
-  }, [
-    agentSession,
-    hasData,
-    onParseComplete,
-    recordsReady,
-    result.format,
-    resultRevision,
-    source.mode,
-  ]);
+  createEffect(
+    () => ({
+      dataset: {
+        parseState: parser.progress.done ? ("complete" as const) : ("pending" as const),
+        agentSession: parser.agentSession ? ("true" as const) : ("false" as const),
+        outputView: parser.agentSession ? outputViewState.outputView : "json",
+        searchQuery: query.snapshot.searchQuery,
+        searchState: query.snapshot.searchStatus,
+        expandedNested: recordWorkspace.model.active.expandedNestedCount,
+      },
+      onShellDatasetChange: props.onShellDatasetChange,
+    }),
+    ({ dataset, onShellDatasetChange }) => {
+      onShellDatasetChange(dataset);
+    },
+  );
 
-  useLayoutEffect(() => {
-    onShellDatasetChange({
-      parseState,
-      agentSession: agentSessionAttr,
-      outputView: outputViewAttr,
-      searchQuery,
-      searchState: searchStatus,
-      expandedNested,
-    });
-  }, [
-    agentSessionAttr,
-    expandedNested,
-    onShellDatasetChange,
-    outputViewAttr,
-    parseState,
-    searchQuery,
-    searchStatus,
-  ]);
+  const searchFieldProps = {
+    get query() {
+      return query.snapshot.toolbarQuery;
+    },
+    get matchCount() {
+      return toolbarInPathMode() ? query.snapshot.pathMatchCount : query.snapshot.matchCount;
+    },
+    get currentMatchIndex() {
+      return toolbarInPathMode()
+        ? query.snapshot.currentPathMatchIndex
+        : query.snapshot.currentMatchIndex;
+    },
+    get disabled() {
+      return !hasData();
+    },
+    get searchStatus() {
+      return query.snapshot.searchStatus;
+    },
+    get errorLabel() {
+      return searchFieldError();
+    },
+    get regex() {
+      return query.snapshot.searchRegex;
+    },
+    get jq() {
+      return query.snapshot.searchJq;
+    },
+    get caseSensitive() {
+      return query.snapshot.searchCaseSensitive;
+    },
+    onQueryChange: handleToolbarQueryChange,
+    onSubmitQuery: handleToolbarQuerySubmit,
+    onClearQuery: () => query.intent.clearToolbarQuery(),
+    onPrevMatch: handlePreviousResult,
+    onNextMatch: handleNextResult,
+  };
 
   return (
     <>
       <a
         href="#main-content"
-        className="sr-only fixed left-4 top-2 z-50 bg-surface-100 px-3 py-2 text-[12px] text-text-primary focus:not-sr-only focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        class="sr-only fixed left-4 top-2 z-50 bg-surface-100 px-3 py-2 text-[12px] text-text-primary focus:not-sr-only focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
-        {t("app.skipToContent")}
+        {i18n.t("app.skipToContent")}
       </a>
       <AppHeader
-        enabled={hasData}
-        isCompact={isCompact}
-        sourceName={sourceView.file?.name ?? null}
-        sourceStatus={sourceFileStatus}
-        sourceBusy={sourceFileBusy}
-        sourceProgress={readingProgress}
-        changelogUrl={changelogUrls?.[locale]}
-        onClear={() => onSourceChange("")}
-        onOpenImport={() => onActiveOverlayChange("import")}
-        onOpenTable={recordsReady ? () => onActiveOverlayChange("table") : undefined}
-        onOpenDiff={() => onActiveOverlayChange("diff")}
-        outputView={agentSession ? outputView : null}
-        jsonTabLabel={formatParseMode(result.format)}
+        enabled={hasData()}
+        isCompact={props.isCompact}
+        sourceName={props.sourceView.file?.name ?? null}
+        sourceStatus={sourceFileStatus()}
+        sourceBusy={sourceFileBusy()}
+        sourceProgress={props.readingProgress}
+        changelogUrl={props.changelogUrls?.[i18n.locale]}
+        onClear={() => props.onSourceChange("")}
+        onOpenImport={() => props.onActiveOverlayChange("import")}
+        onOpenTable={recordsReady() ? () => props.onActiveOverlayChange("table") : undefined}
+        onOpenDiff={() => props.onActiveOverlayChange("diff")}
+        outputView={parser.agentSession ? outputViewState.outputView : null}
+        jsonTabLabel={formatParseMode(parser.result.format)}
         onOutputViewChange={handleManualOutputViewChange}
-        search={{
-          query: toolbarQuery,
-          matchCount: toolbarInPathMode ? pathMatchCount : matchCount,
-          currentMatchIndex: toolbarInPathMode ? currentPathMatchIndex : currentMatchIndex,
-          disabled: !hasData,
-          searchStatus,
-          errorLabel: searchFieldError,
-          regex: searchRegex,
-          jq: searchJq,
-          caseSensitive: searchCaseSensitive,
-          onQueryChange: handleToolbarQueryChange,
-          onSubmitQuery: handleToolbarQuerySubmit,
-          onClearQuery: queryIntent.clearToolbarQuery,
-          onPrevMatch: handlePreviousResult,
-          onNextMatch: handleNextResult,
-        }}
+        search={searchFieldProps}
         onOpenCommandPalette={handleOpenCommandPalette}
-        theme={theme}
-        onThemeChange={onThemeChange}
+        theme={props.theme}
+        onThemeChange={(next) => props.onThemeChange(next)}
         copyBlocked={recordWorkspace.toolbar.copyBlocked}
         onCopyJsonl={recordWorkspace.toolbar.copyJsonl}
         onCopyFormattedJson={recordWorkspace.toolbar.copyFormattedJson}
         onExportJsonl={recordWorkspace.toolbar.exportJsonl}
         onExportFormattedJson={recordWorkspace.toolbar.exportFormattedJson}
-        onOpenReport={recordsReady ? () => onActiveOverlayChange("report") : undefined}
+        onOpenReport={recordsReady() ? () => props.onActiveOverlayChange("report") : undefined}
       />
 
-      {isCompact && hasData && agentSession ? (
+      <Show when={props.isCompact && hasData() && parser.agentSession}>
         <MobileBottomTabs
-          value={outputView}
-          jsonLabel={formatParseMode(result.format)}
+          value={outputViewState.outputView}
+          jsonLabel={formatParseMode(parser.result.format)}
           onChange={handleManualOutputViewChange}
         />
-      ) : null}
+      </Show>
       <main
         id="main-content"
-        tabIndex={-1}
-        className="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+        tabindex={-1}
+        class="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
       >
-        {hasData ? <h1 className="sr-only">Unquote — {t("empty.headline")}</h1> : null}
-        {hasData ? (
-          isCompact && agentSession ? (
+        <Show when={hasData()}>
+          <h1 class="sr-only">Unquote — {i18n.t("empty.headline")}</h1>
+        </Show>
+        <Show when={hasData()} fallback={props.renderEmptyState()}>
+          <Show when={props.isCompact && parser.agentSession} fallback={renderOutput()}>
             <div
               id="uq-mobile-tabpanel"
               role="tabpanel"
-              aria-labelledby={`uq-mobile-tab-${outputView}`}
-              className="flex min-h-0 flex-1 flex-col"
+              aria-labelledby={`uq-mobile-tab-${outputViewState.outputView}`}
+              class="flex min-h-0 flex-1 flex-col"
             >
-              {output}
+              {renderOutput()}
             </div>
-          ) : (
-            output
-          )
-        ) : (
-          emptyState
-        )}
+          </Show>
+        </Show>
       </main>
       <StatusBar
-        summary={hasData ? toolbarSummary : t("status.empty")}
-        failedCount={result.stats.failed}
+        summary={hasData() ? toolbarSummary() : i18n.t("status.empty")}
+        failedCount={parser.result.stats.failed}
         onSelectFailed={handleSelectFailed}
-        maxDepth={fileOverview.structurePrecision === "exact" ? fileOverview.maxDepth : null}
+        maxDepth={
+          query.snapshot.fileOverview.structurePrecision === "exact"
+            ? query.snapshot.fileOverview.maxDepth
+            : null
+        }
         expandedNestedCount={recordWorkspace.model.active.expandedNestedCount}
-        sourceStatus={isCompact ? undefined : sourceFileStatus}
-        sourceBusy={isCompact ? false : sourceFileBusy}
-        sourceProgress={isCompact ? null : readingProgress}
-        hasData={hasData}
-        hideOnCompact={!hasData || Boolean(agentSession)}
-        onClear={() => onSourceChange("")}
-        {...(changelogUrls ? { changelogUrls } : {})}
-        {...(chromeWebStoreUrl ? { chromeWebStoreUrl } : {})}
-        {...(edgeAddonsUrl ? { edgeAddonsUrl } : {})}
+        sourceStatus={props.isCompact ? undefined : sourceFileStatus()}
+        sourceBusy={props.isCompact ? false : sourceFileBusy()}
+        sourceProgress={props.isCompact ? null : props.readingProgress}
+        hasData={hasData()}
+        hideOnCompact={!hasData() || Boolean(parser.agentSession)}
+        onClear={() => props.onSourceChange("")}
+        changelogUrls={props.changelogUrls}
+        chromeWebStoreUrl={props.chromeWebStoreUrl}
+        edgeAddonsUrl={props.edgeAddonsUrl}
       />
-      {activeOverlay ? (
-        <DeferredLoadBoundary resetKey={activeOverlay}>
-          {activeOverlay === "import" ? (
-            <ImportDialog
-              open
-              dismissible={hasData}
-              onClose={() => {
-                if (hasData) {
-                  onActiveOverlayChange(null);
-                }
-              }}
-            >
-              {importPanel("h-[220px]")}
-            </ImportDialog>
-          ) : null}
-          {activeOverlay === "report" ? (
-            <RecordReportDialog
-              key={source.sourceRevision}
-              source={source}
-              records={resultRevision === source.sourceRevision ? result.records : []}
-              activeLine={recordWorkspace.model.active.record?.lineNumber ?? 1}
-              onClose={() => onActiveOverlayChange(null)}
-            />
-          ) : null}
-          {activeOverlay === "table" ? (
-            <RecordTableDialog
-              key={source.sourceRevision}
-              source={source}
-              records={resultRevision === source.sourceRevision ? result.records : []}
-              selectedPath={recordWorkspace.model.active.selectedPath ?? undefined}
-              onOpenRecord={handleOpenRecord}
-              onClose={() => onActiveOverlayChange(null)}
-            />
-          ) : null}
-          {activeOverlay === "diff" ? (
-            <JsonDiffDialog
-              key={source.sourceRevision}
-              source={source}
-              records={resultRevision === source.sourceRevision ? result.records : []}
-              activeRecord={recordWorkspace.model.active.record}
-              onClose={() => onActiveOverlayChange(null)}
-            />
-          ) : null}
-          {activeOverlay === "command" ? (
-            <CommandPalette
-              open
-              inputValue={commandInput}
-              regex={searchRegex}
-              caseSensitive={searchCaseSensitive}
-              jq={searchJq}
-              matchCount={matchCount}
-              pathMatchCount={pathMatchCount}
-              visibleCount={visibleStats.total}
-              totalCount={result.stats.total}
-              filterMode={recordFilter}
-              nestedFilterScope={recordWorkspace.model.filter.nestedScope}
-              onClose={() => onActiveOverlayChange(null)}
-              onInputChange={queryIntent.changeCommandInput}
-              onSearch={handleCommandSearch}
-              onJumpPath={handleToolbarQuerySubmit}
-              onRegexChange={(value) => queryIntent.setOption("regex", value)}
-              onCaseSensitiveChange={(value) => queryIntent.setOption("caseSensitive", value)}
-              onJqChange={(value) => queryIntent.setOption("jq", value)}
-              onFilterChange={handleCommandFilterChange}
-            />
-          ) : null}
-        </DeferredLoadBoundary>
-      ) : null}
-      <Toaster theme={theme} />
+      <Show when={props.activeOverlay}>
+        {(overlay) => (
+          <DeferredLoadBoundary resetKey={overlay()}>
+            <Show when={overlay() === "import"}>
+              <ImportDialog
+                open
+                dismissible={hasData()}
+                onClose={() => {
+                  if (hasData()) {
+                    props.onActiveOverlayChange(null);
+                  }
+                }}
+              >
+                {props.importPanel("h-[220px]")}
+              </ImportDialog>
+            </Show>
+            <Show when={overlay() === "report"}>
+              <Show when={`${props.source.sourceRevision}`} keyed>
+                {(_revisionKey) => (
+                  <RecordReportDialog
+                    source={props.source}
+                    records={
+                      parser.sourceRevision === props.source.sourceRevision
+                        ? parser.result.records
+                        : []
+                    }
+                    activeLine={recordWorkspace.model.active.record?.lineNumber ?? 1}
+                    onClose={() => props.onActiveOverlayChange(null)}
+                  />
+                )}
+              </Show>
+            </Show>
+            <Show when={overlay() === "table"}>
+              <Show when={`${props.source.sourceRevision}`} keyed>
+                {(_revisionKey) => (
+                  <RecordTableDialog
+                    source={props.source}
+                    records={
+                      parser.sourceRevision === props.source.sourceRevision
+                        ? parser.result.records
+                        : []
+                    }
+                    selectedPath={recordWorkspace.model.active.selectedPath ?? undefined}
+                    onOpenRecord={handleOpenRecord}
+                    onClose={() => props.onActiveOverlayChange(null)}
+                  />
+                )}
+              </Show>
+            </Show>
+            <Show when={overlay() === "diff"}>
+              <Show when={`${props.source.sourceRevision}`} keyed>
+                {(_revisionKey) => (
+                  <JsonDiffDialog
+                    source={props.source}
+                    records={
+                      parser.sourceRevision === props.source.sourceRevision
+                        ? parser.result.records
+                        : []
+                    }
+                    activeRecord={recordWorkspace.model.active.record}
+                    onClose={() => props.onActiveOverlayChange(null)}
+                  />
+                )}
+              </Show>
+            </Show>
+            <Show when={overlay() === "command"}>
+              <CommandPalette
+                open
+                inputValue={query.snapshot.commandInput}
+                regex={query.snapshot.searchRegex}
+                caseSensitive={query.snapshot.searchCaseSensitive}
+                jq={query.snapshot.searchJq}
+                matchCount={query.snapshot.matchCount}
+                pathMatchCount={query.snapshot.pathMatchCount}
+                visibleCount={query.snapshot.visibleStats.total}
+                totalCount={parser.result.stats.total}
+                filterMode={query.snapshot.recordFilter}
+                nestedFilterScope={recordWorkspace.model.filter.nestedScope}
+                onClose={() => props.onActiveOverlayChange(null)}
+                onInputChange={(value) => query.intent.changeCommandInput(value)}
+                onSearch={handleCommandSearch}
+                onJumpPath={handleToolbarQuerySubmit}
+                onRegexChange={(value) => query.intent.setOption("regex", value)}
+                onCaseSensitiveChange={(value) => query.intent.setOption("caseSensitive", value)}
+                onJqChange={(value) => query.intent.setOption("jq", value)}
+                onFilterChange={handleCommandFilterChange}
+              />
+            </Show>
+          </DeferredLoadBoundary>
+        )}
+      </Show>
+      <Toaster theme={props.theme} />
     </>
   );
 };

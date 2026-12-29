@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createSignal } from "solid-js";
 import type { JsonlRecord } from "@unquote/core";
 import { useTranslation } from "../i18n/context";
 import type { AgentSession, AgentSessionModel } from "../lib/agent-session";
@@ -15,33 +15,27 @@ export interface TurnReportDialogProps {
   onClose: () => void;
 }
 
-export const TurnReportDialog = ({
-  source,
-  records,
-  format,
-  model,
-  turns,
-  onClose,
-}: TurnReportDialogProps) => {
+export const TurnReportDialog = (props: TurnReportDialogProps) => {
   const { t } = useTranslation();
-  const [includeReasoning, setIncludeReasoning] = useState(false);
+  const [includeReasoning, setIncludeReasoning] = createSignal(false);
+
   return (
     <ReportDialog
       title={t("turnReport.title")}
       description={t("turnReport.description")}
       markdownFileName="unquote-turns.md"
       failedMessage="turnReport.failed"
-      canBuild={turns.length > 0}
+      canBuild={props.turns.length > 0}
       selection={(invalidate) => (
         <>
-          <p className="text-xs">{t("turnReport.turns", { turns: turns.join(", ") })}</p>
-          <label className="flex items-center gap-2 text-xs">
+          <p class="text-xs">{t("turnReport.turns", { turns: props.turns.join(", ") })}</p>
+          <label class="flex items-center gap-2 text-xs">
             <input
               type="checkbox"
-              checked={includeReasoning}
+              checked={includeReasoning()}
               onChange={(event) => {
                 invalidate();
-                setIncludeReasoning(event.target.checked);
+                setIncludeReasoning(event.currentTarget.checked);
               }}
             />
             {t("turnReport.reasoning")}
@@ -50,16 +44,16 @@ export const TurnReportDialog = ({
       )}
       build={(redactions, notes, signal) =>
         buildTurnReport(
-          source,
-          records,
-          format,
-          model,
-          turns,
-          { redactions, notes, includeReasoning },
+          props.source,
+          props.records,
+          props.format,
+          props.model,
+          props.turns,
+          { redactions, notes, includeReasoning: includeReasoning() },
           signal,
         )
       }
-      onClose={onClose}
+      onClose={() => props.onClose()}
     />
   );
 };

@@ -1,8 +1,8 @@
 import type { JsonlRecord } from "@unquote/core";
-import ArrowsInLineVerticalIcon from "@phosphor-icons/core/regular/arrows-in-line-vertical.svg?react";
-import ArrowsOutLineVerticalIcon from "@phosphor-icons/core/regular/arrows-out-line-vertical.svg?react";
-import CopyIcon from "@phosphor-icons/core/regular/copy.svg?react";
-import { useEffect } from "react";
+import ArrowsInLineVerticalIcon from "@phosphor-icons/core/regular/arrows-in-line-vertical.svg?solid";
+import ArrowsOutLineVerticalIcon from "@phosphor-icons/core/regular/arrows-out-line-vertical.svg?solid";
+import CopyIcon from "@phosphor-icons/core/regular/copy.svg?solid";
+import { Show, createEffect } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import { parseTreePath } from "../lib/path-codec";
 import type { SearchMatch } from "../lib/record-search";
@@ -19,7 +19,7 @@ export interface RecordTreePaneProps {
   scrollIntent: ScrollIntent | null;
   selectedPath: string | null;
   expandedNestedCount: number;
-  bottomBarInset?: boolean;
+  bottomBarInset?: boolean | undefined;
   actions: RecordViewActions;
   onExpandAll: () => void;
   onCollapseAll: () => void;
@@ -30,85 +30,79 @@ const formatBreadcrumb = (selectedPath: string | null) => {
   return segments?.length ? segments.map((segment) => segment.value).join(" › ") : "$";
 };
 
-export const RecordTreePane = ({
-  record,
-  expandedStringifiedPaths,
-  searchMatches,
-  activeMatchPath,
-  scrollIntent,
-  selectedPath,
-  expandedNestedCount,
-  bottomBarInset = false,
-  actions,
-  onExpandAll,
-  onCollapseAll,
-}: RecordTreePaneProps) => {
+export const RecordTreePane = (props: RecordTreePaneProps) => {
   const { t } = useTranslation();
 
   // The lazy-mount frontier that used to request Full Records lives here now:
   // the pane shows exactly one record, so the record it shows is the request.
-  useEffect(() => {
-    if (record?.status === "preview") {
-      actions.requestFullRecord(record);
-    }
-  }, [actions, record]);
-
-  if (!record) {
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-6">
-        <p className="m-0 text-[12px] text-text-tertiary">{t("tree.empty")}</p>
-      </div>
-    );
-  }
+  createEffect(
+    () => ({ record: props.record, actions: props.actions }),
+    ({ record, actions }) => {
+      if (record?.status === "preview") {
+        actions.requestFullRecord(record);
+      }
+    },
+  );
 
   return (
-    <div id={record.id} className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface-100 px-4 py-2.5">
-        <span className="min-w-0 truncate font-mono text-[12px] text-text-secondary">
-          {formatBreadcrumb(selectedPath)}
-        </span>
-        <span className="flex-1" />
-        <Button
-          data-benchmark-action="expand-all"
-          variant="outline"
-          size="xs"
-          radius="sm"
-          onClick={onExpandAll}
-        >
-          <ArrowsOutLineVerticalIcon className="size-3" />
-          {t("toolbar.expandAll")}
-        </Button>
-        <Button
-          data-benchmark-action="collapse-all"
-          variant="outline"
-          size="xs"
-          radius="sm"
-          disabled={expandedNestedCount === 0}
-          onClick={onCollapseAll}
-        >
-          <ArrowsInLineVerticalIcon className="size-3" />
-          {t("toolbar.collapseAll")}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="uq-icon-button"
-          aria-label={t("tree.copyRecord")}
-          onClick={() => actions.copyRecord(record)}
-        >
-          <CopyIcon className="size-3.5" />
-        </Button>
-      </div>
-      <JsonTree
-        record={record}
-        expandedStringifiedPaths={expandedStringifiedPaths}
-        searchMatches={searchMatches}
-        activeMatchPath={activeMatchPath}
-        scrollIntent={scrollIntent}
-        selectedPath={selectedPath}
-        bottomBarInset={bottomBarInset}
-        actions={actions}
-      />
-    </div>
+    <Show
+      when={props.record}
+      fallback={
+        <div class="flex min-h-0 flex-1 items-center justify-center px-6">
+          <p class="m-0 text-[12px] text-text-tertiary">{t("tree.empty")}</p>
+        </div>
+      }
+    >
+      {(record) => (
+        <div id={record().id} class="flex min-h-0 flex-1 flex-col">
+          <div class="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface-100 px-4 py-2.5">
+            <span class="min-w-0 truncate font-mono text-[12px] text-text-secondary">
+              {formatBreadcrumb(props.selectedPath)}
+            </span>
+            <span class="flex-1" />
+            <Button
+              data-benchmark-action="expand-all"
+              variant="outline"
+              size="xs"
+              radius="sm"
+              onClick={() => props.onExpandAll()}
+            >
+              <ArrowsOutLineVerticalIcon class="size-3" />
+              {t("toolbar.expandAll")}
+            </Button>
+            <Button
+              data-benchmark-action="collapse-all"
+              variant="outline"
+              size="xs"
+              radius="sm"
+              disabled={props.expandedNestedCount === 0}
+              onClick={() => props.onCollapseAll()}
+            >
+              <ArrowsInLineVerticalIcon class="size-3" />
+              {t("toolbar.collapseAll")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              class="uq-icon-button"
+              aria-label={t("tree.copyRecord")}
+              onClick={() => props.actions.copyRecord(record())}
+            >
+              <CopyIcon class="size-3.5" />
+            </Button>
+          </div>
+          <JsonTree
+            record={record()}
+            expandedStringifiedPaths={props.expandedStringifiedPaths}
+            searchMatches={props.searchMatches}
+            activeMatchPath={props.activeMatchPath}
+            scrollIntent={props.scrollIntent}
+            selectedPath={props.selectedPath}
+            bottomBarInset={props.bottomBarInset}
+            actions={props.actions}
+          />
+        </div>
+      )}
+    </Show>
   );
 };

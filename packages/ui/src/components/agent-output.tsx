@@ -1,7 +1,9 @@
-import { useEffect, useMemo } from "react";
-import type { ComponentType } from "react";
+import { Match, Switch, createMemo, onSettled } from "solid-js";
 import type { JsonlRecord } from "@unquote/core";
-import { useDeferredComponent } from "../hooks/use-deferred-component";
+import {
+  useDeferredComponent,
+  type DeferredRenderComponent,
+} from "../hooks/use-deferred-component";
 import type { AgentDetailSelection, AgentSession } from "../lib/agent-session/session-types";
 import { createAgentSessionModel } from "../lib/agent-session/model";
 import type { TrajectoryFilters } from "../lib/trajectory-filters";
@@ -10,11 +12,11 @@ import type { AgentTrajectoryViewProps } from "./agent-trajectory-view";
 import { AgentSessionView, type AgentReportSource } from "./agent-session-view";
 import { DeferredLoadError } from "./deferred-load-error";
 
-let loadedAgentTrajectoryView: ComponentType<AgentTrajectoryViewProps> | null = null;
+let loadedAgentTrajectoryView: DeferredRenderComponent<AgentTrajectoryViewProps> | null = null;
 
-let trajectoryViewPromise: Promise<ComponentType<AgentTrajectoryViewProps>> | null = null;
+let trajectoryViewPromise: Promise<DeferredRenderComponent<AgentTrajectoryViewProps>> | null = null;
 
-const loadAgentTrajectoryView = (): Promise<ComponentType<AgentTrajectoryViewProps>> => {
+const loadAgentTrajectoryView = (): Promise<DeferredRenderComponent<AgentTrajectoryViewProps>> => {
   trajectoryViewPromise ??= import("./agent-trajectory-view").then(
     ({ AgentTrajectoryView }) => {
       loadedAgentTrajectoryView = AgentTrajectoryView;
@@ -33,7 +35,7 @@ interface AgentOutputProps {
   session: AgentSession;
   outputView: Exclude<OutputView, "json">;
   isDesktop: boolean;
-  isCompact?: boolean;
+  isCompact?: boolean | undefined;
   filters: TrajectoryFilters;
   detailSelection: AgentDetailSelection | null;
   reportSource: AgentReportSource | undefined;
@@ -44,64 +46,52 @@ interface AgentOutputProps {
   onOpenTrajectoryRecord: (selection: AgentDetailSelection, recordId: string) => void;
 }
 
-export const AgentOutput = ({
-  session,
-  outputView,
-  isDesktop,
-  isCompact = false,
-  filters,
-  detailSelection,
-  reportSource,
-  resolveRecordById,
-  requestFullRecordById,
-  onDetailSelectionChange,
-  onOpenRecord,
-  onOpenTrajectoryRecord,
-}: AgentOutputProps) => {
-  const model = useMemo(() => createAgentSessionModel(session), [session]);
+export const AgentOutput = (props: AgentOutputProps) => {
+  const model = createMemo(() => createAgentSessionModel(props.session));
   const trajectoryView = useDeferredComponent(
     loadAgentTrajectoryView,
-    outputView === "trajectory" && loadedAgentTrajectoryView === null,
+    () => props.outputView === "trajectory" && loadedAgentTrajectoryView === null,
   );
-  const LoadedAgentTrajectoryView = loadedAgentTrajectoryView ?? trajectoryView.component;
+  const resolvedTrajectoryView = () => loadedAgentTrajectoryView ?? trajectoryView.component();
 
-  useEffect(() => {
+  onSettled(() => {
     void loadAgentTrajectoryView().catch(() => undefined);
-  }, []);
-
-  if (outputView === "agent") {
-    return (
-      <AgentSessionView
-        session={session}
-        model={model}
-        isDesktop={isDesktop}
-        isCompact={isCompact}
-        detailSelection={detailSelection}
-        reportSource={reportSource}
-        onDetailSelectionChange={onDetailSelectionChange}
-        onOpenRecord={onOpenRecord}
-      />
-    );
-  }
-
-  if (trajectoryView.failed) {
-    return <DeferredLoadError onRetry={trajectoryView.retry} />;
-  }
-  if (!LoadedAgentTrajectoryView) {
-    return null;
-  }
+  });
 
   return (
-    <LoadedAgentTrajectoryView
-      model={model}
-      resolveRecordById={resolveRecordById}
-      requestFullRecordById={requestFullRecordById}
-      isDesktop={isDesktop}
-      isCompact={isCompact}
-      filters={filters}
-      detailSelection={detailSelection}
-      onDetailSelectionChange={onDetailSelectionChange}
-      onOpenRecord={onOpenTrajectoryRecord}
-    />
+    <Switch>
+      <Match when={props.outputView === "agent"}>
+        <AgentSessionView
+          session={props.session}
+          model={model()}
+          isDesktop={props.isDesktop}
+          isCompact={props.isCompact ?? false}
+          detailSelection={props.detailSelection}
+          reportSource={props.reportSource}
+          onDetailSelectionChange={(selection) => props.onDetailSelectionChange(selection)}
+          onOpenRecord={(recordId) => props.onOpenRecord(recordId)}
+        />
+      </Match>
+      <Match when={trajectoryView.failed()}>
+        <DeferredLoadError onRetry={() => trajectoryView.retry()} />
+      </Match>
+      <Match when={resolvedTrajectoryView()} keyed>
+        {(LoadedAgentTrajectoryView) => (
+          <LoadedAgentTrajectoryView
+            model={model()}
+            resolveRecordById={(recordId) => props.resolveRecordById(recordId)}
+            requestFullRecordById={(recordId) => props.requestFullRecordById(recordId)}
+            isDesktop={props.isDesktop}
+            isCompact={props.isCompact ?? false}
+            filters={props.filters}
+            detailSelection={props.detailSelection}
+            onDetailSelectionChange={(selection) => props.onDetailSelectionChange(selection)}
+            onOpenRecord={(selection, recordId) =>
+              props.onOpenTrajectoryRecord(selection, recordId)
+            }
+          />
+        )}
+      </Match>
+    </Switch>
   );
 };

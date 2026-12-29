@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { Show, createMemo } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import type { MessageKey } from "../i18n/i18n";
 import { decodeNodeValue } from "../lib/decoded-value";
@@ -23,152 +23,161 @@ const timestampSourceLabel: Record<TimestampSource, MessageKey> = {
   "iso-8601": "inspector.decoded.iso8601",
 };
 
-const DecodedField = ({
-  label,
-  value,
-  className,
-}: {
-  label: string;
-  value: string;
-  className: string;
-}) => (
-  <div className="flex flex-col gap-1">
-    <dt className="text-[11px] text-text-tertiary">{label}</dt>
-    <dd className={`m-0 ${className}`}>{value}</dd>
+const DecodedField = (props: { label: string; value: string; class: string }) => (
+  <div class="flex flex-col gap-1">
+    <dt class="text-[11px] text-text-tertiary">{props.label}</dt>
+    <dd class={`m-0 ${props.class}`}>{props.value}</dd>
   </div>
 );
 
-const DecodedValueView = ({ decoded }: { decoded: DecodedValue }) => {
+const DecodedValueView = (props: { decoded: DecodedValue }) => {
   const { t } = useTranslation();
-  const title = t(decoded.kind === "jwt" ? "inspector.decoded.jwt" : "inspector.decoded.timestamp");
+  const title = () =>
+    t(props.decoded.kind === "jwt" ? "inspector.decoded.jwt" : "inspector.decoded.timestamp");
+  const jwtDecoded = createMemo(() => (props.decoded.kind === "jwt" ? props.decoded : null));
+  const timestampDecoded = createMemo(() =>
+    props.decoded.kind === "timestamp" ? props.decoded : null,
+  );
   const timeClass = "break-all font-mono text-[11.5px] text-text-primary";
 
   return (
-    <section aria-label={title} className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="uq-label m-0">{title}</h3>
-        {decoded.kind === "jwt" ? (
-          <span className="rounded-xs border border-warning px-1.5 py-0.5 font-mono text-[10.5px] text-warning">
-            {t("inspector.decoded.unverified")}
-          </span>
-        ) : (
-          <span className="rounded-xs border border-border-medium px-1.5 py-0.5 font-mono text-[10.5px] text-text-secondary">
-            {t(timestampSourceLabel[decoded.source])}
-          </span>
-        )}
+    <section aria-label={title()} class="flex flex-col gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="uq-label m-0">{title()}</h3>
+        <Show
+          when={timestampDecoded()}
+          fallback={
+            <span class="rounded-xs border border-warning px-1.5 py-0.5 font-mono text-[10.5px] text-warning">
+              {t("inspector.decoded.unverified")}
+            </span>
+          }
+        >
+          {(ts) => (
+            <span class="rounded-xs border border-border-medium px-1.5 py-0.5 font-mono text-[10.5px] text-text-secondary">
+              {t(timestampSourceLabel[ts().source])}
+            </span>
+          )}
+        </Show>
       </div>
-      <dl className="m-0 flex flex-col gap-2">
-        {decoded.kind === "jwt" ? (
-          <>
-            <DecodedField
-              label={t("inspector.decoded.header")}
-              value={decoded.header}
-              className={codeBlockClass}
-            />
-            <DecodedField
-              label={t("inspector.decoded.payload")}
-              value={decoded.payload}
-              className={codeBlockClass}
-            />
-          </>
-        ) : (
-          <>
-            <DecodedField
-              label={t("inspector.decoded.local", { zone: decoded.timeZone })}
-              value={decoded.local}
-              className={timeClass}
-            />
-            <DecodedField
-              label={t("inspector.decoded.utc")}
-              value={decoded.utc}
-              className={timeClass}
-            />
-          </>
-        )}
+      <dl class="m-0 flex flex-col gap-2">
+        <Show when={jwtDecoded()}>
+          {(jwt) => (
+            <>
+              <DecodedField
+                label={t("inspector.decoded.header")}
+                value={jwt().header}
+                class={codeBlockClass}
+              />
+              <DecodedField
+                label={t("inspector.decoded.payload")}
+                value={jwt().payload}
+                class={codeBlockClass}
+              />
+            </>
+          )}
+        </Show>
+        <Show when={timestampDecoded()}>
+          {(ts) => (
+            <>
+              <DecodedField
+                label={t("inspector.decoded.local", { zone: ts().timeZone })}
+                value={ts().local}
+                class={timeClass}
+              />
+              <DecodedField label={t("inspector.decoded.utc")} value={ts().utc} class={timeClass} />
+            </>
+          )}
+        </Show>
       </dl>
     </section>
   );
 };
 
-export const NodeInspector = memo(function NodeInspector({
-  projection,
-  hasNestedJson,
-  onCopyValue,
-  onCopyPath,
-  onExpandNested,
-}: NodeInspectorProps) {
+export const NodeInspector = (props: NodeInspectorProps) => {
   const { t } = useTranslation();
-  const hasSelection = projection.kind !== "empty";
-  const decoded = useMemo(
-    () => (projection.kind === "value" ? decodeNodeValue(projection.node) : null),
-    [projection],
+  const selectedProjection = createMemo(() =>
+    props.projection.kind === "empty" ? null : props.projection,
   );
+  const valueProjection = createMemo(() =>
+    props.projection.kind === "value" ? props.projection : null,
+  );
+  const decoded = createMemo(() => {
+    const value = valueProjection();
+    return value ? decodeNodeValue(value.node) : null;
+  });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4 py-3.5">
-      <div className="flex flex-col gap-1">
-        <h2 className="uq-label m-0">{t("inspector.title")}</h2>
-        {hasSelection ? (
-          <>
-            <span className="text-[13px] font-medium text-text-primary">
-              {projection.selection.rawKey}
-            </span>
-            <span className="break-all font-mono text-[11px] text-text-secondary">
-              {projection.selection.pathText}
-            </span>
-          </>
-        ) : (
-          <span className="text-[12px] text-text-tertiary">{t("inspector.empty")}</span>
-        )}
+    <div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4 py-3.5">
+      <div class="flex flex-col gap-1">
+        <h2 class="uq-label m-0">{t("inspector.title")}</h2>
+        <Show
+          when={selectedProjection()}
+          fallback={<span class="text-[12px] text-text-tertiary">{t("inspector.empty")}</span>}
+        >
+          {(selected) => (
+            <>
+              <span class="text-[13px] font-medium text-text-primary">
+                {selected().selection.rawKey}
+              </span>
+              <span class="break-all font-mono text-[11px] text-text-secondary">
+                {selected().selection.pathText}
+              </span>
+            </>
+          )}
+        </Show>
       </div>
 
-      {hasSelection ? (
-        <>
-          <div className={codeBlockClass}>
-            {projection.kind === "value" ? projection.text : null}
-            {projection.kind === "loading" ? t("inspector.loading") : null}
-            {projection.kind === "too-large" ? t("inspector.tooLarge") : null}
-          </div>
-          {projection.kind === "value" && projection.truncated ? (
-            <span className="text-[11px] text-text-tertiary">{t("inspector.truncated")}</span>
-          ) : null}
-          {projection.kind === "value" && projection.copy.kind === "blocked" ? (
-            <span className="text-[11px] text-text-tertiary">{t("inspector.copyBlocked")}</span>
-          ) : null}
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size={null}
-              className="h-[30px] flex-1 gap-2 px-2"
-              disabled={projection.copy.kind === "blocked"}
-              onClick={onCopyValue}
-            >
-              {t("inspector.copyValue")}
-            </Button>
-            <Button
-              variant="outline"
-              size={null}
-              className="h-[30px] flex-1 gap-2 px-2"
-              onClick={onCopyPath}
-            >
-              {t("inspector.copyPath")}
-            </Button>
-          </div>
-          {decoded ? <DecodedValueView decoded={decoded} /> : null}
-        </>
-      ) : null}
+      <Show when={selectedProjection()}>
+        {(selected) => (
+          <>
+            <div class={codeBlockClass}>
+              {valueProjection()?.text ?? null}
+              {selected().kind === "loading" ? t("inspector.loading") : null}
+              {selected().kind === "too-large" ? t("inspector.tooLarge") : null}
+            </div>
+            <Show when={valueProjection()?.truncated}>
+              <span class="text-[11px] text-text-tertiary">{t("inspector.truncated")}</span>
+            </Show>
+            <Show when={valueProjection()?.copy.kind === "blocked"}>
+              <span class="text-[11px] text-text-tertiary">{t("inspector.copyBlocked")}</span>
+            </Show>
+            <div class="flex gap-2">
+              <Button
+                variant="outline"
+                size={null}
+                class="h-[30px] flex-1 gap-2 px-2"
+                disabled={selected().copy.kind === "blocked"}
+                onClick={() => props.onCopyValue()}
+              >
+                {t("inspector.copyValue")}
+              </Button>
+              <Button
+                variant="outline"
+                size={null}
+                class="h-[30px] flex-1 gap-2 px-2"
+                onClick={() => props.onCopyPath()}
+              >
+                {t("inspector.copyPath")}
+              </Button>
+            </div>
+            <Show when={decoded()}>
+              {(decodedValue) => <DecodedValueView decoded={decodedValue()} />}
+            </Show>
+          </>
+        )}
+      </Show>
 
-      {hasNestedJson ? (
-        <div className="flex flex-col items-start gap-1.5 rounded-md border border-accent bg-accent-soft px-3 py-2.5">
-          <span className="text-[12px] font-medium text-accent">{t("inspector.nestedTitle")}</span>
-          <span className="text-[11.5px] leading-[17px] text-text-secondary">
+      <Show when={props.hasNestedJson}>
+        <div class="flex flex-col items-start gap-1.5 rounded-md border border-accent bg-accent-soft px-3 py-2.5">
+          <span class="text-[12px] font-medium text-accent">{t("inspector.nestedTitle")}</span>
+          <span class="text-[11.5px] leading-[17px] text-text-secondary">
             {t("inspector.nestedBody")}
           </span>
-          <Button variant="secondary" size="xs" radius="sm" onClick={onExpandNested}>
+          <Button variant="secondary" size="xs" radius="sm" onClick={() => props.onExpandNested()}>
             {t("inspector.expandNested")}
           </Button>
         </div>
-      ) : null}
+      </Show>
     </div>
   );
-});
+};

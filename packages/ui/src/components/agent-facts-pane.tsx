@@ -1,5 +1,5 @@
-import { memo, useMemo } from "react";
-import type { ComponentProps } from "react";
+import type { JSX } from "@solidjs/web";
+import { For, Show, createMemo, omit } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import type { Locale } from "../i18n/i18n";
 import type {
@@ -54,160 +54,170 @@ const reportedItems = (
   return items;
 };
 
-const MetricGrid = ({
-  items,
-  ...props
-}: ComponentProps<"div"> & { items: { label: string; value: string | number }[] }) => (
-  <div
-    className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border"
-    {...props}
-  >
-    {items.map((item) => (
-      <div key={item.label} className="flex flex-col gap-1.5 bg-surface-100 px-3 py-2.5">
-        <span className="uq-label">{item.label}</span>
-        <span className="font-mono text-[16px] text-text-primary">{item.value}</span>
-      </div>
-    ))}
-  </div>
-);
+const MetricGrid = (
+  props: JSX.HTMLAttributes<HTMLDivElement> & {
+    items: { label: string; value: string | number }[];
+  },
+) => {
+  const rest = omit(props, "items");
+  return (
+    <div
+      class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border"
+      {...rest}
+    >
+      <For each={props.items} keyed={(item) => item.label}>
+        {(item) => (
+          <div class="flex flex-col gap-1.5 bg-surface-100 px-3 py-2.5">
+            <span class="uq-label">{item().label}</span>
+            <span class="font-mono text-[16px] text-text-primary">{item().value}</span>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+};
 
-const Chip = ({ children, tone }: { children: string; tone: string }) => (
-  <span className={`rounded-xs border px-1.5 py-0.5 font-mono text-[10.5px] ${tone}`}>
-    {children}
+const Chip = (props: { children: JSX.Element; tone: string }) => (
+  <span class={["rounded-xs border px-1.5 py-0.5 font-mono text-[10.5px]", props.tone]}>
+    {props.children}
   </span>
 );
 
-export const AgentFactsPane = memo(({ session, model, onOpenRecord }: AgentFactsPaneProps) => {
-  const { locale, t } = useTranslation();
-  const toolCount = useMemo(() => {
+export const AgentFactsPane = (props: AgentFactsPaneProps) => {
+  const i18n = useTranslation();
+  const toolCount = createMemo(() => {
     let count = 0;
-    for (const { item } of model.conversation) {
+    for (const { item } of props.model.conversation) {
       if (item.role === "tool_call" || item.role === "tool_result") {
         count += 1;
       }
     }
     return count;
-  }, [model.conversation]);
-  const metrics = useMemo(
-    () => [
-      { label: t("agent.metric.events"), value: model.events.length },
-      { label: t("agent.metric.messages"), value: model.conversation.length },
-      { label: t("agent.metric.turns"), value: model.turnCount },
-      { label: t("agent.metric.tools"), value: toolCount },
-    ],
-    [model.conversation.length, model.events.length, model.turnCount, t, toolCount],
+  });
+  const metrics = createMemo(() => [
+    { label: i18n.t("agent.metric.events"), value: props.model.events.length },
+    { label: i18n.t("agent.metric.messages"), value: props.model.conversation.length },
+    { label: i18n.t("agent.metric.turns"), value: props.model.turnCount },
+    { label: i18n.t("agent.metric.tools"), value: toolCount() },
+  ]);
+  const totals = () => props.session.meta.reportedTotals;
+  const reported = createMemo(() => {
+    const currentTotals = totals();
+    return currentTotals ? reportedItems(currentTotals, i18n.locale, i18n.t) : [];
+  });
+  const hiddenWarningCount = () =>
+    Math.max(0, props.session.parseWarningCount - props.session.parseWarnings.length);
+  const location = createMemo(() =>
+    [props.session.meta.cwd, props.session.meta.version ? `v${props.session.meta.version}` : ""]
+      .filter(Boolean)
+      .join(" · "),
   );
-  const totals = session.meta.reportedTotals;
-  const reported = useMemo(
-    () => (totals ? reportedItems(totals, locale, t) : []),
-    [locale, t, totals],
-  );
-  const hiddenWarningCount = Math.max(0, session.parseWarningCount - session.parseWarnings.length);
-  const location = [session.meta.cwd, session.meta.version ? `v${session.meta.version}` : ""]
-    .filter(Boolean)
-    .join(" · ");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
-      <h2 className="uq-label m-0">{t("agent.overview")}</h2>
+    <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
+      <h2 class="uq-label m-0">{i18n.t("agent.overview")}</h2>
 
-      {session.meta.title ? (
-        <p className="m-0 break-words text-[13px] text-text-primary">{session.meta.title}</p>
-      ) : null}
+      <Show when={props.session.meta.title}>
+        {(title) => <p class="m-0 break-words text-[13px] text-text-primary">{title()}</p>}
+      </Show>
 
-      <MetricGrid items={metrics} data-agent-metrics={metrics.length} />
+      <MetricGrid items={metrics()} data-agent-metrics={metrics().length} />
 
-      {reported.length > 0 ? (
-        <section className="flex flex-col gap-2" aria-labelledby="agent-reported-title">
-          <h3 id="agent-reported-title" className="uq-label m-0">
-            {t("agent.reported", { agent: session.fileType })}
+      <Show when={reported().length > 0}>
+        <section class="flex flex-col gap-2" aria-labelledby="agent-reported-title">
+          <h3 id="agent-reported-title" class="uq-label m-0">
+            {i18n.t("agent.reported", { agent: props.session.fileType })}
           </h3>
-          <MetricGrid items={reported} data-agent-reported={reported.length} />
-          {totals?.hasUnknownModelCost ? (
-            <p className="m-0 text-[11px] text-text-secondary">
-              {t("agent.reported.unknownModelCost")}
+          <MetricGrid items={reported()} data-agent-reported={reported().length} />
+          <Show when={totals()?.hasUnknownModelCost}>
+            <p class="m-0 text-[11px] text-text-secondary">
+              {i18n.t("agent.reported.unknownModelCost")}
             </p>
-          ) : null}
+          </Show>
         </section>
-      ) : null}
+      </Show>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Chip tone="border-success text-success">{session.fileType}</Chip>
-        {session.fileName ? (
-          <Chip tone="border-border-medium text-text-secondary">{session.fileName}</Chip>
-        ) : null}
-        {session.parseWarningCount > 0 ? (
+      <div class="flex flex-wrap items-center gap-1.5">
+        <Chip tone="border-success text-success">{props.session.fileType}</Chip>
+        <Show when={props.session.fileName}>
+          {(fileName) => <Chip tone="border-border-medium text-text-secondary">{fileName()}</Chip>}
+        </Show>
+        <Show when={props.session.parseWarningCount > 0}>
           <Chip tone="border-error text-error">
-            {t("agent.warnings", { count: session.parseWarningCount })}
+            {i18n.t("agent.warnings", { count: props.session.parseWarningCount })}
           </Chip>
-        ) : null}
+        </Show>
       </div>
 
-      {session.parseWarningCount > 0 ? (
-        <section className="flex flex-col gap-2" aria-labelledby="agent-parse-warning-title">
-          <h3 id="agent-parse-warning-title" className="uq-label m-0">
-            {t("agent.warning.title")}
+      <Show when={props.session.parseWarningCount > 0}>
+        <section class="flex flex-col gap-2" aria-labelledby="agent-parse-warning-title">
+          <h3 id="agent-parse-warning-title" class="uq-label m-0">
+            {i18n.t("agent.warning.title")}
           </h3>
-          {session.parseWarnings.length > 0 ? (
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              {session.parseWarnings.map((warning) => (
-                <li
-                  key={`${warning.kind}:${warning.recordId}:${warning.lineNumber}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-error px-2 py-1.5"
-                >
-                  <span className="flex min-w-0 flex-col gap-0.5 text-[11px]">
-                    <span className="text-error">
-                      {t(agentParseWarningMessageKey[warning.kind])}
+          <Show when={props.session.parseWarnings.length > 0}>
+            <ul class="m-0 flex list-none flex-col gap-2 p-0">
+              <For
+                each={props.session.parseWarnings}
+                keyed={(warning) => `${warning.kind}:${warning.recordId}:${warning.lineNumber}`}
+              >
+                {(warning) => (
+                  <li class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-error px-2 py-1.5">
+                    <span class="flex min-w-0 flex-col gap-0.5 text-[11px]">
+                      <span class="text-error">
+                        {i18n.t(agentParseWarningMessageKey[warning().kind])}
+                      </span>
+                      <span class="font-mono text-text-secondary">
+                        {i18n.t("agent.line", { line: warning().lineNumber })}
+                      </span>
                     </span>
-                    <span className="font-mono text-text-secondary">
-                      {t("agent.line", { line: warning.lineNumber })}
-                    </span>
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`${t("agent.warning.openRecord")}: ${t("agent.line", {
-                      line: warning.lineNumber,
-                    })}`}
-                    onClick={() => onOpenRecord(warning.recordId)}
-                  >
-                    {t("agent.warning.openRecord")}
-                  </Button>
-                </li>
-              ))}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`${i18n.t("agent.warning.openRecord")}: ${i18n.t("agent.line", {
+                        line: warning().lineNumber,
+                      })}`}
+                      onClick={() => props.onOpenRecord(warning().recordId)}
+                    >
+                      {i18n.t("agent.warning.openRecord")}
+                    </Button>
+                  </li>
+                )}
+              </For>
             </ul>
-          ) : null}
-          {hiddenWarningCount > 0 ? (
-            <p className="m-0 text-[11px] text-text-secondary">
-              {t("agent.warning.more", { count: hiddenWarningCount })}
+          </Show>
+          <Show when={hiddenWarningCount() > 0}>
+            <p class="m-0 text-[11px] text-text-secondary">
+              {i18n.t("agent.warning.more", { count: hiddenWarningCount() })}
             </p>
-          ) : null}
+          </Show>
         </section>
-      ) : null}
+      </Show>
 
-      {session.meta.sessionId || location ? (
-        <div className="flex flex-col gap-1.5">
-          <span className="uq-label">{t("agent.sessionId")}</span>
-          {session.meta.sessionId ? (
-            <span className="break-all font-mono text-[11px] text-text-secondary">
-              {session.meta.sessionId}
-            </span>
-          ) : null}
-          {location ? (
-            <span className="break-all font-mono text-[11px] text-text-secondary">{location}</span>
-          ) : null}
+      <Show when={props.session.meta.sessionId || location()}>
+        <div class="flex flex-col gap-1.5">
+          <span class="uq-label">{i18n.t("agent.sessionId")}</span>
+          <Show when={props.session.meta.sessionId}>
+            {(sessionId) => (
+              <span class="break-all font-mono text-[11px] text-text-secondary">{sessionId()}</span>
+            )}
+          </Show>
+          <Show when={location()}>
+            {(loc) => (
+              <span class="break-all font-mono text-[11px] text-text-secondary">{loc()}</span>
+            )}
+          </Show>
         </div>
-      ) : null}
+      </Show>
 
-      {session.meta.model ? (
-        <div className="flex flex-col gap-1.5">
-          <span className="uq-label">{t("agent.model")}</span>
-          <span className="break-all font-mono text-[11px] text-text-secondary">
-            {session.meta.model}
-          </span>
-        </div>
-      ) : null}
+      <Show when={props.session.meta.model}>
+        {(modelName) => (
+          <div class="flex flex-col gap-1.5">
+            <span class="uq-label">{i18n.t("agent.model")}</span>
+            <span class="break-all font-mono text-[11px] text-text-secondary">{modelName()}</span>
+          </div>
+        )}
+      </Show>
     </div>
   );
-});
+};

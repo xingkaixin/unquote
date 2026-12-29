@@ -1,89 +1,69 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useRef,
-  useState,
-  type ButtonHTMLAttributes,
-  type HTMLAttributes,
-  type KeyboardEvent,
-} from "react";
-import { FluidHover } from "./fluid-hover";
+import type { JSX } from "@solidjs/web";
+import { Show, createContext, createSignal, omit, untrack, useContext } from "solid-js";
+import { callEventHandler, type DomEvent } from "../lib/solid-events";
 import { cn } from "../lib/utils";
+import { FluidHover } from "./fluid-hover";
 
 interface TabsContextValue {
-  value: string | undefined;
-  focusedValue: string | undefined;
+  readonly value: string | undefined;
+  readonly focusedValue: string | undefined;
   setFocusedValue: (next: string | undefined) => void;
   select: (next: string) => void;
 }
 
 const TabsContext = createContext<TabsContextValue | null>(null);
 
-export interface TabsProps extends HTMLAttributes<HTMLDivElement> {
-  value?: string;
-  defaultValue?: string;
-  onValueChange?: (value: string) => void;
+export interface TabsProps extends JSX.HTMLAttributes<HTMLDivElement> {
+  value?: string | undefined;
+  defaultValue?: string | undefined;
+  onValueChange?: ((value: string) => void) | undefined;
 }
 
-export const Tabs = ({
-  value: controlledValue,
-  defaultValue,
-  onValueChange,
-  children,
-  ...props
-}: TabsProps) => {
-  const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue);
-  const value = controlledValue ?? uncontrolledValue;
-  const [focusedValue, setFocusedValue] = useState<string | undefined>(undefined);
+export const Tabs = (props: TabsProps) => {
+  const rest = omit(props, "value", "defaultValue", "onValueChange", "children");
+  const [uncontrolledValue, setUncontrolledValue] = createSignal(untrack(() => props.defaultValue));
+  const value = () => (props.value !== undefined ? props.value : uncontrolledValue());
+  const [focusedValue, setFocusedValue] = createSignal<string | undefined>(undefined);
 
-  const select = useCallback(
-    (next: string) => {
-      setFocusedValue(undefined);
-      if (controlledValue === undefined) {
-        setUncontrolledValue(next);
-      }
-      onValueChange?.(next);
+  const select = (next: string) => {
+    setFocusedValue(undefined);
+    if (props.value === undefined) {
+      setUncontrolledValue(next);
+    }
+    props.onValueChange?.(next);
+  };
+
+  const ctx: TabsContextValue = {
+    get value() {
+      return value();
     },
-    [controlledValue, onValueChange],
-  );
-
-  const ctx = useMemo(
-    () => ({ value, focusedValue: focusedValue ?? value, setFocusedValue, select }),
-    [focusedValue, select, value],
-  );
+    get focusedValue() {
+      return focusedValue() ?? value();
+    },
+    setFocusedValue,
+    select,
+  };
 
   return (
     <TabsContext value={ctx}>
-      <div {...props}>{children}</div>
+      <div {...rest}>{props.children}</div>
     </TabsContext>
   );
 };
 
-export const TabsList = ({
-  className,
-  children,
-  onBlur,
-  onKeyDown,
-  ...props
-}: HTMLAttributes<HTMLDivElement>) => {
+export const TabsList = (props: JSX.HTMLAttributes<HTMLDivElement>) => {
+  const rest = omit(props, "class", "children", "onFocusOut", "onKeyDown");
   const ctx = useContext(TabsContext);
-  const listRef = useRef<HTMLDivElement | null>(null);
+  let listEl: HTMLDivElement | undefined;
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    onKeyDown?.(event);
-    if (event.defaultPrevented) {
-      return;
-    }
-
-    const list = listRef.current;
-    if (!list) {
+  const handleKeyDown = (event: DomEvent<HTMLDivElement, KeyboardEvent>) => {
+    callEventHandler(props.onKeyDown, event);
+    if (event.defaultPrevented || !listEl) {
       return;
     }
 
     const tabs = Array.from(
-      list.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'),
+      listEl.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'),
     );
     if (tabs.length === 0) {
       return;
@@ -119,90 +99,96 @@ export const TabsList = ({
 
   return (
     <div
-      ref={listRef}
+      ref={(el) => {
+        listEl = el;
+      }}
       role="tablist"
-      onBlur={(event) => {
-        onBlur?.(event);
+      onFocusOut={(event) => {
+        callEventHandler(props.onFocusOut, event);
         const nextFocused = event.relatedTarget;
-        if (!(nextFocused instanceof Node) || !listRef.current?.contains(nextFocused)) {
+        if (!(nextFocused instanceof Node) || !listEl?.contains(nextFocused)) {
           ctx?.setFocusedValue(undefined);
         }
       }}
       onKeyDown={handleKeyDown}
-      className={cn(
+      class={cn(
         "inline-flex h-7 items-center whitespace-nowrap rounded-md border border-border-medium bg-surface-100 p-0",
-        className,
+        typeof props.class === "string" ? props.class : undefined,
       )}
-      {...props}
+      {...rest}
     >
-      <FluidHover axis="x">{children}</FluidHover>
+      <FluidHover axis="x">{props.children}</FluidHover>
     </div>
   );
 };
 
-export interface TabsTriggerProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value"> {
+export interface TabsTriggerProps extends Omit<
+  JSX.ButtonHTMLAttributes<HTMLButtonElement>,
+  "value"
+> {
   value: string;
 }
 
-export const TabsTrigger = ({
-  className,
-  value,
-  onClick,
-  onFocus,
-  onKeyDown,
-  ...props
-}: TabsTriggerProps) => {
+export const TabsTrigger = (props: TabsTriggerProps) => {
+  const rest = omit(props, "class", "value", "onClick", "onFocus", "onKeyDown");
   const ctx = useContext(TabsContext);
-  const isActive = ctx?.value === value;
-  const isTabbable = ctx?.focusedValue === value;
+  const isActive = () => ctx?.value === props.value;
+  const isTabbable = () => ctx?.focusedValue === props.value;
 
   return (
     <button
       type="button"
       role="tab"
-      aria-selected={isActive}
-      data-active={isActive ? "" : undefined}
-      data-tab-value={value}
+      aria-selected={isActive() ? "true" : "false"}
+      data-active={isActive() ? "" : undefined}
+      data-tab-value={props.value}
       data-fluid-hover-item=""
-      tabIndex={isTabbable ? 0 : -1}
-      className={cn(
+      tabindex={isTabbable() ? 0 : -1}
+      class={cn(
         "inline-flex h-full items-center rounded-md px-2 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-secondary outline-none transition-[color,background-color] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent data-active:bg-accent data-active:text-white sm:px-4",
-        className,
+        typeof props.class === "string" ? props.class : undefined,
       )}
       onFocus={(event) => {
-        onFocus?.(event);
-        ctx?.setFocusedValue(value);
+        callEventHandler(props.onFocus, event);
+        ctx?.setFocusedValue(props.value);
       }}
       onClick={(event) => {
-        onClick?.(event);
+        callEventHandler(props.onClick, event);
         if (!event.defaultPrevented && !props.disabled) {
-          ctx?.select(value);
+          ctx?.select(props.value);
         }
       }}
       onKeyDown={(event) => {
-        onKeyDown?.(event);
+        callEventHandler(props.onKeyDown, event);
         if (
           !event.defaultPrevented &&
           !props.disabled &&
           (event.key === "Enter" || event.key === " ")
         ) {
           event.preventDefault();
-          ctx?.select(value);
+          ctx?.select(props.value);
         }
       }}
-      {...props}
+      {...rest}
     />
   );
 };
 
-export interface TabsContentProps extends HTMLAttributes<HTMLDivElement> {
+export interface TabsContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
   value: string;
 }
 
-export const TabsContent = ({ className, value, ...props }: TabsContentProps) => {
+export const TabsContent = (props: TabsContentProps) => {
+  const rest = omit(props, "class", "value");
   const ctx = useContext(TabsContext);
-  if (ctx?.value !== value) {
-    return null;
-  }
-  return <div role="tabpanel" className={cn("outline-none", className)} {...props} />;
+
+  return (
+    <Show when={ctx?.value === props.value}>
+      <div
+        role="tabpanel"
+        class={cn("outline-none", typeof props.class === "string" ? props.class : undefined)}
+        {...rest}
+      />
+    </Show>
+  );
 };

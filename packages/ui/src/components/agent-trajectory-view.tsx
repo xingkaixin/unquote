@@ -1,5 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useMemo } from "react";
-import type { ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
+import { For, Show, createDeferred, createEffect, createMemo } from "solid-js";
 import { isFullRecord, isParsed, stringifyJsonNodeBounded } from "@unquote/core";
 import type { FullJsonNode, JsonlRecord } from "@unquote/core";
 import type { MessageKey } from "../i18n/i18n";
@@ -59,47 +59,35 @@ const formatMetricNumber = (value: number | undefined, locale: string) => {
   return formatLocaleNumber(value, locale);
 };
 
-const MetricChip = ({
-  id,
-  label,
-  actionLabel,
-  onAction,
-  children,
-}: {
+const MetricChip = (props: {
   id: string;
   label: string;
-  actionLabel?: string;
-  onAction?: () => void;
-  children: ReactNode;
-}) => {
-  const content = (
-    <>
-      <span className="uq-label">{label}</span>
-      <span className="font-mono text-[12px] text-text-primary">{children}</span>
-    </>
-  );
-
-  if (onAction) {
-    return (
-      <button
-        type="button"
-        data-trajectory-metric={id}
-        aria-label={actionLabel}
-        title={actionLabel}
-        onClick={onAction}
-        className="inline-flex items-baseline gap-1.5 rounded-sm px-1 -mx-1 text-left hover:bg-surface-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-      >
-        {content}
-      </button>
-    );
-  }
-
-  return (
-    <span data-trajectory-metric={id} className="inline-flex items-baseline gap-1.5">
-      {content}
-    </span>
-  );
-};
+  actionLabel?: string | undefined;
+  onAction?: (() => void) | undefined;
+  children: JSX.Element;
+}) => (
+  <Show
+    when={props.onAction}
+    fallback={
+      <span data-trajectory-metric={props.id} class="inline-flex items-baseline gap-1.5">
+        <span class="uq-label">{props.label}</span>
+        <span class="font-mono text-[12px] text-text-primary">{props.children}</span>
+      </span>
+    }
+  >
+    <button
+      type="button"
+      data-trajectory-metric={props.id}
+      aria-label={props.actionLabel}
+      title={props.actionLabel}
+      onClick={() => props.onAction?.()}
+      class="inline-flex items-baseline gap-1.5 rounded-sm px-1 -mx-1 text-left hover:bg-surface-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+    >
+      <span class="uq-label">{props.label}</span>
+      <span class="font-mono text-[12px] text-text-primary">{props.children}</span>
+    </button>
+  </Show>
+);
 
 interface TrajectoryHeaderBarProps {
   summary: AgentTrajectoryPresentationSummary;
@@ -118,169 +106,185 @@ interface TrajectoryHeaderBarProps {
   onClear: () => void;
 }
 
-const TrajectoryHeaderBar = ({
-  summary,
-  query,
-  kind,
-  status,
-  toolName,
-  hasTimeRange,
-  visibleCount,
-  totalCount,
-  onQueryChange,
-  onKindChange,
-  onStatusChange,
-  onToolNameChange,
-  onFilterFailures,
-  onClear,
-}: TrajectoryHeaderBarProps) => {
-  const { locale, t } = useTranslation();
-  const duration = formatTrajectoryDuration(summary.durationMs, locale) || MISSING_METRIC_VALUE;
-  const hasFilters =
-    query.length > 0 || kind !== "all" || status !== "all" || toolName !== null || hasTimeRange;
-  const toolNames = summary.toolSummaries.map((tool) => tool.toolName);
-  // A tool filter survives a model refresh within the Source Revision even
-  // when the refreshed session no longer reports that tool.
-  if (toolName !== null && !toolNames.includes(toolName)) {
-    toolNames.unshift(toolName);
-  }
+const TrajectoryHeaderBar = (props: TrajectoryHeaderBarProps) => {
+  const i18n = useTranslation();
+  const duration = () =>
+    formatTrajectoryDuration(props.summary.durationMs, i18n.locale) || MISSING_METRIC_VALUE;
+  const hasFilters = () =>
+    props.query.length > 0 ||
+    props.kind !== "all" ||
+    props.status !== "all" ||
+    props.toolName !== null ||
+    props.hasTimeRange;
+  const toolNames = createMemo(() => {
+    const names = props.summary.toolSummaries.map((tool) => tool.toolName);
+    // A tool filter survives a model refresh within the Source Revision even
+    // when the refreshed session no longer reports that tool.
+    if (props.toolName !== null && !names.includes(props.toolName)) {
+      names.unshift(props.toolName);
+    }
+    return names;
+  });
   const selectClass =
     "h-7 rounded-md border border-border bg-surface-50 px-2 text-[12px] text-text-primary outline-none focus:border-accent focus:ring-1 focus:ring-accent";
 
   return (
     <section
-      aria-label={t("trajectory.summary")}
+      aria-label={i18n.t("trajectory.summary")}
       data-trajectory-summary
-      className="flex min-w-0 shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-surface-100"
+      class="flex min-w-0 shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-surface-100"
     >
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-2">
-        <MetricChip id="turns" label={t("trajectory.metric.turns")}>
-          {formatMetricNumber(summary.turns, locale)}
+      <div class="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-2">
+        <MetricChip id="turns" label={i18n.t("trajectory.metric.turns")}>
+          {formatMetricNumber(props.summary.turns, i18n.locale)}
         </MetricChip>
-        <MetricChip id="events" label={t("trajectory.metric.events")}>
-          {formatMetricNumber(summary.events, locale)}
+        <MetricChip id="events" label={i18n.t("trajectory.metric.events")}>
+          {formatMetricNumber(props.summary.events, i18n.locale)}
         </MetricChip>
-        <MetricChip id="tools" label={t("trajectory.metric.tools")}>
-          {formatMetricNumber(summary.tools, locale)}
+        <MetricChip id="tools" label={i18n.t("trajectory.metric.tools")}>
+          {formatMetricNumber(props.summary.tools, i18n.locale)}
         </MetricChip>
         <MetricChip
           id="failures"
-          label={t("trajectory.metric.failures")}
-          {...(summary.failures > 0
-            ? { onAction: onFilterFailures, actionLabel: t("trajectory.filterFailures") }
-            : {})}
+          label={i18n.t("trajectory.metric.failures")}
+          actionLabel={props.summary.failures > 0 ? i18n.t("trajectory.filterFailures") : undefined}
+          onAction={props.summary.failures > 0 ? () => props.onFilterFailures() : undefined}
         >
-          {formatMetricNumber(summary.failures, locale)}
+          {formatMetricNumber(props.summary.failures, i18n.locale)}
         </MetricChip>
-        <MetricChip id="duration" label={t("trajectory.metric.duration")}>
-          {duration}
+        <MetricChip id="duration" label={i18n.t("trajectory.metric.duration")}>
+          {duration()}
         </MetricChip>
-        <MetricChip id="tokens" label={t("trajectory.metric.tokens")}>
-          <span className="inline-flex flex-wrap gap-x-2">
+        <MetricChip id="tokens" label={i18n.t("trajectory.metric.tokens")}>
+          <span class="inline-flex flex-wrap gap-x-2">
             <span>
-              {t("trajectory.token.input")} {formatMetricNumber(summary.tokens.inputTokens, locale)}
+              {i18n.t("trajectory.token.input")}{" "}
+              {formatMetricNumber(props.summary.tokens.inputTokens, i18n.locale)}
             </span>
             <span>
-              {t("trajectory.token.output")}{" "}
-              {formatMetricNumber(summary.tokens.outputTokens, locale)}
+              {i18n.t("trajectory.token.output")}{" "}
+              {formatMetricNumber(props.summary.tokens.outputTokens, i18n.locale)}
             </span>
-            {summary.tokens.cacheReadInputTokens === undefined ? null : (
-              <span className="text-text-secondary">
-                {t("trajectory.token.cacheRead")}{" "}
-                {formatMetricNumber(summary.tokens.cacheReadInputTokens, locale)}
+            <Show when={props.summary.tokens.cacheReadInputTokens !== undefined}>
+              <span class="text-text-secondary">
+                {i18n.t("trajectory.token.cacheRead")}{" "}
+                {formatMetricNumber(props.summary.tokens.cacheReadInputTokens, i18n.locale)}
               </span>
-            )}
-            {summary.tokens.cacheCreationInputTokens === undefined ? null : (
-              <span className="text-text-secondary">
-                {t("trajectory.token.cacheWrite")}{" "}
-                {formatMetricNumber(summary.tokens.cacheCreationInputTokens, locale)}
+            </Show>
+            <Show when={props.summary.tokens.cacheCreationInputTokens !== undefined}>
+              <span class="text-text-secondary">
+                {i18n.t("trajectory.token.cacheWrite")}{" "}
+                {formatMetricNumber(props.summary.tokens.cacheCreationInputTokens, i18n.locale)}
               </span>
-            )}
-            {summary.tokens.reasoningOutputTokens === undefined ? null : (
-              <span className="text-text-secondary">
-                {t("trajectory.token.reasoning")}{" "}
-                {formatMetricNumber(summary.tokens.reasoningOutputTokens, locale)}
+            </Show>
+            <Show when={props.summary.tokens.reasoningOutputTokens !== undefined}>
+              <span class="text-text-secondary">
+                {i18n.t("trajectory.token.reasoning")}{" "}
+                {formatMetricNumber(props.summary.tokens.reasoningOutputTokens, i18n.locale)}
               </span>
-            )}
+            </Show>
           </span>
         </MetricChip>
         <span
           data-trajectory-warning-count
-          className="inline-flex items-baseline gap-1.5 font-mono text-[10.5px] text-text-secondary"
+          class="inline-flex items-baseline gap-1.5 font-mono text-[10.5px] text-text-secondary"
         >
-          {t("trajectory.warnings")} {formatMetricNumber(summary.warningCount, locale)}
+          {i18n.t("trajectory.warnings")}{" "}
+          {formatMetricNumber(props.summary.warningCount, i18n.locale)}
         </span>
       </div>
-      {summary.toolSummaries.length > 0 ? (
+      <Show when={props.summary.toolSummaries.length > 0}>
         <AgentTrajectoryToolSummaryTable
-          summaries={summary.toolSummaries}
-          selectedToolName={toolName}
-          onToolNameChange={onToolNameChange}
+          summaries={props.summary.toolSummaries}
+          selectedToolName={props.toolName}
+          onToolNameChange={(nextToolName) => props.onToolNameChange(nextToolName)}
         />
-      ) : null}
-      <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border px-3 py-1.5">
+      </Show>
+      <div class="flex min-w-0 flex-wrap items-center gap-2 border-t border-border px-3 py-1.5">
         <input
           type="search"
-          value={query}
-          aria-label={t("trajectory.search")}
-          placeholder={t("trajectory.searchPlaceholder")}
-          onChange={(event) => onQueryChange(event.currentTarget.value)}
-          className="h-7 min-w-[160px] flex-1 rounded-md border border-border bg-surface-50 px-2 text-[12px] text-text-primary outline-none placeholder:text-text-tertiary focus:border-accent focus:ring-1 focus:ring-accent"
+          value={props.query}
+          aria-label={i18n.t("trajectory.search")}
+          placeholder={i18n.t("trajectory.searchPlaceholder")}
+          onInput={(event) => props.onQueryChange(event.currentTarget.value)}
+          onChange={(event) => props.onQueryChange(event.currentTarget.value)}
+          class="h-7 min-w-[160px] flex-1 rounded-md border border-border bg-surface-50 px-2 text-[12px] text-text-primary outline-none placeholder:text-text-tertiary focus:border-accent focus:ring-1 focus:ring-accent"
         />
         <select
-          value={kind}
-          aria-label={t("trajectory.kind")}
+          value={props.kind}
+          aria-label={i18n.t("trajectory.kind")}
           onChange={(event) => {
             const nextKind = event.currentTarget.value;
             if (isAgentTrajectoryFilterKind(nextKind)) {
-              onKindChange(nextKind);
+              props.onKindChange(nextKind);
+            } else {
+              event.currentTarget.value = props.kind;
             }
           }}
-          className={selectClass}
+          class={selectClass}
         >
-          {agentTrajectoryFilterKinds.map((candidate) => (
-            <option key={candidate} value={candidate}>
-              {t(filterKindMessageKey[candidate])}
-            </option>
-          ))}
+          <For each={agentTrajectoryFilterKinds}>
+            {(candidate) => (
+              <option value={candidate} selected={props.kind === candidate}>
+                {i18n.t(filterKindMessageKey[candidate])}
+              </option>
+            )}
+          </For>
         </select>
         <select
-          value={status}
-          aria-label={t("trajectory.statusFilter")}
+          value={props.status}
+          aria-label={i18n.t("trajectory.statusFilter")}
           onChange={(event) => {
             const nextStatus = event.currentTarget.value;
             if (isAgentTrajectoryFilterStatus(nextStatus)) {
-              onStatusChange(nextStatus);
+              props.onStatusChange(nextStatus);
+            } else {
+              event.currentTarget.value = props.status;
             }
           }}
-          className={selectClass}
+          class={selectClass}
         >
-          {agentTrajectoryFilterStatuses.map((candidate) => (
-            <option key={candidate} value={candidate}>
-              {t(filterStatusMessageKey[candidate])}
-            </option>
-          ))}
-        </select>
-        {toolNames.length > 0 ? (
-          <select
-            value={toolName ?? ""}
-            aria-label={t("trajectory.toolFilter")}
-            onChange={(event) => onToolNameChange(event.currentTarget.value || null)}
-            className={`${selectClass} max-w-40`}
-          >
-            <option value="">{t("trajectory.kind.all")}</option>
-            {toolNames.map((candidate) => (
-              <option key={candidate} value={candidate}>
-                {truncateTrajectoryDisplayText(candidate)}
+          <For each={agentTrajectoryFilterStatuses}>
+            {(candidate) => (
+              <option value={candidate} selected={props.status === candidate}>
+                {i18n.t(filterStatusMessageKey[candidate])}
               </option>
-            ))}
+            )}
+          </For>
+        </select>
+        <Show when={toolNames().length > 0}>
+          <select
+            value={props.toolName ?? ""}
+            aria-label={i18n.t("trajectory.toolFilter")}
+            onChange={(event) => props.onToolNameChange(event.currentTarget.value || null)}
+            class={`${selectClass} max-w-40`}
+          >
+            <option value="" selected={props.toolName === null}>
+              {i18n.t("trajectory.kind.all")}
+            </option>
+            <For each={toolNames()}>
+              {(candidate) => (
+                <option value={candidate} selected={props.toolName === candidate}>
+                  {truncateTrajectoryDisplayText(candidate)}
+                </option>
+              )}
+            </For>
           </select>
-        ) : null}
-        <Button type="button" variant="outline" size="sm" disabled={!hasFilters} onClick={onClear}>
-          {t("trajectory.clearFilters")}
+        </Show>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!hasFilters()}
+          onClick={() => props.onClear()}
+        >
+          {i18n.t("trajectory.clearFilters")}
         </Button>
-        <p aria-live="polite" className="m-0 font-mono text-[10.5px] text-text-tertiary">
-          {t("trajectory.visibleCount", { visible: visibleCount, total: totalCount })}
+        <p aria-live="polite" class="m-0 font-mono text-[10.5px] text-text-tertiary">
+          {i18n.t("trajectory.visibleCount", {
+            visible: props.visibleCount,
+            total: props.totalCount,
+          })}
         </p>
       </div>
     </section>
@@ -312,56 +316,49 @@ export interface AgentTrajectoryViewProps {
   resolveRecordById: (recordId: string) => JsonlRecord | null;
   requestFullRecordById: (recordId: string) => void;
   isDesktop: boolean;
-  isCompact?: boolean;
+  isCompact?: boolean | undefined;
   filters: TrajectoryFilters;
   detailSelection: AgentDetailSelection | null;
   onDetailSelectionChange: (selection: AgentDetailSelection) => void;
   onOpenRecord: (selection: AgentDetailSelection, endpointRecordId: string) => void;
 }
 
-export const AgentTrajectoryView = ({
-  model,
-  resolveRecordById,
-  requestFullRecordById,
-  isDesktop,
-  isCompact = false,
-  filters,
-  detailSelection,
-  onDetailSelectionChange,
-  onOpenRecord,
-}: AgentTrajectoryViewProps) => {
-  const { t } = useTranslation();
-  const { query, kind, status, toolName, timeRange } = filters;
-  const deferredQuery = useDeferredValue(query);
-  const presentation = useMemo(() => createAgentTrajectoryPresentation(model), [model]);
-  const itemsById = useMemo(
-    () => new Map(presentation.items.map((item) => [item.item.id, item])),
-    [presentation],
+export const AgentTrajectoryView = (props: AgentTrajectoryViewProps) => {
+  const i18n = useTranslation();
+  const isCompact = () => props.isCompact ?? false;
+  const deferredQuery = createDeferred(() => props.filters.query);
+  const presentation = createMemo(() => createAgentTrajectoryPresentation(props.model));
+  const itemsById = createMemo(
+    () => new Map(presentation().items.map((item) => [item.item.id, item])),
   );
-  const filteredPresentation = useMemo(
-    () =>
-      filterAgentTrajectoryPresentation(presentation, {
-        query: deferredQuery,
-        kind,
-        status,
-        toolName,
-        timeRange,
-      }),
-    [deferredQuery, kind, presentation, status, toolName, timeRange],
+  const filteredPresentation = createMemo(() =>
+    filterAgentTrajectoryPresentation(presentation(), {
+      query: deferredQuery(),
+      kind: props.filters.kind,
+      status: props.filters.status,
+      toolName: props.filters.toolName,
+      timeRange: props.filters.timeRange,
+    }),
   );
-  const selectedItemId = detailSelection?.kind === "trajectory" ? detailSelection.id : undefined;
-  const selectedItem = selectedItemId ? (itemsById.get(selectedItemId) ?? null) : null;
+  const selectedItemId = createMemo(() =>
+    props.detailSelection?.kind === "trajectory" ? props.detailSelection.id : undefined,
+  );
+  const selectedItem = createMemo(() => {
+    const id = selectedItemId();
+    return id ? (itemsById().get(id) ?? null) : null;
+  });
 
-  const selectedRawJson = useMemo(() => {
+  const selectedRawJson = createMemo(() => {
     const rawById = new Map<string, TrajectoryRawJson>();
-    if (!selectedItem) {
+    const currentItem = selectedItem();
+    if (!currentItem) {
       return rawById;
     }
-    for (const { recordId } of trajectoryRawRecordsFor(selectedItem.item)) {
+    for (const { recordId } of trajectoryRawRecordsFor(currentItem.item)) {
       if (rawById.has(recordId)) {
         continue;
       }
-      const resolved = resolveRecordById(recordId);
+      const resolved = props.resolveRecordById(recordId);
       if (!resolved || !isParsed(resolved)) {
         continue;
       }
@@ -371,116 +368,123 @@ export const AgentTrajectoryView = ({
       );
     }
     return rawById;
-  }, [resolveRecordById, selectedItem]);
+  });
 
-  const resolveRawJson = useCallback(
-    (recordId: string): TrajectoryRawJson | null => selectedRawJson.get(recordId) ?? null,
-    [selectedRawJson],
-  );
+  const resolveRawJson = (recordId: string): TrajectoryRawJson | null =>
+    selectedRawJson().get(recordId) ?? null;
 
   // Ask a streamed source for the Full Records of the selected item's raw
   // blocks; the cache update re-renders the detail pane with the JSON.
-  useEffect(() => {
-    if (!selectedItem) {
-      return;
-    }
-    for (const { recordId } of trajectoryRawRecordsFor(selectedItem.item)) {
-      const record = resolveRecordById(recordId);
-      if (record && isParsed(record) && !isFullRecord(record)) {
-        requestFullRecordById(recordId);
+  createEffect(
+    () => {
+      const currentItem = selectedItem();
+      const resolveRecord = props.resolveRecordById;
+      const requestFull = props.requestFullRecordById;
+      if (!currentItem) {
+        return null;
       }
-    }
-  }, [requestFullRecordById, resolveRecordById, selectedItem]);
-
-  const selectItem = useCallback(
-    (itemId: string) => {
-      const selection = model.selectTrajectory(itemId);
-      if (!selection || selection.kind !== "trajectory") {
+      const recordIds: string[] = [];
+      for (const { recordId } of trajectoryRawRecordsFor(currentItem.item)) {
+        const record = resolveRecord(recordId);
+        if (record && isParsed(record) && !isFullRecord(record)) {
+          recordIds.push(recordId);
+        }
+      }
+      return { recordIds, requestFull };
+    },
+    (pending) => {
+      if (!pending) {
         return;
       }
-      onDetailSelectionChange(selection);
+      for (const recordId of pending.recordIds) {
+        pending.requestFull(recordId);
+      }
     },
-    [model, onDetailSelectionChange],
   );
 
-  const selectedTrajectorySelection = useCallback(() => {
-    if (!selectedItem) {
+  const selectItem = (itemId: string) => {
+    const selection = props.model.selectTrajectory(itemId);
+    if (!selection || selection.kind !== "trajectory") {
+      return;
+    }
+    props.onDetailSelectionChange(selection);
+  };
+
+  const selectedTrajectorySelection = () => {
+    const currentItem = selectedItem();
+    if (!currentItem) {
       return null;
     }
 
-    const selection = model.selectTrajectory(selectedItem.item.id);
+    const selection = props.model.selectTrajectory(currentItem.item.id);
     return selection?.kind === "trajectory" ? selection : null;
-  }, [model, selectedItem]);
+  };
 
-  const openSelectedItemSelection = useCallback(
-    (endpoint: AgentCanonicalSelection) => {
-      const selection = selectedTrajectorySelection();
-      if (!selection) {
-        return;
-      }
+  const openSelectedItemSelection = (endpoint: AgentCanonicalSelection) => {
+    const selection = selectedTrajectorySelection();
+    if (!selection) {
+      return;
+    }
 
-      onOpenRecord(selection, endpoint.recordId);
-    },
-    [onOpenRecord, selectedTrajectorySelection],
-  );
+    props.onOpenRecord(selection, endpoint.recordId);
+  };
 
-  const openUnattachedWarning = useCallback(
-    (warning: AgentCanonicalSelection) => {
-      onOpenRecord(selectedTrajectorySelection() ?? warning, warning.recordId);
-    },
-    [onOpenRecord, selectedTrajectorySelection],
-  );
+  const openUnattachedWarning = (warning: AgentCanonicalSelection) => {
+    props.onOpenRecord(selectedTrajectorySelection() ?? warning, warning.recordId);
+  };
 
   return (
-    <div data-trajectory-ready className="uq-agent-shell flex min-h-0 flex-1 flex-col">
+    <div data-trajectory-ready class="uq-agent-shell flex min-h-0 flex-1 flex-col">
       <WorkspaceColumns
-        isDesktop={isDesktop}
-        isCompact={isCompact}
-        bottomBarInset={isCompact}
+        isDesktop={props.isDesktop}
+        isCompact={isCompact()}
+        bottomBarInset={isCompact()}
         rightWidth={380}
-        rightLabel={t("trajectory.detail")}
+        rightLabel={i18n.t("trajectory.detail")}
         center={
           <div
-            data-bottom-inset={isCompact ? "" : undefined}
-            className={`flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 py-3 ${
-              isDesktop ? "overflow-hidden" : "overflow-x-hidden overflow-y-auto"
-            }`}
+            data-bottom-inset={isCompact() ? "" : undefined}
+            class={[
+              "flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 py-3",
+              props.isDesktop ? "overflow-hidden" : "overflow-x-hidden overflow-y-auto",
+            ]}
           >
             <TrajectoryHeaderBar
-              summary={presentation.summary}
-              query={query}
-              kind={kind}
-              status={status}
-              toolName={toolName}
-              hasTimeRange={timeRange !== null}
-              visibleCount={filteredPresentation.visibleItems.length}
-              totalCount={presentation.items.length}
-              onQueryChange={filters.setQuery}
-              onKindChange={filters.setKind}
-              onStatusChange={filters.setStatus}
-              onToolNameChange={filters.setToolName}
-              onFilterFailures={() => filters.setStatus("failed")}
-              onClear={filters.clear}
+              summary={presentation().summary}
+              query={props.filters.query}
+              kind={props.filters.kind}
+              status={props.filters.status}
+              toolName={props.filters.toolName}
+              hasTimeRange={props.filters.timeRange !== null}
+              visibleCount={filteredPresentation().visibleItems.length}
+              totalCount={presentation().items.length}
+              onQueryChange={(nextQuery) => props.filters.setQuery(nextQuery)}
+              onKindChange={(nextKind) => props.filters.setKind(nextKind)}
+              onStatusChange={(nextStatus) => props.filters.setStatus(nextStatus)}
+              onToolNameChange={(nextToolName) => props.filters.setToolName(nextToolName)}
+              onFilterFailures={() => props.filters.setStatus("failed")}
+              onClear={() => props.filters.clear()}
             />
             <AgentTrajectoryOverview
-              presentation={presentation}
-              timeRange={timeRange}
-              onTimeRangeChange={filters.setTimeRange}
-              selectedItemId={selectedItemId}
+              presentation={presentation()}
+              timeRange={props.filters.timeRange}
+              onTimeRangeChange={(range) => props.filters.setTimeRange(range)}
+              selectedItemId={selectedItemId()}
               onSelectItem={selectItem}
-              className={isDesktop ? "" : "shrink-0"}
+              class={props.isDesktop ? "" : "shrink-0"}
             />
             <section
-              className={`flex flex-col overflow-hidden rounded-lg border border-border bg-surface-100 ${
-                isDesktop ? "min-h-0 flex-1" : "h-72 shrink-0"
-              }`}
+              class={[
+                "flex flex-col overflow-hidden rounded-lg border border-border bg-surface-100",
+                props.isDesktop ? "min-h-0 flex-1" : "h-72 shrink-0",
+              ]}
             >
-              <h2 className="uq-label m-0 shrink-0 border-b border-border px-3 py-2">
-                {t("trajectory.ledger")}
+              <h2 class="uq-label m-0 shrink-0 border-b border-border px-3 py-2">
+                {i18n.t("trajectory.ledger")}
               </h2>
               <AgentTrajectoryLedger
-                rows={filteredPresentation.ledgerRows}
-                selectedItemId={selectedItemId}
+                rows={filteredPresentation().ledgerRows}
+                selectedItemId={selectedItemId()}
                 onSelectItem={selectItem}
               />
             </section>
@@ -488,8 +492,8 @@ export const AgentTrajectoryView = ({
         }
         right={
           <AgentTrajectoryDetail
-            item={selectedItem}
-            unattachedWarningGroups={presentation.unattachedWarningGroups}
+            item={selectedItem()}
+            unattachedWarningGroups={presentation().unattachedWarningGroups}
             resolveRawJson={resolveRawJson}
             onOpenSelection={openSelectedItemSelection}
             onOpenUnattachedWarning={openUnattachedWarning}

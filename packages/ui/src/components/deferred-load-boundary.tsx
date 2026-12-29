@@ -1,40 +1,22 @@
-import { Component, type ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
+import { Errored, Show } from "solid-js";
 import { DeferredLoadError } from "./deferred-load-error";
 
 export interface DeferredLoadBoundaryProps {
-  children: ReactNode;
+  children: JSX.Element;
   resetKey: string;
-}
-
-interface DeferredLoadBoundaryState {
-  failed: boolean;
 }
 
 const reloadApplication = () => {
   window.location.reload();
 };
 
-export class DeferredLoadBoundary extends Component<
-  DeferredLoadBoundaryProps,
-  DeferredLoadBoundaryState
-> {
-  state: DeferredLoadBoundaryState = { failed: false };
-
-  static getDerivedStateFromError(): DeferredLoadBoundaryState {
-    return { failed: true };
-  }
-
-  componentDidUpdate(previousProps: DeferredLoadBoundaryProps) {
-    if (this.state.failed && previousProps.resetKey !== this.props.resetKey) {
-      this.setState({ failed: false });
-    }
-  }
-
-  render() {
-    return this.state.failed ? (
-      <DeferredLoadError onRetry={reloadApplication} />
-    ) : (
-      this.props.children
-    );
-  }
-}
+export const DeferredLoadBoundary = (props: DeferredLoadBoundaryProps) => (
+  <Show when={props.resetKey} keyed>
+    {(_resetKey) => (
+      <Errored fallback={() => <DeferredLoadError onRetry={reloadApplication} />}>
+        {props.children}
+      </Errored>
+    )}
+  </Show>
+);
