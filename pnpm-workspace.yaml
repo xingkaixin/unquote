@@ -3,17 +3,21 @@ packages:
   - packages/*
 
 catalog:
+  '@solidjs/web': ^2.0.6
   '@tailwindcss/vite': ^4.3.5
-  react: ^19.3.1
-  react-dom: ^19.3.1
-  sonner: ^2.0.8
+  solid-js: ^2.0.6
+  solid-sonner: ^1.0.0
   tailwindcss: ^4.3.5
   vite: ^8.4.6
 
 overrides:
+  '@solidjs/web': 'catalog:'
   domutils: '>=4.1.2'
-  react: 'catalog:'
-  react-dom: 'catalog:'
+  solid-js: 'catalog:'
+  '@solidjs/vite-plugin>@testing-library/jest-dom:peer': '>=5.16.6'
 
 allowBuilds:
   esbuild: true
+
+minimumReleaseAgeExclude:
+  - '@tanstack/virtual-core@3.22.3'

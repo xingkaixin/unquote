@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["node", "vitest/globals", "vite-plugin-svgr/client"]
+    "types": ["node", "vitest/globals"]
   },
   "include": [
     "entrypoints",
@@ -9,6 +9,7 @@
     "tests",
     "vitest.config.ts",
     "wxt.config.ts",
-    "wxt.dev.config.ts"
+    "wxt.dev.config.ts",
+    "../../packages/ui/src/svg-icons.d.ts"
   ]
 }

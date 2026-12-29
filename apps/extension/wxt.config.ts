@@ -1,6 +1,7 @@
 import { defineConfig } from "wxt";
+import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
-import svgr from "vite-plugin-svgr";
+import { solidSvg } from "../../tools/vite/solid-svg";
 import { createExtensionManifest } from "./src/distribution";
 
 export default defineConfig({
@@ -14,15 +15,7 @@ export default defineConfig({
     build: {
       assetsInlineLimit: (filePath) => (filePath.endsWith(".woff2") ? false : undefined),
     },
-    plugins: [
-      svgr({
-        svgrOptions: {
-          plugins: ["@svgr/plugin-svgo", "@svgr/plugin-jsx"],
-          svgoConfig: { plugins: ["preset-default", "removeXMLNS"] },
-        },
-      }),
-      tailwindcss(),
-    ],
+    plugins: [solidSvg(), solid(), tailwindcss()],
   }),
   manifest: () => createExtensionManifest(),
 });

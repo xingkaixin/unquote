@@ -22,13 +22,13 @@
     "@fontsource-variable/ibm-plex-sans": "5.3.1",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@phosphor-icons/core": "^2.1.1",
-    "@tanstack/react-virtual": "^3.15.4",
+    "@solidjs/web": "catalog:",
+    "@tanstack/virtual-core": "^3.22.3",
     "@unquote/core": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "react": "catalog:",
-    "react-dom": "catalog:",
-    "sonner": "catalog:"
+    "solid-js": "catalog:",
+    "solid-sonner": "catalog:"
   },
   "devDependencies": {
     "tailwindcss": "catalog:"

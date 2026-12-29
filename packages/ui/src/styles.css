@@ -1,6 +1,7 @@
 @import "./fonts.css";
 @import "tailwindcss";
 @source "./**/*.{ts,tsx}";
+@source not "./hooks";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
