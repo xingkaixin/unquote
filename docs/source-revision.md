@@ -6,8 +6,8 @@ publishes another revision instead of reactivating an old one.
 
 ## Shared commit rules
 
-1. A render for a new revision projects fresh state immediately, even if React still stores the
-   preceding revision internally.
+1. A render for a new revision projects fresh state immediately, even if the preceding revision's
+   state has not yet been cleared by an effect.
 2. Every state update and asynchronous result carries the revision that produced it.
 3. An older revision never replaces state already owned by a newer revision.
 4. Request ordering within one revision remains a feature concern. Parser and search use request

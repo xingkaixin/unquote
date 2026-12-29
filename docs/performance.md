@@ -108,9 +108,9 @@ styles are not downloaded with the application entry. Each static page has a
 counterparts) share the application entry assets and are gated against the Web
 initial JavaScript and CSS budgets.
 
-The current Web build measures about 569 KiB / 184 KiB gzip for initial JS and
-806 KiB / 263 KiB gzip for all UI JS. The extension carries a small options-page
-wrapper and measures about 571 KiB / 184 KiB gzip initially and 808 KiB / 263
+The current Web build measures about 261 KiB / 87 KiB gzip for initial JS and
+648 KiB / 211 KiB gzip for all UI JS. The extension carries a small options-page
+wrapper and measures about 248 KiB / 81 KiB gzip initially and 630 KiB / 203
 KiB gzip in total. Record export formatting and download logic is loaded on
 demand when a copy or export action runs. The ceilings preserve growth headroom
 without permitting the previous 706 KiB initial payload to return. Chunk layout
@@ -128,25 +128,25 @@ modules without changing the amount of JavaScript loaded by either surface.
 
 ## Baseline
 
-Captured at `2026-10-08T04:27:22.264Z` with Node v24.21.0, macOS arm64, 10 CPU
+Captured at `2026-12-29T03:19:48.633Z` with Node v24.24.0, macOS arm64, 10 CPU
 cores, 32 GB memory, 3 samples, and 1 warmup per fixture.
 
 | Fixture | Records | Core p95 | First record p95 | Complete p95 | Search p50 | Build p50 | Trajectory ready p50 | Item selection p50 | Trajectory DOM max | DOM max | Heap max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `benchmark/case1-agent-session.jsonl` | 433 | 19.45 ms | 65.4 ms | 125.7 ms | 83.4 ms | 2 ms | 66.6 ms | 49.9 ms | 410 | 611 | 6.54 MB |
-| `benchmark/case1-agent-session-5K.jsonl` | 5005 | 29.38 ms | 68 ms | 162.6 ms | 83.3 ms | 5.9 ms | 66.8 ms | 49.8 ms | 247 | 611 | 12.18 MB |
-| `benchmark/case2-1MB.jsonl` | 1610 | 34.67 ms | 61.1 ms | 95 ms | 116.6 ms | — | — | — | — | 834 | 6.01 MB |
-| `benchmark/case2-5MB.jsonl` | 7956 | 161.76 ms | 63.6 ms | 111.7 ms | 266.8 ms | — | — | — | — | 834 | 10.44 MB |
-| `benchmark/case2-10MB.jsonl` | 15765 | 324.87 ms | 64.5 ms | 163.8 ms | 466.8 ms | — | — | — | — | 834 | 15.75 MB |
-| `benchmark/case4-5K-rows.jsonl` | 5000 | 90.48 ms | 65.7 ms | 132.4 ms | 183.8 ms | — | — | — | — | 768 | 8.63 MB |
+| `benchmark/case1-agent-session.jsonl` | 433 | 10.41 ms | 86.4 ms | 147.7 ms | 66 ms | 1.4 ms | 49.8 ms | 49.5 ms | 450 | 641 | 5.31 MB |
+| `benchmark/case1-agent-session-5K.jsonl` | 5005 | 10.97 ms | 296.8 ms | 349.9 ms | 66.5 ms | 5.3 ms | 83.5 ms | 49.8 ms | 287 | 641 | 11.34 MB |
+| `benchmark/case2-1MB.jsonl` | 1610 | 18.26 ms | 120.1 ms | 153.4 ms | 66.8 ms | — | — | — | — | 851 | 5.11 MB |
+| `benchmark/case2-5MB.jsonl` | 7956 | 81.46 ms | 279.4 ms | 297.3 ms | 83 ms | — | — | — | — | 851 | 9.48 MB |
+| `benchmark/case2-10MB.jsonl` | 15765 | 183.63 ms | 211.6 ms | 260.4 ms | 149.2 ms | — | — | — | — | 851 | 14.97 MB |
+| `benchmark/case4-5K-rows.jsonl` | 5000 | 39.96 ms | 193.3 ms | 351 ms | 84.8 ms | — | — | — | — | 785 | 7.65 MB |
 
 Both `pnpm benchmark` and `pnpm benchmark:agent` require the two synthetic
 Agent fixtures. The first contains 48 turns and 433 records in 1.13 MB; the
 second contains 556 turns and 5,005 records in 1.12 MB. Together they exercise
 streamed parsing and both virtualized Agent panes at ordinary and high session
-volume. This capture measured Agent session readiness at 91.6 ms and 116.4 ms
-p50, tool expansion at 37.8 ms and 36.1 ms p50, and trajectory projection at
-2 ms and 5.9 ms p50, respectively.
+volume. This capture measured Agent session readiness at 101.5 ms and 129 ms
+p50, tool expansion at 40.2 ms and 39.2 ms p50, and trajectory projection at
+1.4 ms and 5.3 ms p50, respectively.
 
 The three Agent-only trajectory metrics have the following sorted samples
 `[min, p50, max]`; with three samples, p50 is the middle sample and p95 is the
@@ -154,12 +154,12 @@ same as max. Times are milliseconds.
 
 | Fixture | Metric | Sorted samples | Average | p50 | Max |
 |---|---|---:|---:|---:|---:|
-| `case1-agent-session` | Trajectory ready | [66.5, 66.6, 83.8] | 72.3 | 66.6 | 83.8 |
-| `case1-agent-session` | Item selection ready | [49.9, 49.9, 50] | 49.93 | 49.9 | 50 |
-| `case1-agent-session` | Trajectory DOM nodes | [410, 410, 410] | 410 | 410 | 410 |
-| `case1-agent-session-5K` | Trajectory ready | [65.9, 66.8, 66.9] | 66.53 | 66.8 | 66.9 |
-| `case1-agent-session-5K` | Item selection ready | [49.8, 49.8, 50.6] | 50.07 | 49.8 | 50.6 |
-| `case1-agent-session-5K` | Trajectory DOM nodes | [247, 247, 247] | 247 | 247 | 247 |
+| `case1-agent-session` | Trajectory ready | [49.7, 49.8, 50.3] | 49.93 | 49.8 | 50.3 |
+| `case1-agent-session` | Item selection ready | [49.1, 49.5, 49.8] | 49.47 | 49.5 | 49.8 |
+| `case1-agent-session` | Trajectory DOM nodes | [450, 450, 450] | 450 | 450 | 450 |
+| `case1-agent-session-5K` | Trajectory ready | [66.5, 83.5, 100.7] | 83.57 | 83.5 | 100.7 |
+| `case1-agent-session-5K` | Item selection ready | [49.2, 49.8, 50.7] | 49.9 | 49.8 | 50.7 |
+| `case1-agent-session-5K` | Trajectory DOM nodes | [287, 287, 287] | 287 | 287 | 287 |
 
 `core p95` measures `@unquote/core` forced JSONL parsing. `first record p95`
 measures the time from dropping a local JSONL file to `record-1` becoming
@@ -242,7 +242,7 @@ main hot paths: `parse:first-batch`, `parse:complete`, `search:request`,
 `expand:path`, plus `agentTrajectory:build` for Agent fixtures. `search:request`
 spans dispatch to a terminal worker response,
 while `search:memory` and `search:file` isolate the two execution paths. Use
-these entries with the React Profiler to confirm whether search, tree row
+these entries with Chrome DevTools Performance traces to confirm whether search, tree row
 construction, or expanded-path state is the active bottleneck before optimizing.
 
 `case4-5K-rows` is the high-record-count release fixture. It uses the same
@@ -289,7 +289,7 @@ so browsing does not repeatedly hydrate a record that can never enter the cache.
 
 ## Local analysis workspaces
 
-Comparison, record tables, field profiles, problem excerpt export and turn report export are loaded on demand. The combined total UI budget is 870,000 bytes / 285,000 bytes gzip. The combined extension measurement is approximately 808 KiB / 263 KiB gzip.
+Comparison, record tables, field profiles, problem excerpt export and turn report export are loaded on demand. The combined total UI budget is 870,000 bytes / 285,000 bytes gzip. The combined extension measurement is approximately 630 KiB / 203 KiB gzip.
 
 Comparison accepts up to 512 KiB per input, visits at most 50,000 nodes and caps changes at 5,000. It yields every 250 nodes and displays 50 differences per page. Value previews retain at most 1,000 UTF-16 code units plus omission markers, preserve Unicode code points, and label omitted content. Changed scalar previews show context around the first difference.
 

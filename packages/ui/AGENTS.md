@@ -1,6 +1,6 @@
 # UI Guide
 
-`@unquote/ui` owns the shared React application, domain hooks, design system, and Agent-session
+`@unquote/ui` owns the shared Solid 2 application, domain hooks, design system, and Agent-session
 presentation used by the web and extension apps. Its public entry points are defined by
 `package.json`, `src/index.ts`, and `src/i18n/index.ts`.
 
@@ -63,13 +63,12 @@ presentation used by the web and extension apps. Its public entry points are def
 - Put reusable components in `src/components/` and reusable app logic in `src/hooks/` or
   `src/lib/` according to ownership.
 - Load on-demand components with `deferredComponent` from `src/components/deferred-component.tsx`,
-  or `useDeferredComponent` when loading depends on state, instead of `React.lazy` and `Suspense`.
-  React 19 holds a Suspense reveal until 300 ms after its fallback, even when the chunk loads in
-  milliseconds.
+  or `useDeferredComponent` when loading depends on state, so heavy workspaces and dialogs stay out
+  of initial JS and reveal immediately once loaded.
 - Use Tailwind CSS v4 utilities and the tokens in `src/styles.css`. Use an arbitrary value only
   when no existing token or utility represents the required value.
 - Use regular-weight SVGs from `@phosphor-icons/core` for interface icons. Import them with the
-  `?react` suffix. The normal sizes are `size-3`, `size-3.5`, and `size-4`.
+  `?solid` suffix. The normal sizes are `size-3`, `size-3.5`, and `size-4`.
 - Keep dark mode on the `.dark` class applied to `<html>`.
 - Add every new translation key to `src/i18n/en.ts`, `src/i18n/zh-CN.ts`, and `src/i18n/ja.ts`.
   `en.ts` defines the canonical message schema.
@@ -78,7 +77,7 @@ presentation used by the web and extension apps. Its public entry points are def
 
 ## Verification
 
-- UI tests use Vitest, React Testing Library, and jsdom.
+- UI tests use Vitest, `@solidjs/testing-library`, and jsdom.
 - Mock `Worker` using the established helpers and patterns in the app test suites.
 - Agent-session parser or adapter changes require focused coverage in the relevant files under
   `packages/ui/tests/`, including canonical Record linkage and warning behavior when affected.
