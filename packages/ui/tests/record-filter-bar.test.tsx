@@ -1,15 +1,14 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RecordFilterBar } from "../src/components/record-filter-bar";
+import { RecordFilterBar, type RecordFilterBarProps } from "../src/components/record-filter-bar";
 import { I18nProvider } from "../src/i18n/context";
 import type { RecordFilterMode } from "../src/lib/record-filter";
 
 afterEach(cleanup);
 
-const renderBar = (overrides: Partial<ComponentProps<typeof RecordFilterBar>> = {}) => {
-  const props: ComponentProps<typeof RecordFilterBar> = {
+const renderBar = (overrides: Partial<RecordFilterBarProps> = {}) => {
+  const props: RecordFilterBarProps = {
     mode: "all",
     onChange: vi.fn(),
     shown: 2,
@@ -17,11 +16,11 @@ const renderBar = (overrides: Partial<ComponentProps<typeof RecordFilterBar>> = 
     nestedScope: "all-levels",
     ...overrides,
   };
-  render(
+  render(() => (
     <I18nProvider>
       <RecordFilterBar {...props} />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   return { props };
 };
 

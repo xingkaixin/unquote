@@ -1,4 +1,4 @@
-import { cleanup } from "@testing-library/react";
+import { cleanup } from "@solidjs/testing-library";
 import { parseInput, parseJsonlRecordLine, parsePreviewJsonlRecordLine } from "@unquote/core";
 import type { JsonlRecord, ParseResult } from "@unquote/core";
 import { afterEach, vi } from "vitest";

@@ -1,4 +1,5 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useThemePreference } from "../src/hooks/use-theme-preference";
 import { initializeThemePreference, watchThemePreference } from "../src/lib/theme-preference";
@@ -59,19 +60,20 @@ describe("useThemePreference", () => {
 
   it("persists system after switching from dark and remounts with it", () => {
     localStorage.setItem("unquote-theme", "dark");
-    const { result, unmount } = renderHook(() => useThemePreference());
+    const { result, cleanup: unmount } = renderHook(() => useThemePreference());
 
-    expect(result.current.theme).toBe("dark");
+    expect(result.theme()).toBe("dark");
     expect(document.documentElement).toHaveClass("dark");
 
-    act(() => result.current.setTheme("system"));
+    result.setTheme("system");
+    flush();
 
-    expect(result.current.theme).toBe("system");
+    expect(result.theme()).toBe("system");
     expect(localStorage.getItem("unquote-theme")).toBe("system");
     unmount();
 
     const remounted = renderHook(() => useThemePreference());
-    expect(remounted.result.current.theme).toBe("system");
+    expect(remounted.result.theme()).toBe("system");
   });
 
   it("persists light and clears the dark class", () => {
@@ -79,9 +81,10 @@ describe("useThemePreference", () => {
     const { result } = renderHook(() => useThemePreference());
 
     expect(document.documentElement).toHaveClass("dark");
-    act(() => result.current.setTheme("light"));
+    result.setTheme("light");
+    flush();
 
-    expect(result.current.theme).toBe("light");
+    expect(result.theme()).toBe("light");
     expect(localStorage.getItem("unquote-theme")).toBe("light");
     expect(document.documentElement).not.toHaveClass("dark");
     expect(document.documentElement).toHaveStyle({ colorScheme: "light" });
@@ -96,7 +99,7 @@ describe("useThemePreference", () => {
 
     const { result } = renderHook(() => useThemePreference());
 
-    expect(result.current.theme).toBe("system");
+    expect(result.theme()).toBe("system");
     expect(localStorage.getItem("unquote-theme")).toBe("system");
   });
 
@@ -108,7 +111,7 @@ describe("useThemePreference", () => {
 
     const { result } = renderHook(() => useThemePreference());
 
-    expect(result.current.theme).toBe("system");
+    expect(result.theme()).toBe("system");
     expect(document.documentElement).toHaveClass("dark");
   });
 
@@ -118,24 +121,24 @@ describe("useThemePreference", () => {
     });
     const { result } = renderHook(() => useThemePreference());
 
-    expect(result.current.theme).toBe("system");
+    expect(result.theme()).toBe("system");
     expect(vi.mocked(mediaQuery.addEventListener)).toHaveBeenCalledWith(
       "change",
       expect.any(Function),
     );
 
     // SAFETY: The theme listener consumes only matches; jsdom does not provide MediaQueryListEvent.
-    act(() => changeListener?.({ matches: true } as MediaQueryListEvent));
+    changeListener?.({ matches: true } as MediaQueryListEvent);
     expect(document.documentElement).toHaveClass("dark");
   });
 
   it("updates system theme on media changes and removes its listener", () => {
-    const { unmount } = renderHook(() => useThemePreference());
+    const { cleanup: unmount } = renderHook(() => useThemePreference());
     const listener = changeListener;
 
     expect(document.documentElement).not.toHaveClass("dark");
     // SAFETY: The theme listener consumes only matches; jsdom does not provide MediaQueryListEvent.
-    act(() => listener?.({ matches: true } as MediaQueryListEvent));
+    listener?.({ matches: true } as MediaQueryListEvent);
     expect(document.documentElement).toHaveClass("dark");
     expect(document.documentElement).toHaveStyle({ colorScheme: "dark" });
     expect(document.querySelector('meta[name="theme-color"]')).toHaveAttribute(
@@ -158,13 +161,16 @@ describe("useThemePreference", () => {
       );
 
     expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
-    act(() => result.current.setTheme("dark"));
+    result.setTheme("dark");
+    flush();
     expect(metas()).toEqual(["#0d0f11", "#0d0f11"]);
     expect(document.documentElement.dataset.theme).toBe("dark");
-    act(() => result.current.setTheme("light"));
+    result.setTheme("light");
+    flush();
     expect(metas()).toEqual(["#f4f5f6", "#f4f5f6"]);
     expect(document.documentElement.dataset.theme).toBe("light");
-    act(() => result.current.setTheme("system"));
+    result.setTheme("system");
+    flush();
     expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
     expect(document.documentElement.dataset.theme).toBeUndefined();
   });

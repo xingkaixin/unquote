@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { type ComponentProps, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionView } from "../src/components/agent-session-view";
 import { I18nProvider } from "../src/i18n/context";
@@ -73,7 +73,7 @@ const renderView = (overrides: Partial<ComponentProps<typeof AgentSessionView>> 
     onOpenRecord: vi.fn(),
   };
   const sourceSession = overrides.session ?? session;
-  const props: ComponentProps<typeof AgentSessionView> = {
+  const initialProps: ComponentProps<typeof AgentSessionView> = {
     session: sourceSession,
     model: overrides.model ?? createAgentSessionModel(sourceSession),
     isDesktop: true,
@@ -83,12 +83,26 @@ const renderView = (overrides: Partial<ComponentProps<typeof AgentSessionView>> 
     onOpenRecord: callbacks.onOpenRecord,
     ...overrides,
   };
-  const view = render(
+  const [currentProps, setCurrentProps] = createSignal(initialProps);
+  const view = render(() => (
     <I18nProvider>
-      <AgentSessionView {...props} />
-    </I18nProvider>,
-  );
-  return { callbacks, ...view };
+      <AgentSessionView
+        session={currentProps().session}
+        model={currentProps().model}
+        isDesktop={currentProps().isDesktop}
+        isCompact={currentProps().isCompact}
+        detailSelection={currentProps().detailSelection}
+        reportSource={currentProps().reportSource}
+        onDetailSelectionChange={currentProps().onDetailSelectionChange}
+        onOpenRecord={currentProps().onOpenRecord}
+      />
+    </I18nProvider>
+  ));
+  const rerenderWith = (next: Partial<ComponentProps<typeof AgentSessionView>>) => {
+    setCurrentProps((current) => ({ ...current, ...next }));
+    flush();
+  };
+  return { callbacks, rerenderWith, ...view };
 };
 
 afterEach(() => {
@@ -100,21 +114,11 @@ describe("AgentSessionView", () => {
   it("does not build the model while rendering or rerendering", () => {
     const model = createAgentSessionModel(session);
     performance.clearMeasures(trajectoryMeasureName);
-    const { callbacks, rerender } = renderView({ model });
+    const { rerenderWith } = renderView({ model });
 
-    rerender(
-      <I18nProvider>
-        <AgentSessionView
-          session={session}
-          model={model}
-          isDesktop
-          detailSelection={{ kind: "event", id: "event-2", recordId: "record-2" }}
-          reportSource={undefined}
-          onDetailSelectionChange={callbacks.onDetailSelectionChange}
-          onOpenRecord={callbacks.onOpenRecord}
-        />
-      </I18nProvider>,
-    );
+    rerenderWith({
+      detailSelection: { kind: "event", id: "event-2", recordId: "record-2" },
+    });
 
     expect(performance.getEntriesByName(trajectoryMeasureName, "measure")).toHaveLength(0);
   });

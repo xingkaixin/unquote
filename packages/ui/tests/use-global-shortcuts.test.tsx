@@ -1,4 +1,5 @@
-import { renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useGlobalShortcuts } from "../src/hooks/use-global-shortcuts";
 import type { GlobalShortcut } from "../src/hooks/use-global-shortcuts";
@@ -11,6 +12,7 @@ const dispatchKeyDown = (init: KeyboardEventInit) => {
 
 describe("useGlobalShortcuts", () => {
   afterEach(() => {
+    cleanup();
     document.body.innerHTML = "";
   });
 
@@ -21,7 +23,7 @@ describe("useGlobalShortcuts", () => {
       { matches: (event) => event.key === "k", allowInTextEditing: true, handler: kHandler },
       { matches: (event) => event.key === "c", allowInTextEditing: true, handler: cHandler },
     ];
-    renderHook(() => useGlobalShortcuts(shortcuts));
+    renderHook(() => useGlobalShortcuts(() => shortcuts));
 
     dispatchKeyDown({ key: "k" });
 
@@ -45,7 +47,7 @@ describe("useGlobalShortcuts", () => {
       { matches: (event) => event.key === "c", handler: blockedHandler },
       { matches: (event) => event.key === "k", allowInTextEditing: true, handler: allowedHandler },
     ];
-    renderHook(() => useGlobalShortcuts(shortcuts));
+    renderHook(() => useGlobalShortcuts(() => shortcuts));
 
     dispatchKeyDown({ key: "c" });
     expect(blockedHandler).not.toHaveBeenCalled();
@@ -63,7 +65,7 @@ describe("useGlobalShortcuts", () => {
         handler: () => false,
       },
     ];
-    renderHook(() => useGlobalShortcuts(shortcuts));
+    renderHook(() => useGlobalShortcuts(() => shortcuts));
 
     const consumedEvent = dispatchKeyDown({ key: "a" });
     expect(consumedEvent.defaultPrevented).toBe(true);
@@ -78,27 +80,20 @@ describe("useGlobalShortcuts", () => {
     const first = vi.fn();
     const second = vi.fn();
 
-    const { rerender, unmount } = renderHook(
-      ({ shortcuts }: { shortcuts: GlobalShortcut[] }) => useGlobalShortcuts(shortcuts),
-      {
-        initialProps: {
-          shortcuts: [
-            { matches: (event) => event.key === "a", allowInTextEditing: true, handler: first },
-          ],
-        },
-      },
-    );
+    const [shortcuts, setShortcuts] = createSignal<GlobalShortcut[]>([
+      { matches: (event) => event.key === "a", allowInTextEditing: true, handler: first },
+    ]);
+    const { cleanup: unmount } = renderHook(() => useGlobalShortcuts(shortcuts));
 
     const keydownAddCalls = () => addSpy.mock.calls.filter(([type]) => type === "keydown").length;
     expect(keydownAddCalls()).toBe(1);
 
-    // A fresh shortcuts array on rerender must not re-mount the listener: the
-    // hook reads the latest shortcuts via a ref instead of an effect dependency.
-    rerender({
-      shortcuts: [
-        { matches: (event) => event.key === "a", allowInTextEditing: true, handler: second },
-      ],
-    });
+    // Updating the shortcut list must not re-mount the listener: the hook reads
+    // the latest shortcuts through the accessor instead of re-running its effect.
+    setShortcuts([
+      { matches: (event) => event.key === "a", allowInTextEditing: true, handler: second },
+    ]);
+    flush();
     expect(keydownAddCalls()).toBe(1);
 
     dispatchKeyDown({ key: "a" });

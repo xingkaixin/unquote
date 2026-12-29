@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   Tooltip,
@@ -10,19 +11,19 @@ import {
 afterEach(cleanup);
 
 const renderTooltip = (sideOffset?: number) =>
-  render(
+  render(() => (
     <TooltipProvider>
       <Tooltip defaultOpen>
         <TooltipTrigger>Trigger</TooltipTrigger>
         <TooltipContent
-          className="custom-tooltip"
+          class="custom-tooltip"
           {...(sideOffset === undefined ? {} : { sideOffset })}
         >
           Helpful text
         </TooltipContent>
       </Tooltip>
-    </TooltipProvider>,
-  );
+    </TooltipProvider>
+  ));
 
 describe("TooltipContent", () => {
   it("renders open tooltip content with the default offset", async () => {
@@ -39,20 +40,22 @@ describe("TooltipContent", () => {
   });
 
   it("ignores touch pointer enter while opening on mouse pointer enter", () => {
-    render(
+    render(() => (
       <TooltipProvider delay={0} closeDelay={0}>
         <Tooltip>
           <TooltipTrigger>Trigger</TooltipTrigger>
           <TooltipContent>Touch-safe tip</TooltipContent>
         </Tooltip>
-      </TooltipProvider>,
-    );
+      </TooltipProvider>
+    ));
 
     const trigger = screen.getByRole("button", { name: "Trigger" });
     fireEvent.pointerEnter(trigger, { pointerType: "touch" });
+    flush();
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
     fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+    flush();
     expect(screen.getByRole("tooltip")).toHaveTextContent("Touch-safe tip");
   });
 });

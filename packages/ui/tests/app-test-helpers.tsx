@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
 import { UnquoteApp } from "../src/app";
@@ -125,11 +125,11 @@ const readBlobText = (blob: Blob) =>
 const renderCodexAgentView = async () => {
   const user = userEvent.setup();
   useDesktopViewport();
-  render(
+  render(() => (
     <I18nProvider>
       <UnquoteApp initialInput={codexRolloutSource} />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
 
   await screen.findAllByRole("tab", { name: "Agent" });
   await screen.findAllByText("Timeline");
@@ -139,11 +139,11 @@ const renderCodexAgentView = async () => {
 const renderClaudeAgentView = async () => {
   const user = userEvent.setup();
   useDesktopViewport();
-  render(
+  render(() => (
     <I18nProvider>
       <UnquoteApp initialInput={claudeTrajectorySource} />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
 
   await screen.findAllByRole("tab", { name: "Agent" });
   await screen.findAllByText("Timeline");
@@ -208,11 +208,11 @@ const replaceSource = async (user: User, text: string) => {
 
 const renderFilterableJsonl = async (user: User) => {
   useDesktopViewport();
-  render(
+  render(() => (
     <I18nProvider>
       <UnquoteApp initialInput={filterableJsonlInput} />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
 
   await setInputFormat(user, "JSONL");
   await waitFor(() => expect(screen.getAllByText("#3").length).toBeGreaterThan(0));

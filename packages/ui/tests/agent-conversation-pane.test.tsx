@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AgentConversationPane,
@@ -92,13 +93,20 @@ const renderPane = (
   const onSelectItem = overrides.onSelectItem ?? vi.fn();
   const onOpenRecord = overrides.onOpenRecord ?? vi.fn();
   const model = modelFor(entries);
-  const { rerender } = render(
+  const [currentEntries, setCurrentEntries] = createSignal(entries);
+  const [selectedConversationId, setSelectedConversationId] = createSignal(
+    overrides.selectedConversationId,
+  );
+  const [detailSelection, setDetailSelection] = createSignal<AgentDetailSelection | null>(
+    overrides.detailSelection ?? null,
+  );
+  render(() => (
     <I18nProvider>
       <AgentConversationPane
-        entries={entries}
+        entries={currentEntries()}
         model={model}
-        selectedConversationId={overrides.selectedConversationId}
-        detailSelection={overrides.detailSelection ?? null}
+        selectedConversationId={selectedConversationId()}
+        detailSelection={detailSelection()}
         selectedTurns={new Set()}
         onSelectItem={onSelectItem}
         onOpenRecord={onOpenRecord}
@@ -106,8 +114,8 @@ const renderPane = (
         onClearTurns={vi.fn()}
         onExportTurns={undefined}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
 
   const rerenderWith = (
     next: Partial<{
@@ -116,22 +124,10 @@ const renderPane = (
       detailSelection: AgentDetailSelection | null;
     }>,
   ) => {
-    rerender(
-      <I18nProvider>
-        <AgentConversationPane
-          entries={next.entries ?? entries}
-          model={model}
-          selectedConversationId={next.selectedConversationId}
-          detailSelection={next.detailSelection ?? null}
-          selectedTurns={new Set()}
-          onSelectItem={onSelectItem}
-          onOpenRecord={onOpenRecord}
-          onToggleTurn={vi.fn()}
-          onClearTurns={vi.fn()}
-          onExportTurns={undefined}
-        />
-      </I18nProvider>,
-    );
+    setCurrentEntries(next.entries ?? entries);
+    setSelectedConversationId(next.selectedConversationId);
+    setDetailSelection(next.detailSelection ?? null);
+    flush();
   };
 
   return { onSelectItem, onOpenRecord, rerenderWith };
@@ -467,16 +463,19 @@ describe("AgentConversationPane", () => {
     expect(screen.getByText("cmd")).toBeInTheDocument();
 
     fireEvent.click(toggle);
+    flush();
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText("cmd")).not.toBeInTheDocument();
     expect(onSelectItem).not.toHaveBeenCalled();
 
     fireEvent.click(toggle);
+    flush();
     expect(toggle).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("cmd")).toBeInTheDocument();
     expect(onSelectItem).toHaveBeenCalledWith("item-1");
 
     fireEvent.click(toggle);
+    flush();
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     rerenderWith({
       entries: [],

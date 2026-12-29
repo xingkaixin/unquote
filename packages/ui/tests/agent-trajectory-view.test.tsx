@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { createSignal, flush, type ComponentProps } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JsonlRecord } from "@unquote/core";
 import { AgentTrajectoryView } from "../src/components/agent-trajectory-view";
@@ -207,7 +207,7 @@ const itemButton = (token: number) => {
 type HarnessProps = Omit<ComponentProps<typeof AgentTrajectoryView>, "filters">;
 
 const TrajectoryViewHarness = (props: HarnessProps) => {
-  const filters = useTrajectoryFilters(1);
+  const filters = useTrajectoryFilters(() => 1);
   return <AgentTrajectoryView {...props} filters={filters} />;
 };
 
@@ -226,12 +226,33 @@ const renderView = (overrides: Partial<HarnessProps> = {}) => {
     onOpenRecord: callbacks.onOpenRecord,
     ...overrides,
   };
-  const renderTree = (nextProps: HarnessProps) => (
-    <I18nProvider>
-      <TrajectoryViewHarness {...nextProps} />
-    </I18nProvider>
+  const [model, setModel] = createSignal(props.model);
+  const [resolveRecordById, setResolveRecordById] = createSignal(() => props.resolveRecordById);
+  const [requestFullRecordById, setRequestFullRecordById] = createSignal(
+    () => props.requestFullRecordById,
   );
-  const view = render(renderTree(props));
+  const [isDesktop, setIsDesktop] = createSignal(props.isDesktop);
+  const [isCompact, setIsCompact] = createSignal(props.isCompact);
+  const [detailSelection, setDetailSelection] = createSignal(props.detailSelection);
+  const [onDetailSelectionChange, setOnDetailSelectionChange] = createSignal(
+    () => props.onDetailSelectionChange,
+  );
+  const [onOpenRecord, setOnOpenRecord] = createSignal(() => props.onOpenRecord);
+  const view = render(() => (
+    <I18nProvider>
+      <TrajectoryViewHarness
+        model={model()}
+        resolveRecordById={resolveRecordById()}
+        requestFullRecordById={requestFullRecordById()}
+        isDesktop={isDesktop()}
+        isCompact={isCompact()}
+        detailSelection={detailSelection()}
+        onDetailSelectionChange={onDetailSelectionChange()}
+        onOpenRecord={onOpenRecord()}
+      />
+    </I18nProvider>
+  ));
+  flush();
 
   return {
     ...view,
@@ -239,7 +260,15 @@ const renderView = (overrides: Partial<HarnessProps> = {}) => {
     props,
     rerenderView: (nextProps: Partial<HarnessProps>) => {
       const mergedProps = { ...props, ...nextProps };
-      view.rerender(renderTree(mergedProps));
+      setModel(mergedProps.model);
+      setResolveRecordById(() => mergedProps.resolveRecordById);
+      setRequestFullRecordById(() => mergedProps.requestFullRecordById);
+      setIsDesktop(mergedProps.isDesktop);
+      setIsCompact(mergedProps.isCompact);
+      setDetailSelection(mergedProps.detailSelection);
+      setOnDetailSelectionChange(() => mergedProps.onDetailSelectionChange);
+      setOnOpenRecord(() => mergedProps.onOpenRecord);
+      flush();
       return mergedProps;
     },
   };
@@ -538,7 +567,9 @@ describe("AgentTrajectoryView", () => {
     await user.type(screen.getByLabelText("Search trajectory"), "needle");
     await user.selectOptions(screen.getByLabelText("Kind"), "tool");
     fireEvent.change(screen.getByLabelText("Range start"), { target: { value: "0" } });
+    flush();
     fireEvent.change(screen.getByLabelText("Range end"), { target: { value: "5" } });
+    flush();
 
     await waitFor(() => {
       expect(screen.getByText("2 of 4 visible")).toBeInTheDocument();
@@ -706,6 +737,7 @@ describe("AgentTrajectoryView", () => {
     });
 
     fireEvent.change(screen.getByLabelText("Range start"), { target: { value: "10" } });
+    flush();
 
     const clearButton = screen.getByRole("button", { name: "Clear filters" });
     expect(clearButton).toBeEnabled();
@@ -730,6 +762,7 @@ describe("AgentTrajectoryView", () => {
     invalidOption.value = "unexpected";
     kindSelect.append(invalidOption);
     fireEvent.change(kindSelect, { target: { value: "unexpected" } });
+    flush();
 
     await waitFor(() => {
       expect(kindSelect).toHaveValue("tool");
@@ -878,6 +911,7 @@ describe("AgentTrajectoryView", () => {
     await user.type(screen.getByLabelText("Search trajectory"), "needle");
     await user.selectOptions(screen.getByLabelText("Kind"), "tool");
     fireEvent.change(screen.getByLabelText("Range start"), { target: { value: "20" } });
+    flush();
 
     rerenderView({ model: secondModel });
 

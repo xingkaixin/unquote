@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { createSignal, flush, untrack } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentTrajectoryOverview } from "../src/components/agent-trajectory-overview";
 import { TooltipProvider } from "../src/components/tooltip";
@@ -118,37 +118,36 @@ const renderOverview = (
   timeRange: AgentTrajectoryTimeRange | null = null,
   onTimeRangeChange = vi.fn(),
   className = "",
-) =>
-  render(
+) => {
+  const view = render(() => (
     <I18nProvider>
       <TooltipProvider>
         <AgentTrajectoryOverview
           presentation={presentation}
           timeRange={timeRange}
           onTimeRangeChange={onTimeRangeChange}
-          className={className}
+          class={className}
         />
       </TooltipProvider>
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
+  flush();
+  return view;
+};
 
-const ControlledOverview = ({
-  presentation,
-  initialTimeRange,
-  onTimeRangeChange,
-}: {
+const ControlledOverview = (props: {
   presentation: AgentTrajectoryPresentation;
   initialTimeRange: AgentTrajectoryTimeRange | null;
   onTimeRangeChange: (range: AgentTrajectoryTimeRange | null) => void;
 }) => {
-  const [timeRange, setTimeRange] = useState(initialTimeRange);
+  const [timeRange, setTimeRange] = createSignal(untrack(() => props.initialTimeRange));
 
   return (
     <AgentTrajectoryOverview
-      presentation={presentation}
-      timeRange={timeRange}
+      presentation={props.presentation}
+      timeRange={timeRange()}
       onTimeRangeChange={(range) => {
-        onTimeRangeChange(range);
+        props.onTimeRangeChange(range);
         setTimeRange(range);
       }}
     />
@@ -159,8 +158,8 @@ const renderControlledOverview = (
   presentation: AgentTrajectoryPresentation,
   initialTimeRange: AgentTrajectoryTimeRange | null,
   onTimeRangeChange = vi.fn(),
-) =>
-  render(
+) => {
+  const view = render(() => (
     <I18nProvider>
       <TooltipProvider>
         <ControlledOverview
@@ -169,8 +168,11 @@ const renderControlledOverview = (
           onTimeRangeChange={onTimeRangeChange}
         />
       </TooltipProvider>
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
+  flush();
+  return view;
+};
 
 const overviewRoot = () => screen.getByRole("region", { name: translate("trajectory.overview") });
 
@@ -182,21 +184,38 @@ const rangeEnd = () => screen.getByLabelText<HTMLInputElement>(translate("trajec
 const control = (key: "trajectory.zoomIn" | "trajectory.zoomOut" | "trajectory.reset") =>
   screen.getByRole("button", { name: translate(key) });
 
-const renderWithProviders = (
-  presentation: AgentTrajectoryPresentation,
-  timeRange: AgentTrajectoryTimeRange | null,
+const renderReactiveOverview = (
+  initialPresentation: AgentTrajectoryPresentation,
+  initialTimeRange: AgentTrajectoryTimeRange | null,
   onTimeRangeChange: (range: AgentTrajectoryTimeRange | null) => void,
-) => (
-  <I18nProvider>
-    <TooltipProvider>
-      <AgentTrajectoryOverview
-        presentation={presentation}
-        timeRange={timeRange}
-        onTimeRangeChange={onTimeRangeChange}
-      />
-    </TooltipProvider>
-  </I18nProvider>
-);
+) => {
+  const [presentation, setPresentation] = createSignal(initialPresentation);
+  const [timeRange, setTimeRange] = createSignal(initialTimeRange);
+  const view = render(() => (
+    <I18nProvider>
+      <TooltipProvider>
+        <AgentTrajectoryOverview
+          presentation={presentation()}
+          timeRange={timeRange()}
+          onTimeRangeChange={onTimeRangeChange}
+        />
+      </TooltipProvider>
+    </I18nProvider>
+  ));
+  flush();
+
+  return {
+    ...view,
+    update: (
+      nextPresentation: AgentTrajectoryPresentation,
+      nextTimeRange: AgentTrajectoryTimeRange | null,
+    ) => {
+      setPresentation(nextPresentation);
+      setTimeRange(nextTimeRange);
+      flush();
+    },
+  };
+};
 
 class ResizeObserverMock {
   readonly callback: ResizeObserverCallback;
@@ -225,11 +244,10 @@ let resizeObservers: ResizeObserverMock[] = [];
 
 const resizeTo = async (width: number) => {
   await waitFor(() => expect(resizeObservers.length).toBeGreaterThan(0));
-  act(() => {
-    for (const observer of resizeObservers) {
-      observer.notify(width);
-    }
-  });
+  for (const observer of resizeObservers) {
+    observer.notify(width);
+  }
+  flush();
 };
 
 beforeEach(() => {
@@ -386,7 +404,7 @@ describe("AgentTrajectoryOverview", () => {
       itemFor("prompt", "user", "completed", 0),
       itemFor("reply", "assistant", "completed", 10),
     ]);
-    render(
+    render(() => (
       <I18nProvider>
         <TooltipProvider>
           <AgentTrajectoryOverview
@@ -397,8 +415,9 @@ describe("AgentTrajectoryOverview", () => {
             onSelectItem={onSelectItem}
           />
         </TooltipProvider>
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
+    flush();
     await resizeTo(60);
 
     const spans = overviewRoot().querySelectorAll("[data-trajectory-span]");
@@ -455,11 +474,13 @@ describe("AgentTrajectoryOverview", () => {
 
     await user.click(rangeStart());
     fireEvent.change(rangeStart(), { target: { value: "90" } });
+    flush();
     expect(onTimeRangeChange).toHaveBeenLastCalledWith({ start: 80, end: 80 });
     expect(rangeStart()).toHaveValue("80");
 
     await user.click(rangeEnd());
     fireEvent.change(rangeEnd(), { target: { value: "10" } });
+    flush();
     expect(onTimeRangeChange).toHaveBeenLastCalledWith({ start: 80, end: 80 });
     expect(rangeEnd()).toHaveValue("80");
   });
@@ -562,6 +583,7 @@ describe("AgentTrajectoryOverview", () => {
       input.stepUp();
       const after = Number(input.value);
       fireEvent.change(input, { target: { value: input.value } });
+      flush();
 
       expect(after).toBeGreaterThan(before);
       expect(after).toBeLessThanOrEqual(end - start);
@@ -583,6 +605,7 @@ describe("AgentTrajectoryOverview", () => {
     input.stepDown();
     const after = Number(input.value);
     fireEvent.change(input, { target: { value: input.value } });
+    flush();
 
     expect(after).toBeLessThan(before);
     expect(after).toBeGreaterThanOrEqual(0);
@@ -613,6 +636,7 @@ describe("AgentTrajectoryOverview", () => {
       rangeStart().stepUp();
       const nextOffset = Number(rangeStart().value);
       fireEvent.change(rangeStart(), { target: { value: rangeStart().value } });
+      flush();
 
       expect(onTimeRangeChange).toHaveBeenLastCalledWith({
         start: domainStart + nextOffset,
@@ -631,12 +655,15 @@ describe("AgentTrajectoryOverview", () => {
     await resizeTo(360);
 
     fireEvent.change(rangeStart(), { target: { value: "20.49" } });
+    flush();
     expect(onTimeRangeChange).toHaveBeenLastCalledWith({ start: 220, end: 290 });
 
     fireEvent.change(rangeStart(), { target: { value: "99" } });
+    flush();
     expect(onTimeRangeChange).toHaveBeenLastCalledWith({ start: 290, end: 290 });
 
     fireEvent.change(rangeEnd(), { target: { value: "0.49" } });
+    flush();
     expect(onTimeRangeChange).toHaveBeenLastCalledWith({ start: 290, end: 290 });
   });
 
@@ -660,6 +687,7 @@ describe("AgentTrajectoryOverview", () => {
     rangeStart().stepUp();
     const startCoordinate = Number(rangeStart().value);
     fireEvent.change(rangeStart(), { target: { value: rangeStart().value } });
+    flush();
     const advanced = onTimeRangeChange.mock.lastCall![0]!;
     expect(advanced.start).toBeGreaterThan(domainStart);
     expect(Number.isFinite(advanced.start)).toBe(true);
@@ -669,6 +697,7 @@ describe("AgentTrajectoryOverview", () => {
     rangeEnd().stepDown();
     const endCoordinate = Number(rangeEnd().value);
     fireEvent.change(rangeEnd(), { target: { value: rangeEnd().value } });
+    flush();
     const retreated = onTimeRangeChange.mock.lastCall![0]!;
     expect(retreated.start).toBe(advanced.start);
     expect(retreated.end).toBeLessThan(domainEnd);
@@ -742,7 +771,7 @@ describe("AgentTrajectoryOverview", () => {
     const domainStart = Date.UTC(2026, 5, 6, 10, 0, 0);
     const domainEnd = domainStart + 60 * 60 * 1000;
     const user = userEvent.setup();
-    render(
+    render(() => (
       <I18nProvider>
         <TooltipProvider>
           <LocaleProbe />
@@ -752,8 +781,9 @@ describe("AgentTrajectoryOverview", () => {
             onTimeRangeChange={vi.fn()}
           />
         </TooltipProvider>
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
+    flush();
     await resizeTo(360);
 
     const input = rangeStart();
@@ -784,6 +814,7 @@ describe("AgentTrajectoryOverview", () => {
     expect(rangeEnd()).toHaveValue("65");
 
     fireEvent.change(rangeStart(), { target: { value: "10" } });
+    flush();
     expect(onTimeRangeChange).toHaveBeenLastCalledWith({ start: 10, end: 65 });
     await waitFor(() => expect(overviewRoot()).toHaveAttribute("data-viewport-start", "10"));
 
@@ -794,6 +825,7 @@ describe("AgentTrajectoryOverview", () => {
     expect(overviewRoot()).toHaveAttribute("data-viewport-end", "100");
 
     fireEvent.change(rangeEnd(), { target: { value: "40" } });
+    flush();
     expect(onTimeRangeChange).toHaveBeenLastCalledWith({ start: 0, end: 40 });
     await user.click(control("trajectory.reset"));
     expect(onTimeRangeChange).toHaveBeenLastCalledWith(null);
@@ -803,10 +835,10 @@ describe("AgentTrajectoryOverview", () => {
     const first = presentationForDomain(0, 100);
     const second = presentationForDomain(200, 300);
     const onTimeRangeChange = vi.fn<(range: AgentTrajectoryTimeRange | null) => void>();
-    const { rerender } = render(renderWithProviders(first, null, onTimeRangeChange));
+    const { update } = renderReactiveOverview(first, null, onTimeRangeChange);
     await resizeTo(360);
 
-    rerender(renderWithProviders(second, null, onTimeRangeChange));
+    update(second, null);
     await waitFor(() => expect(rangeStart()).toHaveAttribute("min", "0"));
     expect(rangeEnd()).toHaveAttribute("max", "100");
   });
@@ -815,9 +847,7 @@ describe("AgentTrajectoryOverview", () => {
     const first = presentationForDomain(0, 100);
     const second = presentationForDomain(0, 100);
     const onTimeRangeChange = vi.fn<(range: AgentTrajectoryTimeRange | null) => void>();
-    const { rerender } = render(
-      renderWithProviders(first, { start: 20, end: 80 }, onTimeRangeChange),
-    );
+    const { update } = renderReactiveOverview(first, { start: 20, end: 80 }, onTimeRangeChange);
     await resizeTo(360);
 
     expect(overviewRoot()).toHaveAttribute("data-viewport-start", "20");
@@ -825,20 +855,20 @@ describe("AgentTrajectoryOverview", () => {
 
     // No component-local zoom state: a new presentation identity with the
     // same selected range keeps the same viewport.
-    rerender(renderWithProviders(second, { start: 20, end: 80 }, onTimeRangeChange));
+    update(second, { start: 20, end: 80 });
     expect(overviewRoot()).toHaveAttribute("data-viewport-start", "20");
     expect(overviewRoot()).toHaveAttribute("data-viewport-end", "80");
 
-    rerender(renderWithProviders(second, null, onTimeRangeChange));
+    update(second, null);
     await waitFor(() => expect(overviewRoot()).toHaveAttribute("data-viewport-start", "0"));
     expect(overviewRoot()).toHaveAttribute("data-viewport-end", "100");
   });
 
   it("starts measuring when a time domain appears after an empty presentation", async () => {
     const onTimeRangeChange = vi.fn<(range: AgentTrajectoryTimeRange | null) => void>();
-    const { rerender } = render(renderWithProviders(presentationFor([]), null, onTimeRangeChange));
+    const { update } = renderReactiveOverview(presentationFor([]), null, onTimeRangeChange);
 
-    rerender(renderWithProviders(presentationForDomain(), null, onTimeRangeChange));
+    update(presentationForDomain(), null);
     await resizeTo(360);
 
     expect(overviewRoot()).toHaveAttribute("data-bucket-count", "60");

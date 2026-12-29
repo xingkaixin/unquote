@@ -1,10 +1,10 @@
 import { parseInput, parsePreviewJsonlRecordLine } from "@unquote/core";
 import type { JsonlRecord } from "@unquote/core";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NodeInspector } from "../src/components/node-inspector";
+import { NodeInspector, type NodeInspectorProps } from "../src/components/node-inspector";
 import { I18nProvider } from "../src/i18n/context";
 import {
   inspectorCharLimit,
@@ -25,8 +25,8 @@ const selectionFor = (record: JsonlRecord, pathText: string, rawKey: string) => 
 const projectionFor = (record: JsonlRecord, pathText: string, rawKey: string) =>
   projectSelectedNode(record, selectionFor(record, pathText, rawKey));
 
-const renderInspector = (overrides: Partial<ComponentProps<typeof NodeInspector>> = {}) => {
-  const props: ComponentProps<typeof NodeInspector> = {
+const renderInspector = (overrides: Partial<NodeInspectorProps> = {}) => {
+  const initialProps: NodeInspectorProps = {
     projection: { kind: "empty", copy: { kind: "blocked" } },
     hasNestedJson: false,
     onCopyValue: vi.fn(),
@@ -34,18 +34,23 @@ const renderInspector = (overrides: Partial<ComponentProps<typeof NodeInspector>
     onExpandNested: vi.fn(),
     ...overrides,
   };
-  const rendered = render(
+  const [props, setProps] = createSignal<NodeInspectorProps>(initialProps);
+  const rendered = render(() => (
     <I18nProvider>
-      <NodeInspector {...props} />
-    </I18nProvider>,
-  );
-  const rerender = (next: Partial<ComponentProps<typeof NodeInspector>>) =>
-    rendered.rerender(
-      <I18nProvider>
-        <NodeInspector {...props} {...next} />
-      </I18nProvider>,
-    );
-  return { ...rendered, props, rerender };
+      <NodeInspector
+        projection={props().projection}
+        hasNestedJson={props().hasNestedJson}
+        onCopyValue={props().onCopyValue}
+        onCopyPath={props().onCopyPath}
+        onExpandNested={props().onExpandNested}
+      />
+    </I18nProvider>
+  ));
+  const update = (next: Partial<NodeInspectorProps>) => {
+    setProps((current) => ({ ...current, ...next }));
+    flush();
+  };
+  return { ...rendered, props: initialProps, update };
 };
 
 const valuePanel = (container: HTMLElement) =>
@@ -57,12 +62,12 @@ const sampleJwt =
 describe("NodeInspector", () => {
   it("prompts for a selection until a projection is available", () => {
     const record = recordOf('{"a":1}');
-    const { container, rerender } = renderInspector();
+    const { container, update } = renderInspector();
 
     expect(screen.getByText("Select a node in the tree")).toBeInTheDocument();
     expect(valuePanel(container)).toBeNull();
 
-    rerender({ projection: projectionFor(record, "$.missing", "missing") });
+    update({ projection: projectionFor(record, "$.missing", "missing") });
     expect(screen.getByText("Select a node in the tree")).toBeInTheDocument();
     expect(valuePanel(container)).toBeNull();
   });

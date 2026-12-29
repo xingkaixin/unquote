@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { cleanup, renderHook, waitFor } from "@solidjs/testing-library";
 import { parseInput, parsePreviewJsonlRecordLine } from "@unquote/core";
 import type { ParseResult } from "@unquote/core";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryInteraction } from "../src/hooks/use-query-interaction";
 import { createLocalFileAccess } from "../src/lib/local-file-source";
@@ -10,21 +11,36 @@ import {
 } from "../src/lib/published-source";
 import type { PublishedSourceRevision } from "../src/lib/published-source";
 
-const renderQuery = (source: PublishedSourceRevision, initialResult: ParseResult) =>
-  renderHook(
-    ({ result, source }) =>
-      useQueryInteraction({
-        source,
-        resultRevision: source.sourceRevision,
-        result,
-        translateError: (reason) => reason,
-      }),
-    { initialProps: { result: initialResult, source } },
+const renderQuery = (initialSource: PublishedSourceRevision, initialResult: ParseResult) => {
+  const [props, setProps] = createSignal({ source: initialSource, result: initialResult });
+  const rendered = renderHook(() =>
+    useQueryInteraction({
+      get source() {
+        return props().source;
+      },
+      get resultRevision() {
+        return props().source.sourceRevision;
+      },
+      get result() {
+        return props().result;
+      },
+      translateError: (reason) => reason,
+    }),
   );
+  const rerender = (nextProps: { source: PublishedSourceRevision; result: ParseResult }) => {
+    setProps(nextProps);
+    flush();
+  };
+  return { ...rendered, rerender };
+};
 
 describe("source-backed path queries", () => {
   beforeEach(() => vi.stubGlobal("Worker", undefined));
-  afterEach(() => vi.unstubAllGlobals());
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
 
   it("finds paths in a local file even when the published records are previews", async () => {
     const text = JSON.stringify({ payload: JSON.stringify({ value: 42 }) });
@@ -37,13 +53,14 @@ describe("source-backed path queries", () => {
       stats: { total: 1, success: 1, failed: 0 },
     });
 
-    act(() => result.current.intent.submitToolbarQuery(".payload.value"));
+    result.intent.submitToolbarQuery(".payload.value");
+    flush();
 
-    await waitFor(() => expect(result.current.snapshot.pathMatchCount).toBe(1));
-    expect(result.current.snapshot.pathError).toBeNull();
-    expect(result.current.snapshot.recordsById.get("record-1")?.status).toBe("preview");
+    await waitFor(() => expect(result.snapshot.pathMatchCount).toBe(1));
+    expect(result.snapshot.pathError).toBeNull();
+    expect(result.snapshot.recordsById.get("record-1")?.status).toBe("preview");
     expect(readRecords).not.toHaveBeenCalled();
-    expect(result.current.navigation?.target).toEqual({
+    expect(result.navigation?.target).toEqual({
       kind: "path",
       sourceRevision: 0,
       target: {
@@ -65,13 +82,15 @@ describe("source-backed path queries", () => {
       stats: { total: 1, success: 1, failed: 0 },
     });
 
-    act(() => result.current.intent.submitToolbarQuery("$.payload"));
-    await waitFor(() => expect(result.current.snapshot.pathMatchCount).toBe(1));
+    result.intent.submitToolbarQuery("$.payload");
+    flush();
+    await waitFor(() => expect(result.snapshot.pathMatchCount).toBe(1));
     rerender({ source, result: fullResult });
 
-    expect(result.current.snapshot.pathMatchCount).toBe(2);
-    act(() => result.current.intent.nextResult());
-    expect(result.current.navigation?.target).toMatchObject({
+    expect(result.snapshot.pathMatchCount).toBe(2);
+    result.intent.nextResult();
+    flush();
+    expect(result.navigation?.target).toMatchObject({
       kind: "path",
       target: { recordId: "record-2" },
     });
@@ -86,26 +105,30 @@ describe("source-backed path queries", () => {
       records: fullResult.records.slice(0, 1),
       stats: { total: 1, success: 1, failed: 0 },
     });
-    act(() => result.current.intent.submitToolbarQuery("$.payload"));
-    await waitFor(() => expect(result.current.snapshot.searchStatus).toBe("complete"));
-    expect(result.current.snapshot.pathError).toBeNull();
+    result.intent.submitToolbarQuery("$.payload");
+    flush();
+    await waitFor(() => expect(result.snapshot.searchStatus).toBe("complete"));
+    expect(result.snapshot.pathError).toBeNull();
     rerender({ source, result: fullResult });
-    expect(result.current.snapshot.pathMatchCount).toBe(1);
+    expect(result.snapshot.pathMatchCount).toBe(1);
   });
 
   it("distinguishes invalid paths from completed queries with no matches", async () => {
     const text = '{"payload":1}';
     const { result } = renderQuery(createTextSourceRevision(0, text, "json"), parseInput(text));
-    act(() => result.current.intent.changeToolbarQuery("$.missing"));
-    expect(result.current.snapshot.searchStatus).toBe("idle");
-    expect(result.current.snapshot.pathError).toBeNull();
+    result.intent.changeToolbarQuery("$.missing");
+    flush();
+    expect(result.snapshot.searchStatus).toBe("idle");
+    expect(result.snapshot.pathError).toBeNull();
 
-    act(() => result.current.intent.submitToolbarQuery("$.missing"));
-    await waitFor(() => expect(result.current.snapshot.pathError).toBe("not-found"));
+    result.intent.submitToolbarQuery("$.missing");
+    flush();
+    await waitFor(() => expect(result.snapshot.pathError).toBe("not-found"));
 
-    act(() => result.current.intent.submitToolbarQuery("$["));
-    expect(result.current.snapshot.pathError).toBe("invalid");
-    expect(result.current.snapshot.searchStatus).toBe("idle");
+    result.intent.submitToolbarQuery("$[");
+    flush();
+    expect(result.snapshot.pathError).toBe("invalid");
+    expect(result.snapshot.searchStatus).toBe("idle");
   });
 
   it("materializes navigation outside the initial result window and resets for a new source", async () => {
@@ -113,20 +136,22 @@ describe("source-backed path queries", () => {
     const source = createTextSourceRevision(0, text, "jsonl");
     const parsed = parseInput(text, { forcedFormat: "jsonl" });
     const { result, rerender } = renderQuery(source, parsed);
-    act(() => result.current.intent.submitToolbarQuery("$.payload"));
-    await waitFor(() => expect(result.current.snapshot.pathMatchCount).toBe(140));
+    result.intent.submitToolbarQuery("$.payload");
+    flush();
+    await waitFor(() => expect(result.snapshot.pathMatchCount).toBe(140));
 
-    act(() => result.current.intent.previousResult());
+    result.intent.previousResult();
+    flush();
     await waitFor(() =>
-      expect(result.current.navigation?.target).toMatchObject({
+      expect(result.navigation?.target).toMatchObject({
         kind: "path",
         target: { recordId: "record-140", pathText: "$.payload" },
       }),
     );
-    expect(result.current.snapshot.currentPathMatchIndex).toBe(139);
+    expect(result.snapshot.currentPathMatchIndex).toBe(139);
 
     rerender({ source: createTextSourceRevision(1, text, "jsonl"), result: parsed });
-    expect(result.current.snapshot.pathMatchCount).toBe(0);
-    expect(result.current.navigation).toBeNull();
+    expect(result.snapshot.pathMatchCount).toBe(0);
+    expect(result.navigation).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseInput } from "@unquote/core";
 import { RecordReportDialog } from "../src/components/record-report-dialog";
@@ -16,7 +17,7 @@ it("requires a current preview before export and invalidates it when redactions 
     value: { writeText },
   });
   const text = '{"token":"secret"}';
-  render(
+  render(() => (
     <I18nProvider>
       <RecordReportDialog
         source={createTextSourceRevision(1, text, "json")}
@@ -24,14 +25,15 @@ it("requires a current preview before export and invalidates it when redactions 
         activeLine={1}
         onClose={vi.fn()}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   await screen.findByRole("dialog");
   expect(screen.getByRole("button", { name: "Copy Markdown" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Download JSONL" })).toBeDisabled();
   fireEvent.change(screen.getByRole("textbox", { name: "Redact paths, one per line" }), {
     target: { value: "$.token" },
   });
+  flush();
   await user.click(screen.getByRole("button", { name: "Build preview" }));
   expect(await screen.findByText("1 records · 1 values redacted")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Copy Markdown" })).toBeEnabled();
@@ -45,6 +47,7 @@ it("requires a current preview before export and invalidates it when redactions 
   fireEvent.change(screen.getByRole("textbox", { name: "Redact paths, one per line" }), {
     target: { value: "$.other" },
   });
+  flush();
   expect(screen.getByRole("button", { name: "Copy Markdown" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Download JSONL" })).toBeDisabled();
 });

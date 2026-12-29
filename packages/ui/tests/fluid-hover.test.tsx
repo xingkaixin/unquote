@@ -1,5 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { Show, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FluidHover } from "../src/components/fluid-hover";
 import { Tabs, TabsList, TabsTrigger } from "../src/components/tabs";
@@ -39,20 +40,24 @@ function move(element: HTMLElement, x: number, y: number, pointerType = "mouse")
 }
 
 function renderList() {
+  const [replaced, setReplaced] = createSignal(false);
   const onClick = vi.fn();
-  const result = render(
+  const result = render(() => (
     <FluidHover>
-      <button data-fluid-hover-item onClick={onClick}>
-        First
-      </button>
-      <button data-fluid-hover-item disabled>
-        Disabled
-      </button>
-      <button data-fluid-hover-item onClick={onClick}>
-        Last
-      </button>
-    </FluidHover>,
-  );
+      <Show when={!replaced()} fallback={<button data-fluid-hover-item="">Replacement</button>}>
+        <button data-fluid-hover-item="" onClick={onClick}>
+          First
+        </button>
+        <button data-fluid-hover-item="" disabled>
+          Disabled
+        </button>
+        <button data-fluid-hover-item="" onClick={onClick}>
+          Last
+        </button>
+      </Show>
+    </FluidHover>
+  ));
+  flush();
   const [first, disabled, last] = screen.getAllByRole("button");
   box(first!, 0, 0);
   box(disabled!, 0, 40);
@@ -61,6 +66,7 @@ function renderList() {
   const highlight = container.querySelector<HTMLElement>("[data-slot=fluid-hover-highlight]")!;
   return {
     ...result,
+    setReplaced,
     onClick,
     first: first!,
     disabled: disabled!,
@@ -159,16 +165,11 @@ describe("FluidHover", () => {
   });
 
   it("clears a removed target and picks a replacement using its current element", async () => {
-    const { rerender, container, first, highlight } = renderList();
+    const { setReplaced, container, first, highlight } = renderList();
     move(container, 20, 15);
     await expectActive(first);
-    rerender(
-      <FluidHover>
-        <button key="replacement" data-fluid-hover-item>
-          Replacement
-        </button>
-      </FluidHover>,
-    );
+    setReplaced(true);
+    flush();
     await waitFor(() => expect(highlight).toHaveStyle({ opacity: "0" }));
     const replacement = screen.getByRole("button", { name: "Replacement" });
     box(replacement, 0, 0);
@@ -178,15 +179,16 @@ describe("FluidHover", () => {
 
   it("does not change the selected tab on hover and preserves arrow-key activation", async () => {
     const onValueChange = vi.fn();
-    render(
+    render(() => (
       <Tabs defaultValue="agent" onValueChange={onValueChange}>
         <TabsList>
           <TabsTrigger value="agent">Agent</TabsTrigger>
           <TabsTrigger value="trajectory">Trajectory</TabsTrigger>
           <TabsTrigger value="json">JSON</TabsTrigger>
         </TabsList>
-      </Tabs>,
-    );
+      </Tabs>
+    ));
+    flush();
     const [agent, trajectory, json] = screen.getAllByRole("tab");
     box(agent!, 0, 0);
     box(trajectory!, 80, 0, 110);
@@ -195,7 +197,8 @@ describe("FluidHover", () => {
     await expectActive(json!);
     expect(agent).toHaveAttribute("aria-selected", "true");
     expect(onValueChange).not.toHaveBeenCalled();
-    act(() => agent!.focus());
+    agent!.focus();
+    flush();
     fireEvent.keyDown(agent!, { key: "ArrowRight" });
     await waitFor(() => expect(trajectory).toHaveFocus());
     expect(json).not.toHaveAttribute("data-fluid-hover-active");
@@ -205,7 +208,7 @@ describe("FluidHover", () => {
 
   it("preserves menu keyboard selection and trigger focus when reopened", async () => {
     const onClick = vi.fn();
-    render(
+    render(() => (
       <DropdownMenu>
         <DropdownMenuTrigger>Export</DropdownMenuTrigger>
         <DropdownMenuContent>
@@ -213,16 +216,20 @@ describe("FluidHover", () => {
           <DropdownMenuItem disabled>Unavailable</DropdownMenuItem>
           <DropdownMenuItem>Download</DropdownMenuItem>
         </DropdownMenuContent>
-      </DropdownMenu>,
-    );
+      </DropdownMenu>
+    ));
     const trigger = screen.getByRole("button", { name: "Export" });
     fireEvent.click(trigger);
+    flush();
     const copy = await screen.findByRole("menuitem", { name: "Copy" });
-    act(() => copy.focus());
+    copy.focus();
+    flush();
     fireEvent.keyDown(copy, { key: "Enter" });
+    flush();
     await waitFor(() => expect(onClick).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(trigger).toHaveFocus());
     fireEvent.click(trigger);
+    flush();
     expect(await screen.findByRole("menuitem", { name: "Copy" })).not.toHaveAttribute(
       "data-fluid-hover-active",
     );

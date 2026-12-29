@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { UnquoteApp } from "../src/app";
 import { I18nProvider } from "../src/i18n/context";
@@ -31,11 +32,11 @@ describe("UnquoteApp", () => {
     it("opens an Agent parse warning Record even when filters hide it", async () => {
       const user = userEvent.setup();
       useDesktopViewport();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={`${codexRolloutSource}\nnot-json`} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await screen.findByRole("button", { name: "Open Record: Line 5" });
       await user.click(screen.getByRole("tab", { name: "JSONL" }));
@@ -51,11 +52,11 @@ describe("UnquoteApp", () => {
     });
 
     it("does not show Agent output tabs without a recognized session", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"ok":true}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
       expect(screen.queryByRole("tab", { name: "Agent" })).not.toBeInTheDocument();
@@ -175,11 +176,11 @@ describe("UnquoteApp", () => {
         type: "application/jsonl",
       });
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       fireEvent.paste(
         screen.getAllByPlaceholderText("Paste JSON, JSONL, or SSE, or drop a file here.")[0]!,
@@ -525,10 +526,9 @@ describe("UnquoteApp", () => {
         await user.click(screen.getByRole("button", { name: "Open call Record" }));
 
         await waitFor(() => expect(document.getElementById("record-4")).toBeInTheDocument());
-        await act(async () => {
-          delayedSearches.forEach((complete) => complete());
-          await Promise.resolve();
-        });
+        delayedSearches.forEach((complete) => complete());
+        flush();
+        await Promise.resolve();
         await waitFor(() => expect(shell).toHaveAttribute("data-search-state", "complete"));
 
         expect(document.getElementById("record-4")).toBeInTheDocument();
@@ -648,11 +648,11 @@ describe("UnquoteApp", () => {
 
     it("switches from Agent or Trajectory view to JSON when searching or filtering failed records", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={`${codexRolloutSource}\nnot-json`} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const shell = document.querySelector<HTMLElement>(".uq-shell")!;
       await waitFor(() => expect(shell).toHaveAttribute("data-output-view", "agent"));

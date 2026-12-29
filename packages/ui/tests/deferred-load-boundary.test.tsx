@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { Show, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeferredLoadBoundary } from "../src/components/deferred-load-boundary";
 import { DeferredLoadError } from "../src/components/deferred-load-error";
@@ -16,34 +17,32 @@ const BrokenView = () => {
 describe("DeferredLoadBoundary", () => {
   it("contains a render failure and resets when the owning view changes", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const { rerender } = render(
+    const [resetKey, setResetKey] = createSignal<"agent" | "json">("agent");
+    render(() => (
       <I18nProvider>
-        <DeferredLoadBoundary resetKey="agent">
-          <BrokenView />
+        <DeferredLoadBoundary resetKey={resetKey()}>
+          <Show when={resetKey() === "agent"} fallback={<div>Recovered view</div>}>
+            <BrokenView />
+          </Show>
         </DeferredLoadBoundary>
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     expect(screen.getByRole("alert")).toHaveTextContent("This view couldn't be loaded");
 
-    rerender(
-      <I18nProvider>
-        <DeferredLoadBoundary resetKey="json">
-          <div>Recovered view</div>
-        </DeferredLoadBoundary>
-      </I18nProvider>,
-    );
+    setResetKey("json");
+    flush();
 
     await waitFor(() => expect(screen.getByText("Recovered view")).toBeInTheDocument());
   });
 
   it("provides an explicit retry action", () => {
     const onRetry = vi.fn();
-    render(
+    render(() => (
       <I18nProvider>
         <DeferredLoadError onRetry={onRetry} />
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 

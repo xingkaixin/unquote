@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentFactsPane } from "../src/components/agent-facts-pane";
 import { I18nProvider } from "../src/i18n/context";
@@ -79,15 +79,15 @@ const session: AgentSession = {
 };
 
 const renderPane = (next: AgentSession = session, onOpenRecord = vi.fn()) => {
-  render(
+  render(() => (
     <I18nProvider>
       <AgentFactsPane
         session={next}
         model={createAgentSessionModel(next)}
         onOpenRecord={onOpenRecord}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   return { onOpenRecord };
 };
 

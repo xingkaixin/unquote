@@ -1,25 +1,24 @@
 import { SourceReadLimitError } from "../src/lib/local-file-reader";
 import { copyBytesLimit } from "../src/lib/record-export";
 import { parseInput, parsePreviewJsonlRecordLine } from "@unquote/core";
-import { act, cleanup, renderHook } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { cleanup, renderHook } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useExportActions } from "../src/hooks/use-export-actions";
 import type { LocalFileExportAccess } from "../src/hooks/use-export-actions";
 import { I18nProvider } from "../src/i18n/context";
 
 const toastMocks = vi.hoisted(() => ({
+  dismiss: vi.fn(),
   error: vi.fn(),
   promise: vi.fn((promise: Promise<unknown>) => promise),
   warning: vi.fn(),
 }));
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- Observe user notifications and export promises without coupling hook tests to toast rendering.
-vi.mock("sonner", () => ({ toast: toastMocks }));
+vi.mock("solid-sonner", () => ({ toast: toastMocks }));
 
 const originalClipboard = navigator.clipboard;
-
-const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
 
 const validRecord = parseInput('{"ok":true}', { forcedFormat: "json" }).records[0]!;
 
@@ -47,19 +46,30 @@ const renderActions = ({
   ) => Promise<(typeof validRecord)[]>;
   isCopyBlocked?: boolean;
   sourceAccess?: LocalFileExportAccess | null;
-} = {}) =>
-  renderHook(
-    ({ sourceRevision }: { sourceRevision: number }) =>
+} = {}) => {
+  const [sourceRevision, setSourceRevision] = createSignal(0);
+  const hook = renderHook(
+    () =>
       useExportActions({
         visibleRecords: validRecords,
         resolveRecords: getFullRecords,
         sourceAccess,
         format: "json",
         isCopyBlocked,
-        sourceRevision,
+        get sourceRevision() {
+          return sourceRevision();
+        },
       }),
-    { wrapper, initialProps: { sourceRevision: 0 } },
+    { wrapper: I18nProvider },
   );
+  return {
+    ...hook,
+    setSourceRevision: (next: number) => {
+      setSourceRevision(next);
+      flush();
+    },
+  };
+};
 
 describe("useExportActions", () => {
   it("blocks copy when record resolution leaves a preview", async () => {
@@ -67,11 +77,9 @@ describe("useExportActions", () => {
     const writeText = vi.fn();
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const { result } = renderActions({ getFullRecords: vi.fn(async () => [preview]) });
-    await act(async () => {
-      await result.current.onCopyJsonl();
-      await result.current.onCopyFormattedJson();
-      await result.current.onCopyRecord(preview);
-    });
+    await result.onCopyJsonl();
+    await result.onCopyFormattedJson();
+    await result.onCopyRecord(preview);
     expect(writeText).not.toHaveBeenCalled();
     expect(toastMocks.error).toHaveBeenCalledTimes(3);
     expect(toastMocks.error).toHaveBeenCalledWith("Copy failed");
@@ -84,9 +92,7 @@ describe("useExportActions", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const { result } = renderActions({ getFullRecords: vi.fn(async () => full) });
-    await act(async () => {
-      await result.current.onCopyRecordError(preview);
-    });
+    await result.onCopyRecordError(preview);
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining(line));
   });
 
@@ -95,31 +101,33 @@ describe("useExportActions", () => {
     const writeText = vi.fn();
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const { result } = renderActions();
-    await act(async () => {
-      await result.current.onCopyRecord(preview);
-      await result.current.onCopyRecordError(preview);
-      await result.current.onCopyRawLine(preview);
-    });
+    await result.onCopyRecord(preview);
+    await result.onCopyRecordError(preview);
+    await result.onCopyRawLine(preview);
     expect(writeText).not.toHaveBeenCalled();
   });
 
   it("keeps action references stable while inputs are unchanged", () => {
-    const { result, rerender } = renderActions();
-    const actions = result.current;
+    const { result, setSourceRevision } = renderActions();
+    const actions = { ...result };
 
-    rerender({ sourceRevision: 0 });
+    setSourceRevision(0);
 
-    expect(result.current).toBe(actions);
+    expect(result.onCopyJsonl).toBe(actions.onCopyJsonl);
+    expect(result.onCopyFormattedJson).toBe(actions.onCopyFormattedJson);
+    expect(result.onExportJsonl).toBe(actions.onExportJsonl);
+    expect(result.onExportFormattedJson).toBe(actions.onExportFormattedJson);
+    expect(result.onCopyRecord).toBe(actions.onCopyRecord);
+    expect(result.onCopyRawLine).toBe(actions.onCopyRawLine);
+    expect(result.onCopyRecordError).toBe(actions.onCopyRecordError);
   });
 
   it("blocks both bulk copy formats before resolving records", async () => {
     const getFullRecords = vi.fn(async (records: (typeof validRecord)[]) => records);
     const { result } = renderActions({ getFullRecords, isCopyBlocked: true });
 
-    await act(async () => {
-      await result.current.onCopyJsonl();
-      await result.current.onCopyFormattedJson();
-    });
+    await result.onCopyJsonl();
+    await result.onCopyFormattedJson();
 
     expect(getFullRecords).not.toHaveBeenCalled();
     expect(toastMocks.warning).toHaveBeenCalledTimes(2);
@@ -136,10 +144,8 @@ describe("useExportActions", () => {
     });
     const { result } = renderActions({ getFullRecords });
 
-    await act(async () => {
-      await result.current.onCopyJsonl();
-      await result.current.onCopyFormattedJson();
-    });
+    await result.onCopyJsonl();
+    await result.onCopyFormattedJson();
 
     expect(toastMocks.error).toHaveBeenNthCalledWith(1, "Failed to read file");
     expect(toastMocks.error).toHaveBeenNthCalledWith(2, "Failed to read file");
@@ -154,9 +160,7 @@ describe("useExportActions", () => {
     });
     const { result } = renderActions();
 
-    await act(async () => {
-      await result.current.onCopyFormattedJson();
-    });
+    await result.onCopyFormattedJson();
 
     expect(writeText).toHaveBeenCalledWith(JSON.stringify({ ok: true }, null, 2));
     expect(toastMocks.error).toHaveBeenCalledWith("Copy failed");
@@ -170,9 +174,7 @@ describe("useExportActions", () => {
     });
     const { result } = renderActions({ getFullRecords: vi.fn(async () => []) });
 
-    await act(async () => {
-      await result.current.onCopyRecord(validRecord);
-    });
+    await result.onCopyRecord(validRecord);
 
     expect(writeText).toHaveBeenCalledWith(JSON.stringify({ ok: true }, null, 2));
   });
@@ -185,9 +187,7 @@ describe("useExportActions", () => {
     });
     const { result } = renderActions();
 
-    await act(async () => {
-      await result.current.onCopyRecordError(failedRecord);
-    });
+    await result.onCopyRecordError(failedRecord);
 
     expect(writeText.mock.calls[0]?.[0]).toContain("Line 1, column 2");
     expect(writeText.mock.calls[0]?.[0]).toContain("Raw line:");
@@ -201,9 +201,7 @@ describe("useExportActions", () => {
     });
     const { result } = renderActions();
 
-    await act(async () => {
-      await result.current.onCopyRawLine(failedRecord);
-    });
+    await result.onCopyRawLine(failedRecord);
 
     expect(writeText).toHaveBeenCalledWith("{bad}");
   });
@@ -218,15 +216,11 @@ describe("useExportActions", () => {
     const sourceAccess: LocalFileExportAccess = { readRecordText, streamRecords: vi.fn() };
     const { result } = renderActions({ sourceAccess });
 
-    await act(async () => {
-      await result.current.onCopyRawLine(validRecord);
-    });
+    await result.onCopyRawLine(validRecord);
     expect(writeText).toHaveBeenCalledWith('{"raw":true}');
 
     readRecordText.mockRejectedValue(new Error("record read failed"));
-    await act(async () => {
-      await result.current.onCopyRawLine(validRecord);
-    });
+    await result.onCopyRawLine(validRecord);
     expect(toastMocks.error).toHaveBeenLastCalledWith("Failed to read file");
     expect(writeText).toHaveBeenCalledTimes(1);
   });
@@ -248,16 +242,11 @@ describe("useExportActions", () => {
     );
     const { result } = renderActions({ getFullRecords });
 
-    // Started outside `act` so the faster copy below can overtake it.
-    const bulkCopy = result.current.onCopyJsonl();
+    const bulkCopy = result.onCopyJsonl();
     await vi.waitFor(() => expect(getFullRecords).toHaveBeenCalled());
-    await act(async () => {
-      await result.current.onCopyRecordError(failedRecord);
-    });
-    await act(async () => {
-      resolveSlow(validRecords);
-      await bulkCopy;
-    });
+    await result.onCopyRecordError(failedRecord);
+    resolveSlow(validRecords);
+    await bulkCopy;
 
     expect(slowSignal?.aborted).toBe(true);
     expect(writeText).toHaveBeenCalledTimes(1);
@@ -277,15 +266,13 @@ describe("useExportActions", () => {
           resolvePending = resolve;
         }),
     );
-    const { result, rerender } = renderActions({ getFullRecords });
+    const { result, setSourceRevision } = renderActions({ getFullRecords });
 
-    const copy = result.current.onCopyJsonl();
+    const copy = result.onCopyJsonl();
     await vi.waitFor(() => expect(getFullRecords).toHaveBeenCalled());
-    rerender({ sourceRevision: 1 });
-    await act(async () => {
-      resolvePending(validRecords);
-      await copy;
-    });
+    setSourceRevision(1);
+    resolvePending(validRecords);
+    await copy;
 
     expect(writeText).not.toHaveBeenCalled();
     expect(toastMocks.error).not.toHaveBeenCalled();
@@ -300,14 +287,12 @@ describe("useExportActions", () => {
           signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
         }),
     );
-    const { result, rerender } = renderActions({ getFullRecords });
+    const { result, setSourceRevision } = renderActions({ getFullRecords });
 
-    const copy = result.current.onCopyJsonl();
+    const copy = result.onCopyJsonl();
     await vi.waitFor(() => expect(getFullRecords).toHaveBeenCalled());
-    rerender({ sourceRevision: 1 });
-    await act(async () => {
-      await copy;
-    });
+    setSourceRevision(1);
+    await copy;
 
     expect(copySignal?.aborted).toBe(true);
     expect(toastMocks.error).not.toHaveBeenCalled();
@@ -323,13 +308,11 @@ describe("useExportActions", () => {
         }),
     );
     const sourceAccess: LocalFileExportAccess = { readRecordText, streamRecords: vi.fn() };
-    const { result, rerender } = renderActions({ sourceAccess });
+    const { result, setSourceRevision } = renderActions({ sourceAccess });
 
-    const copy = result.current.onCopyRawLine(validRecord);
-    rerender({ sourceRevision: 1 });
-    await act(async () => {
-      await copy;
-    });
+    const copy = result.onCopyRawLine(validRecord);
+    setSourceRevision(1);
+    await copy;
 
     expect(copySignal?.aborted).toBe(true);
     expect(toastMocks.error).not.toHaveBeenCalled();
@@ -339,9 +322,7 @@ describe("useExportActions", () => {
 it("passes the source budget to hydration and reports oversized reads as blocked copies", async () => {
   const getFullRecords = vi.fn().mockRejectedValue(new SourceReadLimitError());
   const { result } = renderActions({ getFullRecords });
-  await act(async () => {
-    await result.current.onCopyJsonl();
-  });
+  await result.onCopyJsonl();
   expect(getFullRecords).toHaveBeenCalledWith(
     validRecords,
     expect.any(AbortSignal),

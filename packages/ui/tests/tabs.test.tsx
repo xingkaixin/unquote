@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import { Tabs, TabsList, TabsTrigger } from "../src/components/tabs";
 
@@ -6,14 +6,14 @@ afterEach(cleanup);
 
 describe("TabsTrigger", () => {
   it("paints the active tab with the solid accent fill", () => {
-    render(
+    render(() => (
       <Tabs value="json">
         <TabsList>
           <TabsTrigger value="agent">AGENT</TabsTrigger>
           <TabsTrigger value="json">JSONL</TabsTrigger>
         </TabsList>
-      </Tabs>,
-    );
+      </Tabs>
+    ));
 
     const active = screen.getByRole("tab", { name: "JSONL" });
     const inactive = screen.getByRole("tab", { name: "AGENT" });

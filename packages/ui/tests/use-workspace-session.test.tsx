@@ -1,33 +1,36 @@
-import { act, renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@solidjs/testing-library";
 import { parseInput } from "@unquote/core";
-import { describe, expect, it } from "vitest";
+import { createSignal, flush } from "solid-js";
+import { afterEach, describe, expect, it } from "vitest";
 import { useWorkspaceSession } from "../src/hooks/use-workspace-session";
 
 describe("useWorkspaceSession", () => {
+  afterEach(() => cleanup());
+
   it("keeps a trajectory selection while opening an endpoint Record", () => {
-    const { result, rerender } = renderHook(
-      ({ sourceRevision }) => useWorkspaceSession(sourceRevision),
-      { initialProps: { sourceRevision: 0 } },
-    );
+    const [sourceRevision, setSourceRevision] = createSignal(0);
+    const { result } = renderHook(() => useWorkspaceSession(sourceRevision));
     const selection = {
       kind: "trajectory",
       id: "tool-call:evidence-0",
       recordId: "record-call",
     } as const;
-    const openAgentRecordFromRevisionZero = result.current.openAgentRecord;
+    const openAgentRecordFromRevisionZero = result.openAgentRecord;
 
-    act(() => openAgentRecordFromRevisionZero(selection, "record-completion"));
+    openAgentRecordFromRevisionZero(selection, "record-completion");
+    flush();
 
-    expect(result.current.state.selection.activeRecordId).toBe("record-completion");
-    expect(result.current.state.selection.scrollIntent).toEqual({
+    expect(result.state.selection.activeRecordId).toBe("record-completion");
+    expect(result.state.selection.scrollIntent).toEqual({
       kind: "record",
       recordId: "record-completion",
     });
-    expect(result.current.state.selection.detailSelection).toBe(selection);
+    expect(result.state.selection.detailSelection).toBe(selection);
 
-    rerender({ sourceRevision: 1 });
+    setSourceRevision(1);
+    flush();
 
-    expect(result.current.state).toMatchObject({
+    expect(result.state).toMatchObject({
       sourceRevision: 1,
       selection: {
         activeRecordId: null,
@@ -36,27 +39,24 @@ describe("useWorkspaceSession", () => {
       },
     });
 
-    act(() => openAgentRecordFromRevisionZero(selection, "record-result"));
+    openAgentRecordFromRevisionZero(selection, "record-result");
+    flush();
 
-    expect(result.current.state.selection.activeRecordId).toBeNull();
-    expect(result.current.state.selection.detailSelection).toBeNull();
-    expect(result.current.state.selection.scrollIntent).toBeNull();
+    expect(result.state.selection.activeRecordId).toBeNull();
+    expect(result.state.selection.detailSelection).toBeNull();
+    expect(result.state.selection.scrollIntent).toBeNull();
   });
 
   it("invalidates selection and expansion when the Source Revision changes", () => {
-    const { result, rerender } = renderHook(
-      ({ sourceRevision }) => useWorkspaceSession(sourceRevision),
-      { initialProps: { sourceRevision: 0 } },
-    );
+    const [sourceRevision, setSourceRevision] = createSignal(0);
+    const { result } = renderHook(() => useWorkspaceSession(sourceRevision));
 
-    act(() => {
-      result.current.selectPath(
-        { recordId: "record-2", pathText: "$.payload.nested", rawKey: "nested" },
-        ["$.payload"],
-      );
-    });
+    result.selectPath({ recordId: "record-2", pathText: "$.payload.nested", rawKey: "nested" }, [
+      "$.payload",
+    ]);
+    flush();
 
-    expect(result.current.state).toMatchObject({
+    expect(result.state).toMatchObject({
       selection: {
         activeRecordId: "record-2",
         selectedPath: {
@@ -71,11 +71,12 @@ describe("useWorkspaceSession", () => {
         },
       },
     });
-    expect(result.current.state.expandedPaths.get("record-2")).toEqual(new Set(["$.payload"]));
+    expect(result.state.expandedPaths.get("record-2")).toEqual(new Set(["$.payload"]));
 
-    rerender({ sourceRevision: 1 });
+    setSourceRevision(1);
+    flush();
 
-    expect(result.current.state).toMatchObject({
+    expect(result.state).toMatchObject({
       sourceRevision: 1,
       selection: {
         activeRecordId: null,
@@ -83,73 +84,67 @@ describe("useWorkspaceSession", () => {
         scrollIntent: null,
       },
     });
-    expect(result.current.state.expandedPaths).toEqual(new Map());
+    expect(result.state.expandedPaths).toEqual(new Map());
   });
 
   it("ignores navigation from an obsolete Source Revision", () => {
-    const { result, rerender } = renderHook(
-      ({ sourceRevision }) => useWorkspaceSession(sourceRevision),
-      { initialProps: { sourceRevision: 0 } },
-    );
+    const [sourceRevision, setSourceRevision] = createSignal(0);
+    const { result } = renderHook(() => useWorkspaceSession(sourceRevision));
 
-    act(() => {
-      result.current.navigate({
-        sourceRevision: 0,
-        kind: "search",
-        recordId: "record-1",
-        pathText: "$.value",
-      });
+    result.navigate({
+      sourceRevision: 0,
+      kind: "search",
+      recordId: "record-1",
+      pathText: "$.value",
     });
-    expect(result.current.state.selection.scrollIntent).toMatchObject({
+    flush();
+    expect(result.state.selection.scrollIntent).toMatchObject({
       recordId: "record-1",
       pathText: "$.value",
     });
 
-    const navigateFromRevisionZero = result.current.navigate;
-    rerender({ sourceRevision: 1 });
-    act(() => {
-      result.current.navigate({
-        sourceRevision: 0,
-        kind: "search",
-        recordId: "record-2",
-        pathText: "$.stale",
-      });
-      navigateFromRevisionZero({
-        sourceRevision: 0,
-        kind: "search",
-        recordId: "record-3",
-        pathText: "$.alsoStale",
-      });
+    const navigateFromRevisionZero = result.navigate;
+    setSourceRevision(1);
+    flush();
+    result.navigate({
+      sourceRevision: 0,
+      kind: "search",
+      recordId: "record-2",
+      pathText: "$.stale",
     });
-
-    expect(result.current.state.selection.scrollIntent).toBeNull();
-
-    act(() => {
-      result.current.navigate({
-        sourceRevision: 1,
-        kind: "search",
-        recordId: "record-4",
-        pathText: "$.current",
-      });
+    navigateFromRevisionZero({
+      sourceRevision: 0,
+      kind: "search",
+      recordId: "record-3",
+      pathText: "$.alsoStale",
     });
-    expect(result.current.state.selection.scrollIntent).toMatchObject({
+    flush();
+
+    expect(result.state.selection.scrollIntent).toBeNull();
+
+    result.navigate({
+      sourceRevision: 1,
+      kind: "search",
+      recordId: "record-4",
+      pathText: "$.current",
+    });
+    flush();
+    expect(result.state.selection.scrollIntent).toMatchObject({
       recordId: "record-4",
       pathText: "$.current",
     });
   });
 
   it("seeds sample expansions for the revision returned by the source publisher", () => {
-    const { result, rerender } = renderHook(
-      ({ sourceRevision }) => useWorkspaceSession(sourceRevision),
-      { initialProps: { sourceRevision: 0 } },
-    );
+    const [sourceRevision, setSourceRevision] = createSignal(0);
+    const { result } = renderHook(() => useWorkspaceSession(sourceRevision));
 
-    act(() => {
-      result.current.setSampleExpansions(2, [{ recordId: "record-1", paths: ["$.payload"] }]);
-    });
-    rerender({ sourceRevision: 2 });
+    result.setSampleExpansions(2, [{ recordId: "record-1", paths: ["$.payload"] }]);
+    flush();
+    setSourceRevision(2);
+    flush();
 
-    expect(result.current.state.expandedPaths.get("record-1")).toEqual(new Set(["$.payload"]));
+    expect(result.state.expandedPaths.get("record-1")).toEqual(new Set(["$.payload"]));
   });
 
   it("expands every level of nested stringified JSON in one pass", () => {
@@ -160,11 +155,12 @@ describe("useWorkspaceSession", () => {
     const records = parseInput(JSON.stringify({ payload: middle }), {
       forcedFormat: "jsonl",
     }).records;
-    const { result } = renderHook(() => useWorkspaceSession(0));
+    const { result } = renderHook(() => useWorkspaceSession(() => 0));
 
-    act(() => result.current.expandAll(records));
+    result.expandAll(records);
+    flush();
 
-    expect([...result.current.state.expandedPaths.get(records[0]!.id)!].sort()).toEqual([
+    expect([...result.state.expandedPaths.get(records[0]!.id)!].sort()).toEqual([
       "$.payload",
       "$.payload.inner",
     ]);
@@ -174,13 +170,13 @@ describe("useWorkspaceSession", () => {
     const records = parseInput(JSON.stringify({ payload: JSON.stringify({ a: 1 }) }), {
       forcedFormat: "jsonl",
     }).records;
-    const { result } = renderHook(() => useWorkspaceSession(0));
-    act(() =>
-      result.current.setSampleExpansions(0, [{ recordId: records[0]!.id, paths: ["$.gone"] }]),
-    );
+    const { result } = renderHook(() => useWorkspaceSession(() => 0));
+    result.setSampleExpansions(0, [{ recordId: records[0]!.id, paths: ["$.gone"] }]);
+    flush();
 
-    act(() => result.current.expandAll(records));
+    result.expandAll(records);
+    flush();
 
-    expect([...result.current.state.expandedPaths.get(records[0]!.id)!]).toEqual(["$.payload"]);
+    expect([...result.state.expandedPaths.get(records[0]!.id)!]).toEqual(["$.payload"]);
   });
 });
