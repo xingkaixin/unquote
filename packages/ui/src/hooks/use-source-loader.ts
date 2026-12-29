@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createSignal, onSettled, untrack } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import { reportDiagnostic } from "../lib/diagnostics";
 import { readFileHead, readFileText } from "../lib/local-file-reader";
@@ -43,58 +43,53 @@ interface SourceLoaderState {
 }
 
 interface UseSourceLoaderParams {
-  initialInput: string;
-  initialMode?: SourceMode | undefined;
-  onToastRequired?: (() => Promise<void>) | undefined;
+  readonly initialInput: string;
+  readonly initialMode?: SourceMode | undefined;
+  readonly onToastRequired?: (() => Promise<void>) | undefined;
 }
 
-export const useSourceLoader = ({
-  initialInput,
-  initialMode = "auto",
-  onToastRequired,
-}: UseSourceLoaderParams) => {
+export const useSourceLoader = (params: UseSourceLoaderParams) => {
   const { t } = useTranslation();
-  const [state, setState] = useState<SourceLoaderState>(() => ({
-    source: createTextSourceRevision(0, initialInput, initialMode),
+  const [state, setState] = createSignal<SourceLoaderState>({
+    source: createTextSourceRevision(
+      0,
+      untrack(() => params.initialInput),
+      untrack(() => params.initialMode) ?? "auto",
+    ),
     operation: { kind: "idle" },
-  }));
-  const sourceRevisionRef = useRef<SourceRevision>(state.source.sourceRevision);
-  const fileImportIdRef = useRef(0);
-  const publishedAccessRef = useRef<LocalFileAccess | null>(null);
-  const mountedRef = useRef(false);
+  });
+  let sourceRevision: SourceRevision = 0;
+  let fileImportId = 0;
+  let publishedAccess: LocalFileAccess | null = null;
+  let mounted = true;
   // The request id keeps a stale result from being committed; this stops the
   // work that produced it. A superseded read has no value, so it should not
   // keep decoding a large file in the background.
-  const activeReadRef = useRef<AbortController | null>(null);
+  let activeRead: AbortController | null = null;
   const abortActiveRead = () => {
-    activeReadRef.current?.abort();
-    activeReadRef.current = null;
+    activeRead?.abort();
+    activeRead = null;
   };
 
-  useEffect(() => {
-    mountedRef.current = true;
+  onSettled(() => {
+    mounted = true;
     return () => {
       abortActiveRead();
-      mountedRef.current = false;
-      // React StrictMode immediately remounts this effect during its development check.
-      queueMicrotask(() => {
-        if (!mountedRef.current) {
-          publishedAccessRef.current?.dispose();
-          publishedAccessRef.current = null;
-        }
-      });
+      mounted = false;
+      publishedAccess?.dispose();
+      publishedAccess = null;
     };
-  }, []);
+  });
 
   const nextSourceRevision = () => {
-    sourceRevisionRef.current += 1;
-    return sourceRevisionRef.current;
+    sourceRevision += 1;
+    return sourceRevision;
   };
 
   const publishSource = (source: PublishedSourceRevision) => {
     const nextAccess = source.kind === "local-file" ? source.access : null;
-    const previousAccess = publishedAccessRef.current;
-    publishedAccessRef.current = nextAccess;
+    const previousAccess = publishedAccess;
+    publishedAccess = nextAccess;
     if (previousAccess && previousAccess !== nextAccess) {
       previousAccess.dispose();
     }
@@ -102,15 +97,15 @@ export const useSourceLoader = ({
     return source.sourceRevision;
   };
 
-  const onSourceChange = (value: string, sourceMode: SourceMode = state.source.mode) => {
-    fileImportIdRef.current += 1;
+  const onSourceChange = (value: string, sourceMode: SourceMode = state().source.mode) => {
+    fileImportId += 1;
     abortActiveRead();
     return publishSource(createTextSourceRevision(nextSourceRevision(), value, sourceMode));
   };
 
-  const onFileDrop = async (file: File, sourceMode: SourceMode = state.source.mode) => {
-    const requestId = fileImportIdRef.current + 1;
-    fileImportIdRef.current = requestId;
+  const onFileDrop = async (file: File, sourceMode: SourceMode = state().source.mode) => {
+    const requestId = fileImportId + 1;
+    fileImportId = requestId;
     abortActiveRead();
 
     const isLargeFile = file.size > largeSourceStreamBytes;
@@ -122,18 +117,18 @@ export const useSourceLoader = ({
     const publishStreamingFile = async (mode: "auto" | "jsonl") => {
       const { createLocalFileAccess } = await (localFileSourcePromise ??
         import("../lib/local-file-source"));
-      if (fileImportIdRef.current !== requestId) {
+      if (fileImportId !== requestId) {
         return;
       }
-      activeReadRef.current = null;
+      activeRead = null;
       publishSource(
         createStreamingFileSourceRevision(nextSourceRevision(), createLocalFileAccess(file), mode),
       );
     };
 
     const controller = new AbortController();
-    activeReadRef.current = controller;
-    const isCancelled = () => fileImportIdRef.current !== requestId || controller.signal.aborted;
+    activeRead = controller;
+    const isCancelled = () => fileImportId !== requestId || controller.signal.aborted;
     setState((current) => ({
       source: current.source,
       operation: { kind: "reading", requestId, file, progress: 0 },
@@ -142,9 +137,9 @@ export const useSourceLoader = ({
     const showFileErrorToast = async (
       messageKey: "input.fileTooLargeForMemory" | "input.readFailed",
     ) => {
-      await onToastRequired?.();
-      const { toast } = await import("sonner");
-      if (!mountedRef.current || fileImportIdRef.current !== requestId) {
+      await params.onToastRequired?.();
+      const { toast } = await import("solid-sonner");
+      if (!mounted || fileImportId !== requestId) {
         return;
       }
       toast.error(t(messageKey));
@@ -186,7 +181,7 @@ export const useSourceLoader = ({
       }
 
       if (file.size > maxInMemorySourceBytes) {
-        activeReadRef.current = null;
+        activeRead = null;
         setState((current) =>
           current.operation.kind === "reading" && current.operation.requestId === requestId
             ? { source: current.source, operation: { kind: "idle" } }
@@ -199,7 +194,7 @@ export const useSourceLoader = ({
       text = await readFileText(
         file,
         (nextProgress) => {
-          if (fileImportIdRef.current === requestId) {
+          if (fileImportId === requestId) {
             setState((current) =>
               current.operation.kind === "reading" && current.operation.requestId === requestId
                 ? {
@@ -231,21 +226,25 @@ export const useSourceLoader = ({
     if (isCancelled()) {
       return;
     }
-    activeReadRef.current = null;
+    activeRead = null;
 
     publishSource(createImportedFileSourceRevision(nextSourceRevision(), file, text, sourceMode));
   };
 
   return {
-    source: state.source,
-    operation:
-      state.operation.kind === "reading"
+    get source() {
+      return state().source;
+    },
+    get operation() {
+      const current = state().operation;
+      return current.kind === "reading"
         ? {
-            kind: state.operation.kind,
-            file: state.operation.file,
-            progress: state.operation.progress,
+            kind: current.kind,
+            file: current.file,
+            progress: current.progress,
           }
-        : state.operation,
+        : current;
+    },
     onSourceChange,
     onFileDrop,
   };

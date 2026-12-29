@@ -1,7 +1,7 @@
 import type { ParseResult } from "@unquote/core";
 import { isParsed, parseInput } from "@unquote/core";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { StrictMode, useMemo } from "react";
+import { cleanup, render, screen } from "@solidjs/testing-library";
+import { createMemo, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useParser } from "../src/hooks/use-parser";
 import { I18nProvider } from "../src/i18n/context";
@@ -18,7 +18,7 @@ const toastMocks = vi.hoisted(() => ({
 }));
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- Observe user notifications and export promises without coupling hook tests to toast rendering.
-vi.mock("sonner", () => ({ toast: toastMocks }));
+vi.mock("solid-sonner", () => ({ toast: toastMocks }));
 
 const resultFromRecords = (records: ParseResult["records"]): ParseResult => ({
   format: "jsonl",
@@ -187,47 +187,67 @@ class MockWorker extends MockWorkerEvents {
 
 interface ProbeProps {
   input: string;
-  forcedFormat?: "json" | "jsonl";
-  sourceFile?: File;
-  revision?: number;
+  forcedFormat?: "json" | "jsonl" | undefined;
+  sourceFile?: File | undefined;
+  revision?: number | undefined;
   onAgentSessionDetected?: (() => void) | undefined;
 }
 
-const ParserProbe = ({
-  input,
-  forcedFormat,
-  sourceFile,
-  revision = 0,
-  onAgentSessionDetected,
-}: ProbeProps) => {
-  const source = useMemo(
-    () =>
-      sourceFile
-        ? createStreamingFileSourceRevision(revision, createLocalFileAccess(sourceFile), "jsonl")
-        : createTextSourceRevision(revision, input, forcedFormat ?? "auto"),
-    [forcedFormat, input, revision, sourceFile],
+const ParserProbe = (props: ProbeProps) => {
+  const source = createMemo(() =>
+    props.sourceFile
+      ? createStreamingFileSourceRevision(
+          props.revision ?? 0,
+          createLocalFileAccess(props.sourceFile),
+          "jsonl",
+        )
+      : createTextSourceRevision(props.revision ?? 0, props.input, props.forcedFormat ?? "auto"),
   );
-  const { result, progress, agentSession } = useParser({ source, onAgentSessionDetected });
+  const parser = useParser({
+    get source() {
+      return source();
+    },
+    get onAgentSessionDetected() {
+      return props.onAgentSessionDetected;
+    },
+  });
   return (
     <div>
-      <div data-testid="records">{result.records.map((record) => record.summary).join(",")}</div>
-      <div data-testid="stats">{result.stats.total}</div>
-      <div data-testid="progress">{progress.done ? "done" : "pending"}</div>
-      <div data-testid="format">{result.format}</div>
-      <div data-testid="agent-session">{agentSession ? "present" : "absent"}</div>
+      <div data-testid="records">
+        {parser.result.records.map((record) => record.summary).join(",")}
+      </div>
+      <div data-testid="stats">{parser.result.stats.total}</div>
+      <div data-testid="progress">{parser.progress.done ? "done" : "pending"}</div>
+      <div data-testid="format">{parser.result.format}</div>
+      <div data-testid="agent-session">{parser.agentSession ? "present" : "absent"}</div>
     </div>
   );
 };
 
-const Probe = (props: ProbeProps) => (
-  <I18nProvider>
-    <ParserProbe {...props} />
-  </I18nProvider>
-);
+const renderProbe = (initialProps: ProbeProps) => {
+  const [props, setProps] = createSignal(initialProps);
+  const rendered = render(() => (
+    <I18nProvider>
+      <ParserProbe
+        input={props().input}
+        forcedFormat={props().forcedFormat}
+        sourceFile={props().sourceFile}
+        revision={props().revision}
+        onAgentSessionDetected={props().onAgentSessionDetected}
+      />
+    </I18nProvider>
+  ));
+  flush();
+  const rerender = (nextProps: ProbeProps) => {
+    setProps(nextProps);
+    flush();
+  };
+  return { ...rendered, rerender };
+};
 
 const renderAfterMount = (props: ProbeProps) => {
-  const rendered = render(<Probe input="" />);
-  rendered.rerender(<Probe {...props} />);
+  const rendered = renderProbe({ input: "" });
+  rendered.rerender(props);
   return rendered;
 };
 
@@ -257,14 +277,14 @@ describe("useParser", () => {
       forcedFormat: "json",
       onAgentSessionDetected,
     });
-    await act(() => vi.advanceTimersByTimeAsync(1));
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
 
-    act(() => {
-      MockWorker.instances[0]!.respond({
-        type: "agent-session-detected",
-        requestId: 1,
-      });
+    MockWorker.instances[0]!.respond({
+      type: "agent-session-detected",
+      requestId: 1,
     });
+    flush();
 
     expect(onAgentSessionDetected).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("progress")).toHaveTextContent("pending");
@@ -272,39 +292,40 @@ describe("useParser", () => {
 
   it("terminates a busy worker and publishes only the replacement source", async () => {
     const { rerender } = renderAfterMount({ input: "stalled", forcedFormat: "json" });
-    await act(() => vi.advanceTimersByTimeAsync(1));
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
     const staleWorker = MockWorker.instances[0]!;
     staleWorker.preserveListenersOnTerminate = true;
 
-    rerender(<Probe input="stalled" forcedFormat="json" revision={1} />);
+    rerender({ input: "stalled", forcedFormat: "json", revision: 1 });
 
     expect(staleWorker.terminateCalls).toBe(1);
     expect(MockWorker.instances).toHaveLength(2);
 
-    await act(() => vi.advanceTimersByTimeAsync(1));
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
     const activeWorker = MockWorker.instances[1]!;
-    act(() => {
-      activeWorker.respond({
-        type: "complete-result",
-        requestId: 2,
-        result: resultFromRecords([failedRecord(1, "replacement")]),
-        agentSession: null,
-        progress: {
-          elapsedMs: 10,
-          done: true,
-        },
-      });
-      staleWorker.respond({
-        type: "complete-result",
-        requestId: 1,
-        result: resultFromRecords([failedRecord(1, "old")]),
-        agentSession: null,
-        progress: {
-          elapsedMs: 10,
-          done: true,
-        },
-      });
+    activeWorker.respond({
+      type: "complete-result",
+      requestId: 2,
+      result: resultFromRecords([failedRecord(1, "replacement")]),
+      agentSession: null,
+      progress: {
+        elapsedMs: 10,
+        done: true,
+      },
     });
+    staleWorker.respond({
+      type: "complete-result",
+      requestId: 1,
+      result: resultFromRecords([failedRecord(1, "old")]),
+      agentSession: null,
+      progress: {
+        elapsedMs: 10,
+        done: true,
+      },
+    });
+    flush();
 
     expect(screen.getByTestId("stats")).toHaveTextContent("1");
     expect(screen.getByTestId("records")).toHaveTextContent("replacement");
@@ -321,14 +342,16 @@ describe("useParser", () => {
 
   it("keeps an idle worker when a replacement is removed before debounce dispatch", async () => {
     const { rerender } = renderAfterMount({ input: "second", forcedFormat: "json" });
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
     const worker = MockWorker.instances[0]!;
 
-    rerender(<Probe input="stalled" forcedFormat="json" />);
-    rerender(<Probe input="second" forcedFormat="json" />);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    rerender({ input: "stalled", forcedFormat: "json" });
+    rerender({ input: "second", forcedFormat: "json" });
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     expect(MockWorker.instances).toHaveLength(1);
     expect(worker.terminateCalls).toBe(0);
@@ -340,9 +363,10 @@ describe("useParser", () => {
   });
 
   it("finishes when worker file reading fails", async () => {
-    render(<Probe input="" sourceFile={new File(["x"], "broken.jsonl")} />);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    renderProbe({ input: "", sourceFile: new File(["x"], "broken.jsonl") });
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     expect(screen.getByTestId("progress")).toHaveTextContent("done");
     expect(toastMocks.error).toHaveBeenCalledTimes(1);
@@ -350,11 +374,13 @@ describe("useParser", () => {
   });
 
   it("ignores a stale worker file error", async () => {
-    const { rerender } = render(<Probe input="" sourceFile={new File(["old"], "old.jsonl")} />);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    rerender(<Probe input="" sourceFile={new File(["new"], "new.jsonl")} />);
-    await act(() => vi.advanceTimersByTimeAsync(21));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    const { rerender } = renderProbe({ input: "", sourceFile: new File(["old"], "old.jsonl") });
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
+    rerender({ input: "", sourceFile: new File(["new"], "new.jsonl") });
+    await vi.advanceTimersByTimeAsync(21);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     expect(screen.getByTestId("progress")).toHaveTextContent("done");
     expect(toastMocks.error).toHaveBeenCalledTimes(1);
@@ -363,7 +389,7 @@ describe("useParser", () => {
   it("parses text on the main thread when Worker is unavailable", () => {
     Reflect.deleteProperty(globalThis, "Worker");
 
-    render(<Probe input='{"value":1}' forcedFormat="json" />);
+    renderProbe({ input: '{"value":1}', forcedFormat: "json" });
 
     expect(screen.getByTestId("format")).toHaveTextContent("json");
     expect(screen.getByTestId("stats")).toHaveTextContent("1");
@@ -379,10 +405,11 @@ describe("useParser", () => {
     });
 
     const parse = vi.spyOn(JSON, "parse");
-    render(<Probe input={input} forcedFormat="jsonl" />);
+    renderProbe({ input, forcedFormat: "jsonl" });
     expect(screen.getByTestId("stats")).toHaveTextContent("0");
 
-    await act(() => vi.dynamicImportSettled());
+    await vi.dynamicImportSettled();
+    flush();
 
     expect(screen.getByTestId("agent-session")).toHaveTextContent("present");
     expect(screen.getByTestId("stats")).toHaveTextContent("1");
@@ -398,18 +425,15 @@ describe("useParser", () => {
     });
 
     const parse = vi.spyOn(JSON, "parse");
-    render(
-      <StrictMode>
-        <Probe input={input} forcedFormat="jsonl" />
-      </StrictMode>,
-    );
+    renderProbe({ input, forcedFormat: "jsonl" });
     expect(screen.getByTestId("stats")).toHaveTextContent("0");
     expect(screen.getByTestId("progress")).toHaveTextContent("pending");
     expect(parse.mock.calls.filter(([text]) => text === input)).toHaveLength(0);
     parse.mockRestore();
 
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     expect(
       MockWorker.instances.some((worker) =>
@@ -428,8 +452,9 @@ describe("useParser", () => {
       payload: { session_id: "failed-parsing" },
     });
 
-    render(<Probe input={input} forcedFormat="jsonl" />);
-    await act(() => vi.runAllTimersAsync());
+    renderProbe({ input, forcedFormat: "jsonl" });
+    await vi.runAllTimersAsync();
+    flush();
 
     expect(screen.getByTestId("stats")).toHaveTextContent("0");
     expect(screen.getByTestId("progress")).toHaveTextContent("done");
@@ -449,12 +474,15 @@ describe("useParser", () => {
       value: () => Promise.resolve('{"source":"new"}\n'),
     });
 
-    const { rerender } = render(<Probe input="" sourceFile={oldFile} />);
-    rerender(<Probe input="" sourceFile={newFile} />);
-    await act(() => vi.dynamicImportSettled());
+    const { rerender } = renderProbe({ input: "", sourceFile: oldFile });
+    rerender({ input: "", sourceFile: newFile });
+    await vi.dynamicImportSettled();
+    flush();
     expect(screen.getByTestId("records")).toHaveTextContent("source:new");
 
-    await act(async () => resolveOldFile?.('{"source":"old"}\n'));
+    resolveOldFile?.('{"source":"old"}\n');
+    await Promise.resolve();
+    flush();
     expect(screen.getByTestId("records")).toHaveTextContent("source:new");
     expect(screen.getByTestId("records")).not.toHaveTextContent("source:old");
     expect(screen.getByTestId("stats")).toHaveTextContent("1");
@@ -467,8 +495,9 @@ describe("useParser", () => {
       value: () => Promise.reject(new Error("read failed")),
     });
 
-    render(<Probe input="" sourceFile={file} />);
-    await act(async () => undefined);
+    renderProbe({ input: "", sourceFile: file });
+    await vi.advanceTimersByTimeAsync(0);
+    flush();
 
     expect(screen.getByTestId("progress")).toHaveTextContent("done");
     expect(toastMocks.error).toHaveBeenCalledTimes(1);
@@ -477,8 +506,9 @@ describe("useParser", () => {
 
   it("posts non-streaming JSON requests without an implicit format", async () => {
     const { rerender, unmount } = renderAfterMount({ input: '{"value":1}' });
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
     const worker = MockWorker.instances[0]!;
 
     expect(worker.messages).toContainEqual({
@@ -487,11 +517,12 @@ describe("useParser", () => {
       input: '{"value":1}',
     });
 
-    rerender(<Probe input='{"value":2}' forcedFormat="json" />);
+    rerender({ input: '{"value":2}', forcedFormat: "json" });
     expect(MockWorker.instances).toHaveLength(1);
     expect(worker.terminateCalls).toBe(0);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
     expect(worker.messages).toContainEqual({
       type: "parse",
       requestId: 2,
@@ -505,24 +536,26 @@ describe("useParser", () => {
 
   it("terminates a busy worker once on unmount and ignores later worker activity", async () => {
     const { unmount } = renderAfterMount({ input: "first", forcedFormat: "json" });
-    await act(() => vi.advanceTimersByTimeAsync(1));
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
     const worker = MockWorker.instances[0]!;
 
     unmount();
-    await act(() => vi.runOnlyPendingTimersAsync());
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     expect(worker.terminateCalls).toBe(1);
     expect(toastMocks.error).not.toHaveBeenCalled();
   });
 
-  it("terminates each StrictMode worker at most once without an error toast", async () => {
+  it("terminates a stalled file-read worker at most once on unmount without an error toast", async () => {
     MockWorker.holdFileReads = true;
-    const { unmount } = render(
-      <StrictMode>
-        <Probe input="" sourceFile={new File(["x"], "stalled.jsonl")} />
-      </StrictMode>,
-    );
-    await act(() => vi.advanceTimersByTimeAsync(1));
+    const { unmount } = renderProbe({
+      input: "",
+      sourceFile: new File(["x"], "stalled.jsonl"),
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
 
     const activeWorker = MockWorker.instances.find((worker) =>
       worker.messages.some((message) => message.type === "file-jsonl"),
@@ -551,7 +584,8 @@ describe("useParser", () => {
     MockWorker.postMessageFailsFrom = 1;
 
     renderAfterMount({ input: '{"value":1}', forcedFormat: "json" });
-    await act(() => vi.advanceTimersByTimeAsync(1));
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
 
     expect(screen.getByTestId("progress")).toHaveTextContent("done");
     expect(toastMocks.error).toHaveBeenCalledTimes(1);
@@ -563,10 +597,12 @@ describe("useParser", () => {
     ["an undeserializable message", (worker: MockWorker) => worker.failDeserialization()],
   ])("finishes a stalled parse after %s", async (_label, provokeFailure) => {
     renderAfterMount({ input: "stalled", forcedFormat: "json" });
-    await act(() => vi.advanceTimersByTimeAsync(1));
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
     expect(screen.getByTestId("progress")).toHaveTextContent("pending");
 
-    act(() => provokeFailure(MockWorker.instances[0]!));
+    provokeFailure(MockWorker.instances[0]!);
+    flush();
 
     expect(screen.getByTestId("progress")).toHaveTextContent("done");
     expect(toastMocks.error).toHaveBeenCalledTimes(1);
@@ -575,12 +611,15 @@ describe("useParser", () => {
 
   it("builds a fresh worker for the request after a worker failure", async () => {
     const { rerender } = renderAfterMount({ input: "stalled", forcedFormat: "json" });
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    act(() => MockWorker.instances[0]!.fail());
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
+    MockWorker.instances[0]!.fail();
+    flush();
 
-    rerender(<Probe input="second" forcedFormat="jsonl" />);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    rerender({ input: "second", forcedFormat: "jsonl" });
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     expect(MockWorker.instances).toHaveLength(2);
     expect(screen.getByTestId("records")).toHaveTextContent("new-1,new-2");
@@ -593,8 +632,9 @@ describe("useParser", () => {
   ])("finishes a streaming parse when %s", async (_label, failsFrom, expectedChunks) => {
     MockWorker.postMessageFailsFrom = failsFrom;
     renderAfterMount({ input: `${"x".repeat(256 * 1024)}\n{}`, forcedFormat: "jsonl" });
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     const worker = MockWorker.instances[0]!;
     expect(worker.messages.filter((message) => message.type === "stream-chunk")).toHaveLength(
@@ -608,8 +648,9 @@ describe("useParser", () => {
   it("streams large JSONL input in bounded chunks", async () => {
     const input = `${"x".repeat(256 * 1024)}\n{}`;
     renderAfterMount({ input, forcedFormat: "jsonl" });
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     const chunks = MockWorker.instances[0]?.messages.filter(
       (message) => message.type === "stream-chunk",
@@ -625,7 +666,7 @@ describe("useParser", () => {
     const input = `{"value":1,"pad":"${padding.slice(0, mainThreadWorkBudgetBytes - 32)}"}`;
     expect(input.length).toBeLessThanOrEqual(mainThreadWorkBudgetBytes);
 
-    render(<Probe input={input} forcedFormat="json" />);
+    renderProbe({ input, forcedFormat: "json" });
 
     expect(screen.getByTestId("stats")).toHaveTextContent("1");
     expect(screen.getByTestId("progress")).toHaveTextContent("done");
@@ -637,7 +678,7 @@ describe("useParser", () => {
     const parse = vi.spyOn(JSON, "parse");
     const input = `{"pad":"${"x".repeat(mainThreadWorkBudgetBytes)}"}`;
 
-    render(<Probe input={input} forcedFormat="json" />);
+    renderProbe({ input, forcedFormat: "json" });
 
     // The heavy synchronous parse is never entered.
     expect(parse).not.toHaveBeenCalled();
@@ -656,8 +697,9 @@ describe("useParser", () => {
     const text = vi.fn(() => Promise.resolve(""));
     Object.defineProperty(file, "text", { value: text });
 
-    render(<Probe input="" sourceFile={file} />);
-    await act(async () => undefined);
+    renderProbe({ input: "", sourceFile: file });
+    await Promise.resolve();
+    flush();
 
     expect(text).not.toHaveBeenCalled();
     expect(screen.getByTestId("progress")).toHaveTextContent("done");
@@ -669,9 +711,10 @@ describe("useParser", () => {
   it("still uses the worker for an oversized input", async () => {
     const input = `${"x".repeat(mainThreadWorkBudgetBytes + 1)}\n{}`;
 
-    render(<Probe input={input} forcedFormat="jsonl" />);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.runOnlyPendingTimersAsync());
+    renderProbe({ input, forcedFormat: "jsonl" });
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.runOnlyPendingTimersAsync();
+    flush();
 
     expect(MockWorker.instances).toHaveLength(1);
     expect(toastMocks.error).not.toHaveBeenCalled();

@@ -1,12 +1,13 @@
 import { parseInput, parsePreviewJsonlRecordLine } from "@unquote/core";
 import type { JsonlRecord } from "@unquote/core";
-import { act, cleanup, renderHook } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { cleanup, renderHook } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../src/i18n/context";
 import { createControlledStreamFile, createStreamFile } from "./helpers/stub-file";
 
 const toastMocks = vi.hoisted(() => ({
+  dismiss: vi.fn(),
   error: vi.fn(),
   promise: vi.fn((promise: Promise<unknown>) => promise),
   warning: vi.fn(),
@@ -17,7 +18,7 @@ const exportMocks = vi.hoisted(() => ({
 }));
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- Observe user notifications and export promises without coupling hook tests to toast rendering.
-vi.mock("sonner", () => ({ toast: toastMocks }));
+vi.mock("solid-sonner", () => ({ toast: toastMocks }));
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- Keep real serialization while capturing the browser download side effect.
 vi.mock("../src/lib/record-export", async () => ({
@@ -36,8 +37,6 @@ import {
   createJsonlPartsBuilder,
 } from "../src/lib/record-export";
 
-const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
-
 const previewRecords = (lines: string[]) =>
   lines.map((line, index) => parsePreviewJsonlRecordLine(line, index + 1));
 
@@ -47,6 +46,12 @@ const fullRecords = (lines: string[]) =>
 const downloadedText = () => {
   const parts = exportMocks.downloadBlob.mock.calls.at(-1)![0];
   return parts.join("");
+};
+
+const flushMicrotasks = async (ticks = 5) => {
+  for (let tick = 0; tick < ticks; tick += 1) {
+    await Promise.resolve();
+  }
 };
 
 const renderExport = ({
@@ -59,21 +64,31 @@ const renderExport = ({
   sourceAccess: LocalFileExportAccess | null;
   format?: "json" | "jsonl";
   resolveRecords?: (records: JsonlRecord[]) => Promise<JsonlRecord[]>;
-}) => ({
-  resolveRecords,
-  ...renderHook(
-    ({ sourceRevision }: { sourceRevision: number }) =>
+}) => {
+  const [sourceRevision, setSourceRevision] = createSignal(0);
+  const hook = renderHook(
+    () =>
       useExportActions({
         visibleRecords,
         resolveRecords,
         sourceAccess,
         format,
         isCopyBlocked: false,
-        sourceRevision,
+        get sourceRevision() {
+          return sourceRevision();
+        },
       }),
-    { wrapper, initialProps: { sourceRevision: 0 } },
-  ),
-});
+    { wrapper: I18nProvider },
+  );
+  return {
+    resolveRecords,
+    ...hook,
+    setSourceRevision: (next: number) => {
+      setSourceRevision(next);
+      flush();
+    },
+  };
+};
 
 const fixtureLines = [
   '{"id":1,"nested":"{\\"deep\\":true}"}',
@@ -98,11 +113,10 @@ describe("streaming export", () => {
       visibleRecords: previewRecords(["null", "true"]),
       sourceAccess: createLocalFileAccess(file),
     });
-    await act(async () => {
-      result.current.onExportJsonl();
-      const pending = toastMocks.promise.mock.calls.at(-1)![0];
-      await expect(pending).rejects.toThrow(TypeError);
-    });
+    result.onExportJsonl();
+    const pending = toastMocks.promise.mock.calls.at(-1)![0];
+    await expect(pending).rejects.toThrow(TypeError);
+    await Promise.resolve();
     expect(exportMocks.downloadBlob).not.toHaveBeenCalled();
     expect(toastMocks.error).toHaveBeenCalledWith("Export failed");
   });
@@ -123,15 +137,12 @@ describe("streaming export", () => {
         sourceAccess: access,
         format: "jsonl",
       });
-      await act(async () => {
-        if (format === "jsonl") {
-          result.current.onExportJsonl();
-        } else {
-          result.current.onExportFormattedJson();
-        }
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      if (format === "jsonl") {
+        result.onExportJsonl();
+      } else {
+        result.onExportFormattedJson();
+      }
+      await toastMocks.promise.mock.calls.at(-1)![0];
 
       expect(downloadedText()).toBe(baseline.join(""));
       // The whole point: the export never asks for every Full Record at once.
@@ -146,11 +157,8 @@ describe("streaming export", () => {
     const filtered = [previewRecords(fixtureLines)[0]!, previewRecords(fixtureLines)[2]!];
 
     const { result } = renderExport({ visibleRecords: filtered, sourceAccess: access });
-    await act(async () => {
-      result.current.onExportJsonl();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    result.onExportJsonl();
+    await toastMocks.promise.mock.calls.at(-1)![0];
 
     const [first, third] = downloadedText().split("\n");
     expect(JSON.parse(first!)).toEqual({ id: 1, nested: { deep: true } });
@@ -167,11 +175,8 @@ describe("streaming export", () => {
       sourceAccess: access,
       format: "json",
     });
-    await act(async () => {
-      result.current.onExportFormattedJson();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    result.onExportFormattedJson();
+    await toastMocks.promise.mock.calls.at(-1)![0];
 
     expect(JSON.parse(downloadedText())).toEqual({ id: 1, nested: { deep: true } });
   });
@@ -185,11 +190,8 @@ describe("streaming export", () => {
       visibleRecords: [previewRecords(fixtureLines)[1]!],
       sourceAccess: access,
     });
-    await act(async () => {
-      result.current.onExportJsonl();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    result.onExportJsonl();
+    await toastMocks.promise.mock.calls.at(-1)![0];
 
     expect(JSON.parse(downloadedText())).toMatchObject({
       lineNumber: 2,
@@ -200,28 +202,23 @@ describe("streaming export", () => {
   it("aborts an export whose source was replaced mid-read", async () => {
     const stream = createControlledStreamFile(fixtureLines.join("\n"), "slow.jsonl");
     const access = createLocalFileAccess(stream.file);
-    const { result, rerender } = renderExport({
+    const { result, setSourceRevision } = renderExport({
       visibleRecords: previewRecords(fixtureLines),
       sourceAccess: access,
     });
 
     let settled: unknown;
-    await act(async () => {
-      result.current.onExportJsonl();
-      await Promise.resolve();
-    });
+    result.onExportJsonl();
     const pending = toastMocks.promise.mock.calls.at(-1)?.[0];
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
     pending?.catch((error: unknown) => (settled = error));
+    await vi.waitFor(() => expect(stream.stream).toHaveBeenCalled());
 
     // The reader is still waiting on its first chunk; aborting cancels it, so
     // the export never sees the rest of the file.
-    rerender({ sourceRevision: 1 });
-    await act(async () => {
-      for (let tick = 0; tick < 5; tick += 1) {
-        await Promise.resolve();
-      }
-    });
+    setSourceRevision(1);
+    await pending?.catch(() => undefined);
+    await flushMicrotasks();
     expect(stream.file.name).toBe("slow.jsonl");
 
     expect(exportMocks.downloadBlob).not.toHaveBeenCalled();
@@ -232,23 +229,22 @@ describe("streaming export", () => {
   it("aborts an in-memory export whose source changes after a builder yield", async () => {
     vi.useFakeTimers();
     const lines = Array.from({ length: 401 }, (_, index) => `{"id":${index + 1}}`);
-    const { result, rerender } = renderExport({
+    const { result, setSourceRevision } = renderExport({
       visibleRecords: fullRecords(lines),
       sourceAccess: null,
     });
 
-    await act(async () => {
-      result.current.onExportJsonl();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    result.onExportJsonl();
     let settled: unknown;
     const pending = toastMocks.promise.mock.calls.at(-1)?.[0];
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
     pending?.catch((error: unknown) => (settled = error));
+    await flushMicrotasks();
 
-    rerender({ sourceRevision: 1 });
-    await act(async () => vi.runAllTimersAsync());
+    setSourceRevision(1);
+    await vi.runAllTimersAsync();
+    await pending?.catch(() => undefined);
+    await Promise.resolve();
 
     expect(exportMocks.downloadBlob).not.toHaveBeenCalled();
     expect(settled).toHaveProperty("name", "AbortError");
@@ -272,21 +268,20 @@ describe("streaming export", () => {
         },
       ),
     };
-    const { result, rerender } = renderExport({ visibleRecords: records, sourceAccess });
+    const { result, setSourceRevision } = renderExport({ visibleRecords: records, sourceAccess });
 
-    await act(async () => {
-      result.current.onExportJsonl();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    result.onExportJsonl();
     let settled: unknown;
     const pending = toastMocks.promise.mock.calls.at(-1)?.[0];
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
     pending?.catch((error: unknown) => (settled = error));
+    await flushMicrotasks();
 
     expect(exportMocks.downloadBlob).not.toHaveBeenCalled();
-    rerender({ sourceRevision: 1 });
-    await act(async () => vi.runAllTimersAsync());
+    setSourceRevision(1);
+    await vi.runAllTimersAsync();
+    await pending?.catch(() => undefined);
+    await Promise.resolve();
 
     expect(settled).toHaveProperty("name", "AbortError");
     expect(toastMocks.error).not.toHaveBeenCalled();
@@ -309,23 +304,22 @@ describe("streaming export", () => {
           settleResolution = resolve;
         }),
     );
-    const { result, rerender } = renderExport({
+    const { result, setSourceRevision } = renderExport({
       visibleRecords: records,
       sourceAccess: null,
       resolveRecords: controlledResolve,
     });
 
-    result.current.onExportJsonl();
+    result.onExportJsonl();
     let settled: unknown;
     const pending = toastMocks.promise.mock.calls.at(-1)?.[0];
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
     pending?.catch((error: unknown) => (settled = error));
     await vi.waitFor(() => expect(controlledResolve).toHaveBeenCalled());
-    rerender({ sourceRevision: 1 });
-    await act(async () => {
-      settleResolution([resolvedRecord]);
-      await pending?.catch(() => undefined);
-    });
+    setSourceRevision(1);
+    settleResolution([resolvedRecord]);
+    await pending?.catch(() => undefined);
+    await Promise.resolve();
 
     expect(serialized).toBe(false);
     expect(exportMocks.downloadBlob).not.toHaveBeenCalled();
@@ -336,23 +330,22 @@ describe("streaming export", () => {
   it("aborts an in-memory export when its owner unmounts", async () => {
     vi.useFakeTimers();
     const lines = Array.from({ length: 401 }, (_, index) => `{"id":${index + 1}}`);
-    const { result, unmount } = renderExport({
+    const { result, cleanup: unmount } = renderExport({
       visibleRecords: fullRecords(lines),
       sourceAccess: null,
     });
 
-    await act(async () => {
-      result.current.onExportJsonl();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    result.onExportJsonl();
     let settled: unknown;
     const pending = toastMocks.promise.mock.calls.at(-1)?.[0];
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
     pending?.catch((error: unknown) => (settled = error));
+    await flushMicrotasks();
 
     unmount();
-    await act(async () => vi.runAllTimersAsync());
+    await vi.runAllTimersAsync();
+    await pending?.catch(() => undefined);
+    await Promise.resolve();
 
     expect(exportMocks.downloadBlob).not.toHaveBeenCalled();
     expect(settled).toHaveProperty("name", "AbortError");
@@ -366,11 +359,10 @@ describe("streaming export", () => {
       resolveRecords: vi.fn().mockRejectedValue(new Error("read failed")),
     });
 
-    result.current.onExportJsonl();
+    result.onExportJsonl();
     const pending = toastMocks.promise.mock.calls.at(-1)?.[0];
-    await act(async () => {
-      await pending?.catch(() => undefined);
-    });
+    await pending?.catch(() => undefined);
+    await Promise.resolve();
 
     expect(exportMocks.downloadBlob).not.toHaveBeenCalled();
     expect(toastMocks.error).toHaveBeenCalledWith("Export failed");
@@ -405,11 +397,9 @@ describe("streaming export", () => {
       visibleRecords: previewRecords(lines),
       sourceAccess: observed,
     });
-    await act(async () => {
-      result.current.onExportJsonl();
-      const pending = toastMocks.promise.mock.calls.at(-1)?.[0];
-      await pending;
-    });
+    result.onExportJsonl();
+    const pending = toastMocks.promise.mock.calls.at(-1)?.[0];
+    await pending;
 
     expect(downloadedText().split("\n")).toHaveLength(lineCount);
     expect(resolveRecords).not.toHaveBeenCalled();
@@ -425,10 +415,9 @@ it("does not download an oversized export and explains the size limit", async ()
       streamRecords: vi.fn().mockRejectedValue(new ExportSizeLimitError()),
     },
   });
-  result.current.onExportJsonl();
-  await act(async () => {
-    await toastMocks.promise.mock.calls.at(-1)![0].catch(() => undefined);
-  });
+  result.onExportJsonl();
+  await toastMocks.promise.mock.calls.at(-1)![0].catch(() => undefined);
+  await Promise.resolve();
   expect(exportMocks.downloadBlob).not.toHaveBeenCalled();
   expect(toastMocks.error).toHaveBeenCalledWith(
     "Export exceeds 64 MiB. Filter fewer records and try again.",

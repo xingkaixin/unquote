@@ -1,6 +1,6 @@
-import { toast } from "sonner";
 import type { JsonlRecord, ParseResult } from "@unquote/core";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { createEffect } from "solid-js";
+import { toast } from "solid-sonner";
 import { useTranslation } from "../i18n/context";
 import { copyBytesLimit } from "../lib/copy-limits";
 import { reportDiagnostic } from "../lib/diagnostics";
@@ -20,41 +20,37 @@ const copyBatchReadBytesLimit = 256 * 1024;
 export type LocalFileExportAccess = Pick<LocalFileAccess, "readRecordText" | "streamRecords">;
 
 interface UseExportActionsParams {
-  visibleRecords: JsonlRecord[];
-  resolveRecords: (
+  readonly visibleRecords: JsonlRecord[];
+  readonly resolveRecords: (
     records: JsonlRecord[],
     signal?: AbortSignal,
     maxBytes?: number,
   ) => Promise<JsonlRecord[]>;
-  sourceAccess: LocalFileExportAccess | null;
-  format: ParseResult["format"];
-  isCopyBlocked: boolean;
-  sourceRevision: SourceRevision;
+  readonly sourceAccess: LocalFileExportAccess | null;
+  readonly format: ParseResult["format"];
+  readonly isCopyBlocked: boolean;
+  readonly sourceRevision: SourceRevision;
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
 const isAbortError = (error: unknown) =>
   typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
 
-export const useExportActions = ({
-  visibleRecords,
-  resolveRecords,
-  sourceAccess,
-  format,
-  isCopyBlocked,
-  sourceRevision,
-}: UseExportActionsParams) => {
+export const useExportActions = (params: UseExportActionsParams) => {
   const { t } = useTranslation();
-  const copyText = useCopyToClipboard(sourceRevision);
+  const copyText = useCopyToClipboard(() => params.sourceRevision);
   // One scope per Source Revision: replacing the source or unmounting stops an
   // export that is still resolving, serializing, or reading the previous source.
-  const exportScopeRef = useRef<AbortController>(new AbortController());
+  let exportScope = new AbortController();
 
-  useEffect(() => {
-    const scope = new AbortController();
-    exportScopeRef.current = scope;
-    return () => scope.abort();
-  }, [sourceRevision]);
+  createEffect(
+    () => params.sourceRevision,
+    () => {
+      const scope = new AbortController();
+      exportScope = scope;
+      return () => scope.abort();
+    },
+  );
 
   /**
    * Builds the export payload without ever holding every Full Record at once.
@@ -62,226 +58,204 @@ export const useExportActions = ({
    * by one, so only the resulting text survives each step; the record order of
    * the output still follows `visibleRecords`.
    */
-  const buildExportParts = useCallback(
-    async (builder: ExportPartsBuilder, recordExport: RecordExportModule, signal: AbortSignal) => {
+  const buildExportParts = async (
+    builder: ExportPartsBuilder,
+    recordExport: RecordExportModule,
+    signal: AbortSignal,
+  ) => {
+    const visibleRecords = params.visibleRecords;
+    const sourceAccess = params.sourceAccess;
+    signal.throwIfAborted();
+    if (!sourceAccess) {
+      const records = await params.resolveRecords(visibleRecords, signal);
       signal.throwIfAborted();
-      if (!sourceAccess) {
-        const records = await resolveRecords(visibleRecords, signal);
-        signal.throwIfAborted();
-        return recordExport.addRecordsToBuilder(builder, records, signal);
-      }
+      return recordExport.addRecordsToBuilder(builder, records, signal);
+    }
 
-      let exportedCount = 0;
-      await sourceAccess.streamRecords(
-        new Set(visibleRecords.map((record) => record.lineNumber)),
-        async (record) => {
-          signal.throwIfAborted();
-          const expectedRecord = visibleRecords[exportedCount];
-          if (record.lineNumber !== expectedRecord?.lineNumber) {
-            throw new TypeError(
-              `Expected record line ${expectedRecord?.lineNumber ?? "none"}, received ${record.lineNumber}`,
-            );
-          }
-
-          builder.addBody(builder.bodyFor(record));
-          exportedCount += 1;
-          if (exportedCount % recordExport.exportChunkSize === 0) {
-            await recordExport.yieldToMain();
-            signal.throwIfAborted();
-          }
-        },
-        signal,
-      );
-      signal.throwIfAborted();
-      const missingRecord = visibleRecords[exportedCount];
-      if (missingRecord) {
-        throw new TypeError(`Record line ${missingRecord.lineNumber} was not found`);
-      }
-      return builder.finish();
-    },
-    [resolveRecords, sourceAccess, visibleRecords],
-  );
-
-  const exportWithBuilder = useCallback(
-    (
-      createBuilder: (recordExport: RecordExportModule) => ExportPartsBuilder,
-      extension: "json" | "jsonl",
-      type: string,
-    ) => {
-      const { signal } = exportScopeRef.current;
-      let loadedRecordExport: RecordExportModule | undefined;
-      const operation = (async () => {
-        const recordExport = await loadRecordExport();
-        loadedRecordExport = recordExport;
+    let exportedCount = 0;
+    await sourceAccess.streamRecords(
+      new Set(visibleRecords.map((record) => record.lineNumber)),
+      async (record) => {
         signal.throwIfAborted();
-        const parts = await buildExportParts(createBuilder(recordExport), recordExport, signal);
-        signal.throwIfAborted();
-        recordExport.downloadBlob(parts, recordExport.createExportFilename(extension), type);
-      })();
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
-      void operation.catch((error: unknown) => {
-        if (!isAbortError(error)) {
-          reportDiagnostic("export.build", error);
-          toast.error(
-            t(
-              loadedRecordExport && error instanceof loadedRecordExport.ExportSizeLimitError
-                ? "toolbar.exportTooLarge"
-                : "toolbar.exportFailed",
-            ),
+        const expectedRecord = visibleRecords[exportedCount];
+        if (record.lineNumber !== expectedRecord?.lineNumber) {
+          throw new TypeError(
+            `Expected record line ${expectedRecord?.lineNumber ?? "none"}, received ${record.lineNumber}`,
           );
         }
-      });
-      toast.promise(operation, {
-        loading: t("toolbar.exporting"),
-        success: t("toolbar.exportDone"),
-      });
-    },
-    [buildExportParts, t],
-  );
 
-  const copyRecords = useCallback(
-    (records: JsonlRecord[], outputFormat: "json" | "jsonl" | "array") =>
-      copyText(async (signal) => {
-        try {
-          const { formatResolvedRecordsForCopy } = await loadRecordExport();
+        builder.addBody(builder.bodyFor(record));
+        exportedCount += 1;
+        if (exportedCount % recordExport.exportChunkSize === 0) {
+          await recordExport.yieldToMain();
           signal.throwIfAborted();
-          const text = await formatResolvedRecordsForCopy(
-            records,
-            outputFormat,
-            (records) =>
-              resolveRecords(
-                records,
-                signal,
-                records.length > 1 ? copyBatchReadBytesLimit : copyBytesLimit,
-              ),
-            signal,
-          );
-          if (text === null) {
-            toast.warning(t("toolbar.copyBlocked"));
-          }
-          return text;
-        } catch (error) {
-          if (signal.aborted || isAbortError(error)) {
-            return null;
-          }
-          if (error instanceof SourceReadLimitError) {
-            toast.warning(t("toolbar.copyBlocked"));
-            return null;
-          }
-          reportDiagnostic("copy.resolve-records", error);
-          toast.error(t(error instanceof TypeError ? "copy.failed" : "input.readFailed"));
+        }
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+    const missingRecord = visibleRecords[exportedCount];
+    if (missingRecord) {
+      throw new TypeError(`Record line ${missingRecord.lineNumber} was not found`);
+    }
+    return builder.finish();
+  };
+
+  const exportWithBuilder = (
+    createBuilder: (recordExport: RecordExportModule) => ExportPartsBuilder,
+    extension: "json" | "jsonl",
+    type: string,
+  ) => {
+    const { signal } = exportScope;
+    let loadedRecordExport: RecordExportModule | undefined;
+    const operation = (async () => {
+      const recordExport = await loadRecordExport();
+      loadedRecordExport = recordExport;
+      signal.throwIfAborted();
+      const parts = await buildExportParts(createBuilder(recordExport), recordExport, signal);
+      signal.throwIfAborted();
+      recordExport.downloadBlob(parts, recordExport.createExportFilename(extension), type);
+    })();
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
+    void operation.catch((error: unknown) => {
+      if (!isAbortError(error)) {
+        reportDiagnostic("export.build", error);
+        toast.error(
+          t(
+            loadedRecordExport && error instanceof loadedRecordExport.ExportSizeLimitError
+              ? "toolbar.exportTooLarge"
+              : "toolbar.exportFailed",
+          ),
+        );
+      }
+    });
+    toast.promise(operation, {
+      loading: t("toolbar.exporting"),
+      success: t("toolbar.exportDone"),
+    });
+  };
+
+  const copyRecords = (records: JsonlRecord[], outputFormat: "json" | "jsonl" | "array") =>
+    copyText(async (signal) => {
+      try {
+        const { formatResolvedRecordsForCopy } = await loadRecordExport();
+        signal.throwIfAborted();
+        const text = await formatResolvedRecordsForCopy(
+          records,
+          outputFormat,
+          (batch) =>
+            params.resolveRecords(
+              batch,
+              signal,
+              batch.length > 1 ? copyBatchReadBytesLimit : copyBytesLimit,
+            ),
+          signal,
+        );
+        if (text === null) {
+          toast.warning(t("toolbar.copyBlocked"));
+        }
+        return text;
+      } catch (error) {
+        if (signal.aborted || isAbortError(error)) {
           return null;
         }
-      }),
-    [copyText, resolveRecords, t],
-  );
+        if (error instanceof SourceReadLimitError) {
+          toast.warning(t("toolbar.copyBlocked"));
+          return null;
+        }
+        reportDiagnostic("copy.resolve-records", error);
+        toast.error(t(error instanceof TypeError ? "copy.failed" : "input.readFailed"));
+        return null;
+      }
+    });
 
-  const onCopyJsonl = useCallback(() => {
-    if (isCopyBlocked) {
+  const onCopyJsonl = () => {
+    if (params.isCopyBlocked) {
       toast.warning(t("toolbar.copyBlocked"));
       return;
     }
-    return copyRecords(visibleRecords, "jsonl");
-  }, [copyRecords, isCopyBlocked, t, visibleRecords]);
+    return copyRecords(params.visibleRecords, "jsonl");
+  };
 
-  const onCopyFormattedJson = useCallback(() => {
-    if (isCopyBlocked) {
+  const onCopyFormattedJson = () => {
+    if (params.isCopyBlocked) {
       toast.warning(t("toolbar.copyBlocked"));
       return;
     }
-    return copyRecords(visibleRecords, format === "json" ? "json" : "array");
-  }, [copyRecords, format, isCopyBlocked, t, visibleRecords]);
+    return copyRecords(params.visibleRecords, params.format === "json" ? "json" : "array");
+  };
 
-  const onExportJsonl = useCallback(() => {
+  const onExportJsonl = () => {
     exportWithBuilder(
       (recordExport) => recordExport.createJsonlPartsBuilder(),
       "jsonl",
       "application/jsonl;charset=utf-8",
     );
-  }, [exportWithBuilder]);
+  };
 
-  const onExportFormattedJson = useCallback(() => {
+  const onExportFormattedJson = () => {
+    const format = params.format;
     exportWithBuilder(
       (recordExport) => recordExport.createJsonPartsBuilder(format),
       "json",
       "application/json;charset=utf-8",
     );
-  }, [exportWithBuilder, format]);
+  };
 
-  const onCopyRecord = useCallback(
-    (record: JsonlRecord) => copyRecords([record], "json"),
-    [copyRecords],
-  );
+  const onCopyRecord = (record: JsonlRecord) => copyRecords([record], "json");
 
-  const onCopyRawLine = useCallback(
-    (record: JsonlRecord) =>
-      copyText(async (signal) => {
-        if (!sourceAccess) {
-          if (record.status === "failed" && record.rawLineTruncated) {
-            throw new TypeError("Cannot copy an incomplete raw line");
-          }
-          return record.status === "failed" ? record.rawLine : record.summary;
+  const onCopyRawLine = (record: JsonlRecord) =>
+    copyText(async (signal) => {
+      const sourceAccess = params.sourceAccess;
+      if (!sourceAccess) {
+        if (record.status === "failed" && record.rawLineTruncated) {
+          throw new TypeError("Cannot copy an incomplete raw line");
         }
-        try {
-          return await sourceAccess.readRecordText(record, signal);
-        } catch (error) {
-          if (signal.aborted || isAbortError(error)) {
-            return null;
-          }
-          reportDiagnostic("copy.read-record", error);
-          toast.error(t("input.readFailed"));
+        return record.status === "failed" ? record.rawLine : record.summary;
+      }
+      try {
+        return await sourceAccess.readRecordText(record, signal);
+      } catch (error) {
+        if (signal.aborted || isAbortError(error)) {
           return null;
         }
-      }),
-    [copyText, sourceAccess, t],
-  );
+        reportDiagnostic("copy.read-record", error);
+        toast.error(t("input.readFailed"));
+        return null;
+      }
+    });
 
-  const onCopyRecordError = useCallback(
-    (candidate: JsonlRecord) =>
-      copyText(async (signal) => {
-        const record =
-          candidate.status === "failed" && candidate.rawLineTruncated
-            ? (await resolveRecords([candidate], signal, copyBytesLimit))[0]
-            : candidate;
-        if (!record || (record.status === "failed" && record.rawLineTruncated)) {
-          throw new TypeError("Cannot copy incomplete error details");
-        }
-        const message = record.error ?? t("error.parseFailed");
-        const errorMeta = record.errorMeta;
-        const details = errorMeta
-          ? [
-              t("error.message", { message }),
-              t("error.location", { line: errorMeta.line, column: errorMeta.column }),
-              `${t("error.rawLine")}:\n${errorMeta.rawLine}`,
-              `${t("error.context")}:\n${errorMeta.context}`,
-            ].join("\n")
-          : t("error.message", { message });
+  const onCopyRecordError = (candidate: JsonlRecord) =>
+    copyText(async (signal) => {
+      const record =
+        candidate.status === "failed" && candidate.rawLineTruncated
+          ? (await params.resolveRecords([candidate], signal, copyBytesLimit))[0]
+          : candidate;
+      if (!record || (record.status === "failed" && record.rawLineTruncated)) {
+        throw new TypeError("Cannot copy incomplete error details");
+      }
+      const message = record.error ?? t("error.parseFailed");
+      const errorMeta = record.errorMeta;
+      const details = errorMeta
+        ? [
+            t("error.message", { message }),
+            t("error.location", { line: errorMeta.line, column: errorMeta.column }),
+            `${t("error.rawLine")}:\n${errorMeta.rawLine}`,
+            `${t("error.context")}:\n${errorMeta.context}`,
+          ].join("\n")
+        : t("error.message", { message });
 
-        return details;
-      }),
-    [copyText, resolveRecords, t],
-  );
+      return details;
+    });
 
-  return useMemo(
-    () => ({
-      copyText,
-      onCopyJsonl,
-      onCopyFormattedJson,
-      onExportJsonl,
-      onExportFormattedJson,
-      onCopyRecord,
-      onCopyRawLine,
-      onCopyRecordError,
-    }),
-    [
-      copyText,
-      onCopyFormattedJson,
-      onCopyJsonl,
-      onCopyRawLine,
-      onCopyRecord,
-      onCopyRecordError,
-      onExportFormattedJson,
-      onExportJsonl,
-    ],
-  );
+  return {
+    copyText,
+    onCopyJsonl,
+    onCopyFormattedJson,
+    onExportJsonl,
+    onExportFormattedJson,
+    onCopyRecord,
+    onCopyRawLine,
+    onCopyRecordError,
+  };
 };

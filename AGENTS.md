@@ -7,7 +7,7 @@ Agent and Trajectory views for recognized agent-session logs.
 
 ```text
 packages/core          Framework-free TypeScript parser library (ESM + CJS)
-packages/ui            React component library, app logic, and design system
+packages/ui            Solid 2 component library, app logic, and design system
 apps/web               Vite web app
 apps/extension         WXT browser extension shared by Chrome and Edge builds
 ```

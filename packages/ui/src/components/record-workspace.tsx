@@ -6,35 +6,29 @@ import { RecordRail } from "./record-rail";
 import { RecordTreePane } from "./record-tree-pane";
 import { WorkspaceColumns } from "./workspace-columns";
 
-interface RecordWorkspaceProps {
+export interface RecordWorkspaceProps {
   isDesktop: boolean;
-  isCompact?: boolean;
-  bottomBarInset?: boolean;
+  isCompact?: boolean | undefined;
+  bottomBarInset?: boolean | undefined;
   model: RecordWorkspaceModel;
 }
 
-export const RecordWorkspace = ({
-  isDesktop,
-  isCompact = false,
-  bottomBarInset = false,
-  model,
-}: RecordWorkspaceProps) => {
+export const RecordWorkspace = (props: RecordWorkspaceProps) => {
   const { t } = useTranslation();
-  const { active, filter, intent, records, scrollIntent } = model;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div class="flex min-h-0 flex-1 flex-col">
       <RecordFilterBar
-        mode={filter.mode}
-        onChange={intent.setFilter}
-        shown={filter.shown}
-        total={filter.total}
-        nestedScope={filter.nestedScope}
+        mode={props.model.filter.mode}
+        onChange={(mode) => props.model.intent.setFilter(mode)}
+        shown={props.model.filter.shown}
+        total={props.model.filter.total}
+        nestedScope={props.model.filter.nestedScope}
       />
       <WorkspaceColumns
-        isDesktop={isDesktop}
-        isCompact={isCompact}
-        bottomBarInset={bottomBarInset}
+        isDesktop={props.isDesktop}
+        isCompact={props.isCompact}
+        bottomBarInset={props.bottomBarInset}
         leftWidth={340}
         leftLabel={t("rail.records")}
         rightWidth={310}
@@ -42,36 +36,36 @@ export const RecordWorkspace = ({
         rightLabel={t("inspector.title")}
         left={
           <RecordRail
-            records={records.visible}
-            recordInsights={records.insights}
-            turnIndexByRecordId={records.turnIndexByRecordId}
-            activeRecordId={active.id}
-            scrollIntent={scrollIntent}
-            onSelect={intent.selectRecord}
+            records={props.model.records.visible}
+            recordInsights={props.model.records.insights}
+            turnIndexByRecordId={props.model.records.turnIndexByRecordId}
+            activeRecordId={props.model.active.id}
+            scrollIntent={props.model.scrollIntent}
+            onSelect={(record) => props.model.intent.selectRecord(record)}
           />
         }
         center={
           <RecordTreePane
-            record={active.record}
-            expandedStringifiedPaths={active.expandedStringifiedPaths}
-            searchMatches={active.searchMatches}
-            activeMatchPath={active.activeMatchPath}
-            scrollIntent={scrollIntent}
-            selectedPath={active.selectedPath}
-            expandedNestedCount={active.expandedNestedCount}
-            bottomBarInset={bottomBarInset}
-            actions={intent.recordView}
-            onExpandAll={intent.expandAll}
-            onCollapseAll={intent.collapseAll}
+            record={props.model.active.record}
+            expandedStringifiedPaths={props.model.active.expandedStringifiedPaths}
+            searchMatches={props.model.active.searchMatches}
+            activeMatchPath={props.model.active.activeMatchPath}
+            scrollIntent={props.model.scrollIntent}
+            selectedPath={props.model.active.selectedPath}
+            expandedNestedCount={props.model.active.expandedNestedCount}
+            bottomBarInset={props.bottomBarInset}
+            actions={props.model.intent.recordView}
+            onExpandAll={() => props.model.intent.expandAll()}
+            onCollapseAll={() => props.model.intent.collapseAll()}
           />
         }
         right={
           <NodeInspector
-            projection={active.selectedNode}
-            hasNestedJson={active.hasNestedJson}
-            onCopyValue={intent.copySelectedValue}
-            onCopyPath={intent.copySelectedPath}
-            onExpandNested={intent.expandAll}
+            projection={props.model.active.selectedNode}
+            hasNestedJson={props.model.active.hasNestedJson}
+            onCopyValue={() => props.model.intent.copySelectedValue()}
+            onCopyPath={() => props.model.intent.copySelectedPath()}
+            onExpandNested={() => props.model.intent.expandAll()}
           />
         }
       />

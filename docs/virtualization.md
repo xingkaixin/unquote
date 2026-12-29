@@ -8,7 +8,7 @@ inventory, but they do not create a useful shared product interface.
 
 ## Current implementations
 
-`rg -l "useVirtualizer" packages/ui/src --glob '*.tsx'` resolves exactly five owners:
+`rg -l "createVirtualizer" packages/ui/src --glob '*.tsx'` resolves exactly five owners:
 
 | Collection and owner | Scroll owner | Activation | Size and measurement | Navigation and invariants |
 | --- | --- | --- | --- | --- |
@@ -20,9 +20,10 @@ inventory, but they do not create a useful shared product interface.
 
 `WorkspaceColumns` deliberately owns no overflow. Each collection therefore resolves a real element
 scroller in both desktop columns and the stacked narrow layout. In every virtual branch,
-`@tanstack/react-virtual` provides the total size and visible indexes while the owner renders an
-absolute row translated by its virtual start. Only the three dynamic-height collections call
-`measureElement`; the fixed-height collections instead enforce their estimate in row CSS.
+`@tanstack/virtual-core` (wrapped by `lib/solid-virtualizer.ts`) provides the total size and
+visible indexes while the owner renders an absolute row translated by its virtual start. Only the
+three dynamic-height collections call `measureElement`; the fixed-height collections instead enforce
+their estimate in row CSS.
 
 ## Seam decision
 

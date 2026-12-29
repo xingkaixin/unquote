@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { UnquoteApp } from "../src/app";
@@ -10,11 +10,11 @@ describe("UnquoteApp", () => {
     it("Collapse All reverses Expand All for stringified JSON", async () => {
       const user = userEvent.setup();
       const input = '{"level":"info","payload":"{\\"nested\\":true}"}';
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("payload").length).toBeGreaterThan(0));
 
       // Stringified payload is collapsed by default — the inner `nested` key is absent.
@@ -47,11 +47,11 @@ describe("UnquoteApp", () => {
       })}\n${filler.repeat(20)}`;
       const file = new File([fileContents], "preview.jsonl", { type: "application/jsonl" });
       expect(file.size).toBeGreaterThan(1_000_000);
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       fireEvent.paste(
         screen.getAllByPlaceholderText("Paste JSON, JSONL, or SSE, or drop a file here.")[0]!,
@@ -85,11 +85,11 @@ describe("UnquoteApp", () => {
         meta: { payload: JSON.stringify({ buried: true }) },
       })}\n${filler.repeat(20)}`;
       const file = new File([fileContents], "buried.jsonl", { type: "application/jsonl" });
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       fireEvent.paste(
         screen.getAllByPlaceholderText("Paste JSON, JSONL, or SSE, or drop a file here.")[0]!,
@@ -118,11 +118,11 @@ describe("UnquoteApp", () => {
       const input = JSON.stringify({
         payload: JSON.stringify({ inner: JSON.stringify({ deep: 1 }) }),
       });
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("payload").length).toBeGreaterThan(0));
       expect(screen.queryAllByText("deep")).toHaveLength(0);
 
@@ -140,11 +140,11 @@ describe("UnquoteApp", () => {
         '{"payload":"{\\"nested\\":\\"first\\"}"}',
         '{"payload":"{\\"nested\\":\\"second\\"}"}',
       ].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
 
@@ -173,11 +173,11 @@ describe("UnquoteApp", () => {
         '{"payload":"{\\"nested\\":\\"target-only\\"}"}',
         '{"payload":"{\\"nested\\":\\"other-only\\"}"}',
       ].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
 
@@ -201,11 +201,11 @@ describe("UnquoteApp", () => {
         '{"kind":"target","payload":"{\\"nested\\":\\"first\\"}"}',
         '{"kind":"other","payload":"{\\"nested\\":\\"second\\"}"}',
       ].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
 
@@ -234,11 +234,11 @@ describe("UnquoteApp", () => {
 
     it("resets expansion when the source changes", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"payload":"{\\"first\\":true}"}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
       await user.click(
@@ -256,11 +256,11 @@ describe("UnquoteApp", () => {
 
     it("resets query state when the source revision changes", async () => {
       const user = userEvent.setup();
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"message":"first"}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await user.type(getToolbarInput(), "first");
       await waitFor(() =>
@@ -286,11 +286,11 @@ describe("UnquoteApp", () => {
         '{"payload":"{\\"nested\\":\\"second\\"}"}',
         '{"payload":"{\\"nested\\":\\"third\\"}"}',
       ].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       // Three records in the rail, one record's tree on screen: only that one
       // may cost a row build.

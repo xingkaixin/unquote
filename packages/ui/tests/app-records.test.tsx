@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { UnquoteApp } from "../src/app";
@@ -15,11 +15,11 @@ describe("UnquoteApp", () => {
   describe("records and errors", () => {
     it("loads the mixed JSONL sample with failed records", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const sampleGroup = screen.getAllByRole("group", { name: "Sample inputs" })[0]!;
       await user.click(
@@ -32,7 +32,7 @@ describe("UnquoteApp", () => {
     });
 
     it("opens an auto-detected SSE stream as one Record per event", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp
             initialInput={[
@@ -45,8 +45,8 @@ describe("UnquoteApp", () => {
               "",
             ].join("\n")}
           />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(screen.getAllByText("#6").length).toBeGreaterThan(0));
       expect(screen.getAllByText("#1").length).toBeGreaterThan(0);
@@ -112,7 +112,9 @@ describe("UnquoteApp", () => {
       await user.click(screen.getAllByRole("button", { name: "Export" })[0]!);
       await user.click(await screen.findByText("Copy JSONL"));
 
-      expect(writeText).toHaveBeenLastCalledWith('{"level":"info","payload":{"nested":true}}');
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith('{"level":"info","payload":{"nested":true}}'),
+      );
 
       await user.click(screen.getAllByRole("button", { name: "Export" })[0]!);
       await user.click(await screen.findByText("Export JSONL"));
@@ -151,11 +153,11 @@ describe("UnquoteApp", () => {
           JSON.stringify({ event: "message", index }),
         ).join("\n");
 
-        render(
+        render(() => (
           <I18nProvider>
             <UnquoteApp initialInput={input} />
-          </I18nProvider>,
-        );
+          </I18nProvider>
+        ));
 
         await waitFor(() =>
           expect(screen.getAllByText("161 total · 161 ok · 0 err").length).toBeGreaterThan(0),
@@ -186,11 +188,11 @@ describe("UnquoteApp", () => {
         other: 1,
       });
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(screen.getAllByText("payload").length).toBeGreaterThan(0));
       await user.click(screen.getAllByText("payload")[0]!);
@@ -200,8 +202,10 @@ describe("UnquoteApp", () => {
       expect(screen.queryByText("{2}")).not.toBeInTheDocument();
 
       await user.keyboard("{Control>}c{/Control}");
-      expect(writeText).toHaveBeenLastCalledWith(
-        `"payload": ${JSON.stringify({ ok: true, nested: { count: 2 } }, null, 2)}`,
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith(
+          `"payload": ${JSON.stringify({ ok: true, nested: { count: 2 } }, null, 2)}`,
+        ),
       );
     });
 
@@ -214,11 +218,11 @@ describe("UnquoteApp", () => {
       });
       const input = JSON.stringify({ payload: { items: [10, 20] } });
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(screen.getAllByText("payload").length).toBeGreaterThan(0));
 
@@ -250,11 +254,11 @@ describe("UnquoteApp", () => {
         list: Array.from({ length: inspectorNodeLimit + 1 }, (_, index) => index),
       });
 
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const shell = container.querySelector<HTMLElement>(".uq-shell")!;
       await waitFor(() => expect(shell).toHaveAttribute("data-parse-state", "complete"));
@@ -279,11 +283,11 @@ describe("UnquoteApp", () => {
         value: { writeText },
       });
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"payload":1}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(screen.getAllByText("payload").length).toBeGreaterThan(0));
       await user.click(screen.getAllByText("payload")[0]!);
@@ -301,11 +305,11 @@ describe("UnquoteApp", () => {
         value: { writeText },
       });
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"a(b":1}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(screen.getAllByText("a(b").length).toBeGreaterThan(0));
       await user.click(screen.getAllByText("a(b")[0]!);
@@ -315,11 +319,11 @@ describe("UnquoteApp", () => {
     });
 
     it("shows JSON parse location on the failed record", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={"{\n bad\n}"} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(screen.getAllByText("Parse failed").length).toBeGreaterThan(0));
       expect(screen.getAllByText("Line 2, column 2").length).toBeGreaterThan(0);
@@ -328,11 +332,11 @@ describe("UnquoteApp", () => {
     it("shows parse error UI in Chinese locale", async () => {
       localStorage.setItem("unquote-locale", "zh-CN");
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={"{\n bad\n}"} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(screen.getAllByText("解析失败").length).toBeGreaterThan(0));
       expect(screen.getAllByText("第 2 行，第 2 列").length).toBeGreaterThan(0);
@@ -346,11 +350,11 @@ describe("UnquoteApp", () => {
         value: { writeText },
       });
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"ok":1}\n{bad}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await waitFor(() => expect(screen.getAllByText("#2").length).toBeGreaterThan(0));
       await selectRailRecord(user, 2);
@@ -359,11 +363,12 @@ describe("UnquoteApp", () => {
         expect(screen.getAllByText("Line 2, column 2").length).toBeGreaterThan(0),
       );
       await user.click(screen.getAllByRole("button", { name: /Copy raw line/ })[0]!);
-
-      expect(writeText).toHaveBeenLastCalledWith("{bad}");
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("{bad}"));
 
       await user.click(screen.getAllByRole("button", { name: /Copy error/ })[0]!);
-      expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Line 2, column 2"));
+      await waitFor(() =>
+        expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Line 2, column 2")),
+      );
     });
   });
 });

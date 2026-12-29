@@ -1,6 +1,6 @@
 import { parseJsonlRecordLine } from "@unquote/core";
-import { act, renderHook, waitFor } from "@testing-library/react";
-import { StrictMode, type ReactNode } from "react";
+import { cleanup, renderHook, waitFor } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../src/i18n/context";
 import { projectSourceImport, resolveSourceWork } from "../src/lib/published-source";
@@ -38,7 +38,7 @@ vi.mock("../src/lib/clipboard", () => ({
 }));
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- Observe user notifications and export promises without coupling hook tests to toast rendering.
-vi.mock("sonner", () => ({ toast: toastMocks }));
+vi.mock("solid-sonner", () => ({ toast: toastMocks }));
 
 import { maxInMemorySourceBytes, useSourceLoader } from "../src/hooks/use-source-loader";
 
@@ -60,8 +60,6 @@ const oversizedContents = (prefix: string) => prefix.padEnd(1_000_001, " ");
 
 const oversizedJsonlContents = (line = '{"loaded":true}\n') =>
   line.repeat(Math.ceil(1_000_001 / line.length));
-
-const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
 
 // Each chunk is released by the test, so the count reflects exactly how far the
 // reader got rather than how fast the queue filled.
@@ -129,7 +127,7 @@ const setup = (overrides: Partial<Parameters<typeof useSourceLoader>[0]> = {}) =
     initialInput: "initial",
     ...overrides,
   };
-  return renderHook(() => useSourceLoader(params), { wrapper });
+  return renderHook(() => useSourceLoader(params), { wrapper: I18nProvider });
 };
 
 describe("useSourceLoader", () => {
@@ -139,58 +137,54 @@ describe("useSourceLoader", () => {
     localStorage.clear();
     mocks.writeClipboardText.mockResolvedValue(true);
   });
+
   afterEach(() => {
+    cleanup();
     vi.unstubAllGlobals();
   });
 
   it("publishes text and parsing mode as one Source Revision", () => {
     const { result } = setup();
-    let publishedRevision = -1;
 
-    act(() => {
-      publishedRevision = result.current.onSourceChange("sample", "json");
-    });
+    const publishedRevision = result.onSourceChange("sample", "json");
+    flush();
 
     expect(publishedRevision).toBe(1);
-    expect(snapshot(result.current).sourceRevision).toBe(1);
-    expect(snapshot(result.current).sourceText).toBe("sample");
-    expect(snapshot(result.current).mode).toBe("json");
+    expect(snapshot(result).sourceRevision).toBe(1);
+    expect(snapshot(result).sourceText).toBe("sample");
+    expect(snapshot(result).mode).toBe("json");
   });
 
   it("returns the exact revision assigned to a text source", () => {
     const { result } = setup();
-    let publishedRevision = -1;
 
-    act(() => {
-      publishedRevision = result.current.onSourceChange("sample");
-    });
+    const publishedRevision = result.onSourceChange("sample");
+    flush();
 
     expect(publishedRevision).toBe(1);
-    expect(snapshot(result.current).sourceRevision).toBe(1);
+    expect(snapshot(result).sourceRevision).toBe(1);
   });
 
   it("keeps the published Source stable while a replacement file is read", async () => {
     const controlled = createControlledStreamFile('{"replacement":true}', "replacement.json");
     const { result } = setup();
-    let readPromise: Promise<void> | undefined;
 
-    act(() => result.current.onSourceChange('{"current":true}'));
-    const currentRevision = snapshot(result.current).sourceRevision;
-    act(() => {
-      readPromise = result.current.onFileDrop(controlled.file);
-    });
+    result.onSourceChange('{"current":true}');
+    flush();
+    const currentRevision = snapshot(result).sourceRevision;
+    const readPromise = result.onFileDrop(controlled.file);
+    flush();
 
     expect(controlled.stream).toHaveBeenCalledTimes(1);
-    expect(snapshot(result.current).sourceText).toBe('{"current":true}');
-    expect(snapshot(result.current).sourceAccess).toBeNull();
-    expect(snapshot(result.current).sourceRevision).toBe(currentRevision);
+    expect(snapshot(result).sourceText).toBe('{"current":true}');
+    expect(snapshot(result).sourceAccess).toBeNull();
+    expect(snapshot(result).sourceRevision).toBe(currentRevision);
 
-    await act(async () => {
-      controlled.complete();
-      await readPromise;
-    });
-    expect(snapshot(result.current).sourceText).toBe('{"replacement":true}');
-    expect(snapshot(result.current).sourceRevision).toBe(currentRevision + 1);
+    controlled.complete();
+    await readPromise;
+    flush();
+    expect(snapshot(result).sourceText).toBe('{"replacement":true}');
+    expect(snapshot(result).sourceRevision).toBe(currentRevision + 1);
   });
 
   it("publishes text and imported files while restoring text after a read failure", async () => {
@@ -199,42 +193,41 @@ describe("useSourceLoader", () => {
     const broken = createFailingStreamFile(readError, "broken.json");
     const { result } = setup();
 
-    act(() => result.current.onSourceChange("edited"));
-    expect(snapshot(result.current).sourceText).toBe("edited");
-    expect(snapshot(result.current).sourceRevision).toBe(1);
+    result.onSourceChange("edited");
+    flush();
+    expect(snapshot(result).sourceText).toBe("edited");
+    expect(snapshot(result).sourceRevision).toBe(1);
 
-    await act(() => result.current.onFileDrop(imported.file));
+    await result.onFileDrop(imported.file);
+    flush();
     expect(imported.stream).toHaveBeenCalledTimes(1);
-    expect(snapshot(result.current).importedFile).toBe(imported.file);
-    expect(snapshot(result.current).sourceText).toBe('{"imported":true}');
+    expect(snapshot(result).importedFile).toBe(imported.file);
+    expect(snapshot(result).sourceText).toBe('{"imported":true}');
 
-    await act(() => result.current.onFileDrop(broken.file));
+    await result.onFileDrop(broken.file);
+    flush();
     expect(broken.stream).toHaveBeenCalledTimes(1);
-    expect(snapshot(result.current).sourceText).toBe('{"imported":true}');
-    expect(snapshot(result.current).readingFile).toBeNull();
+    expect(snapshot(result).sourceText).toBe('{"imported":true}');
+    expect(snapshot(result).readingFile).toBeNull();
     expect(toastMocks.error).toHaveBeenCalledWith("Failed to read file");
   });
 
   it("reports read progress and ignores an obsolete read failure", async () => {
     const controlled = createControlledStreamFile("slow", "slow.json");
     const { result } = setup();
-    let readPromise: Promise<void> | undefined;
 
-    act(() => {
-      readPromise = result.current.onFileDrop(controlled.file);
-    });
-    await act(async () => {
-      controlled.enqueue("sl");
-    });
-    expect(snapshot(result.current).readProgress).toBe(0.5);
+    const readPromise = result.onFileDrop(controlled.file);
+    flush();
+    controlled.enqueue("sl");
+    await waitFor(() => expect(snapshot(result).readProgress).toBe(0.5));
 
-    act(() => result.current.onSourceChange("replacement"));
-    await act(async () => {
-      controlled.fail(new Error("obsolete"));
-      await readPromise;
-    });
+    result.onSourceChange("replacement");
+    flush();
+    controlled.fail(new Error("obsolete"));
+    await readPromise;
+    flush();
 
-    expect(snapshot(result.current).sourceText).toBe("replacement");
+    expect(snapshot(result).sourceText).toBe("replacement");
     expect(toastMocks.error).not.toHaveBeenCalled();
   });
 
@@ -242,21 +235,20 @@ describe("useSourceLoader", () => {
     const controlled = createControlledStreamFile("stale", "slow.json");
     const { result } = setup();
 
-    act(() => result.current.onSourceChange("x".repeat(1_000_001)));
-    expect(snapshot(result.current).sourceText).toHaveLength(1_000_001);
+    result.onSourceChange("x".repeat(1_000_001));
+    flush();
+    expect(snapshot(result).sourceText).toHaveLength(1_000_001);
 
-    let readPromise: Promise<void> | undefined;
-    act(() => {
-      readPromise = result.current.onFileDrop(controlled.file);
-    });
-    act(() => result.current.onSourceChange("replacement"));
-    await act(async () => {
-      controlled.complete();
-      await readPromise;
-    });
+    const readPromise = result.onFileDrop(controlled.file);
+    flush();
+    result.onSourceChange("replacement");
+    flush();
+    controlled.complete();
+    await readPromise;
+    flush();
 
-    expect(snapshot(result.current).sourceText).toBe("replacement");
-    expect(snapshot(result.current).importedFile).toBeNull();
+    expect(snapshot(result).sourceText).toBe("replacement");
+    expect(snapshot(result).importedFile).toBeNull();
   });
 
   it("switches a large file between streaming and imported modes", async () => {
@@ -264,21 +256,24 @@ describe("useSourceLoader", () => {
     const { file, stream } = createStreamFile(contents, "large.jsonl");
     const { result } = setup();
 
-    await act(() => result.current.onFileDrop(file, "auto"));
-    expect(snapshot(result.current).sourceAccess?.getFile()).toBe(file);
-    expect(snapshot(result.current).sourceText).toBe("");
+    await result.onFileDrop(file, "auto");
+    flush();
+    expect(snapshot(result).sourceAccess?.getFile()).toBe(file);
+    expect(snapshot(result).sourceText).toBe("");
     expect(stream).not.toHaveBeenCalled();
 
-    await act(() => result.current.onFileDrop(file, "json"));
-    await waitFor(() => expect(snapshot(result.current).importedFile).toBe(file));
+    await result.onFileDrop(file, "json");
+    flush();
+    await waitFor(() => expect(snapshot(result).importedFile).toBe(file));
     expect(stream).toHaveBeenCalledTimes(1);
-    expect(snapshot(result.current).sourceText).toBe(contents);
-    expect(snapshot(result.current).mode).toBe("json");
+    expect(snapshot(result).sourceText).toBe(contents);
+    expect(snapshot(result).mode).toBe("json");
 
-    await act(() => result.current.onFileDrop(file, "jsonl"));
-    expect(snapshot(result.current).sourceAccess?.getFile()).toBe(file);
-    expect(snapshot(result.current).sourceText).toBe("");
-    expect(snapshot(result.current).mode).toBe("jsonl");
+    await result.onFileDrop(file, "jsonl");
+    flush();
+    expect(snapshot(result).sourceAccess?.getFile()).toBe(file);
+    expect(snapshot(result).sourceText).toBe("");
+    expect(snapshot(result).mode).toBe("jsonl");
   });
 
   it("releases a completed record worker when replacing a streamed source", async () => {
@@ -287,8 +282,9 @@ describe("useSourceLoader", () => {
     const { file } = createStreamFile(contents, "large.jsonl");
     const { result } = setup();
 
-    await act(() => result.current.onFileDrop(file, "jsonl"));
-    const access = snapshot(result.current).sourceAccess!;
+    await result.onFileDrop(file, "jsonl");
+    flush();
+    const access = snapshot(result).sourceAccess!;
     const recordsPromise = access.readRecords(new Set([1]));
     await waitFor(() => expect(ControlledRecordWorker.instances).toHaveLength(1));
     const worker = ControlledRecordWorker.instances[0]!;
@@ -301,25 +297,23 @@ describe("useSourceLoader", () => {
     expect(records.size).toBe(1);
     expect(worker.terminate).not.toHaveBeenCalled();
 
-    act(() => result.current.onSourceChange("replacement"));
+    result.onSourceChange("replacement");
+    flush();
 
     expect(worker.terminate).toHaveBeenCalledOnce();
     await expect(access.readRecords(new Set())).rejects.toMatchObject({ name: "AbortError" });
   });
 
-  it("keeps streamed access alive through StrictMode checks and releases it on unmount", async () => {
-    const strictWrapper = ({ children }: { children: ReactNode }) => (
-      <StrictMode>
-        <I18nProvider>{children}</I18nProvider>
-      </StrictMode>
-    );
+  it("keeps streamed access alive while mounted and releases it on unmount", async () => {
     const { file } = createStreamFile(oversizedJsonlContents(), "large.jsonl");
-    const { result, unmount } = renderHook(() => useSourceLoader({ initialInput: "initial" }), {
-      wrapper: strictWrapper,
-    });
+    const { result, cleanup: unmount } = renderHook(
+      () => useSourceLoader({ initialInput: "initial" }),
+      { wrapper: I18nProvider },
+    );
 
-    await act(() => result.current.onFileDrop(file, "jsonl"));
-    const access = snapshot(result.current).sourceAccess!;
+    await result.onFileDrop(file, "jsonl");
+    flush();
+    const access = snapshot(result).sourceAccess!;
     await expect(access.readRecords(new Set())).resolves.toEqual(new Map());
 
     unmount();
@@ -335,10 +329,11 @@ describe("useSourceLoader", () => {
       const slice = vi.spyOn(file, "slice");
       const { result } = setup();
 
-      await act(() => result.current.onFileDrop(file, "auto"));
+      await result.onFileDrop(file, "auto");
+      flush();
 
-      expect(snapshot(result.current).sourceAccess?.getFile()).toBe(file);
-      expect(snapshot(result.current).importedFile).toBeNull();
+      expect(snapshot(result).sourceAccess?.getFile()).toBe(file);
+      expect(snapshot(result).importedFile).toBeNull();
       expect(stream).not.toHaveBeenCalled();
       expect(slice).toHaveBeenCalledWith(0, sourceDetectionProbeByteBudget + 1);
     },
@@ -349,9 +344,10 @@ describe("useSourceLoader", () => {
     const { file, stream } = createStreamFile(contents, "trace.txt");
     const { result } = setup();
 
-    await act(() => result.current.onFileDrop(file, "auto"));
+    await result.onFileDrop(file, "auto");
+    flush();
 
-    expect(snapshot(result.current).sourceAccess?.getFile()).toBe(file);
+    expect(snapshot(result).sourceAccess?.getFile()).toBe(file);
     expect(stream).not.toHaveBeenCalled();
   });
 
@@ -366,10 +362,11 @@ describe("useSourceLoader", () => {
     const { file, stream } = createStreamFile(contents, "misleading.jsonl");
     const { result } = setup();
 
-    await act(() => result.current.onFileDrop(file, "auto"));
+    await result.onFileDrop(file, "auto");
+    flush();
 
-    expect(snapshot(result.current).sourceAccess).toBeNull();
-    expect(snapshot(result.current).importedFile).toBe(file);
+    expect(snapshot(result).sourceAccess).toBeNull();
+    expect(snapshot(result).importedFile).toBe(file);
     expect(stream).toHaveBeenCalledOnce();
   });
 
@@ -386,10 +383,11 @@ describe("useSourceLoader", () => {
     Object.defineProperty(file, "size", { value: maxInMemorySourceBytes + 1 });
     const { result } = setup();
 
-    await act(() => result.current.onFileDrop(file, "auto"));
+    await result.onFileDrop(file, "auto");
+    flush();
 
-    expect(snapshot(result.current).sourceAccess?.getFile()).toBe(file);
-    expect(snapshot(result.current).importedFile).toBeNull();
+    expect(snapshot(result).sourceAccess?.getFile()).toBe(file);
+    expect(snapshot(result).importedFile).toBeNull();
     expect(stream).not.toHaveBeenCalled();
     expect(toastMocks.error).not.toHaveBeenCalled();
   });
@@ -401,11 +399,12 @@ describe("useSourceLoader", () => {
       Object.defineProperty(file, "size", { value: maxInMemorySourceBytes + 1 });
       const { result } = setup();
 
-      await act(() => result.current.onFileDrop(file, mode));
+      await result.onFileDrop(file, mode);
+      flush();
 
-      expect(snapshot(result.current).sourceText).toBe("initial");
-      expect(snapshot(result.current).sourceAccess).toBeNull();
-      expect(snapshot(result.current).readingFile).toBeNull();
+      expect(snapshot(result).sourceText).toBe("initial");
+      expect(snapshot(result).sourceAccess).toBeNull();
+      expect(snapshot(result).readingFile).toBeNull();
       expect(stream).not.toHaveBeenCalled();
       expect(toastMocks.error).toHaveBeenCalledWith(
         "File is too large to load as JSON — choose JSONL to stream it",
@@ -418,10 +417,11 @@ describe("useSourceLoader", () => {
     Object.defineProperty(file, "size", { value: maxInMemorySourceBytes + 1 });
     const { result } = setup();
 
-    await act(() => result.current.onFileDrop(file, "auto"));
+    await result.onFileDrop(file, "auto");
+    flush();
 
-    expect(snapshot(result.current).sourceAccess?.getFile()).toBe(file);
-    expect(snapshot(result.current).readingFile).toBeNull();
+    expect(snapshot(result).sourceAccess?.getFile()).toBe(file);
+    expect(snapshot(result).readingFile).toBeNull();
     expect(stream).not.toHaveBeenCalled();
     expect(toastMocks.error).not.toHaveBeenCalled();
   });
@@ -429,55 +429,47 @@ describe("useSourceLoader", () => {
   it("cancels a content probe superseded by a text source", async () => {
     const controlled = createControlledProbeFile();
     const { result } = setup();
-    let importPromise: Promise<void> | undefined;
 
-    act(() => {
-      importPromise = result.current.onFileDrop(controlled.file, "auto");
-    });
+    const importPromise = result.onFileDrop(controlled.file, "auto");
+    flush();
     expect(controlled.probeStream).toHaveBeenCalledOnce();
 
-    act(() => result.current.onSourceChange("replacement"));
-    await act(async () => {
-      await importPromise;
-    });
+    result.onSourceChange("replacement");
+    flush();
+    await importPromise;
+    flush();
 
     expect(controlled.isProbeCanceled()).toBe(true);
     expect(controlled.stream).not.toHaveBeenCalled();
-    expect(snapshot(result.current).sourceText).toBe("replacement");
-    expect(snapshot(result.current).sourceAccess).toBeNull();
+    expect(snapshot(result).sourceText).toBe("replacement");
+    expect(snapshot(result).sourceAccess).toBeNull();
   });
 
   it("cancels a content probe when a newer file is selected", async () => {
     const stale = createControlledProbeFile("stale.txt");
     const fresh = createStreamFile(oversizedJsonlContents(), "fresh.data");
     const { result } = setup();
-    let stalePromise: Promise<void> | undefined;
 
-    act(() => {
-      stalePromise = result.current.onFileDrop(stale.file, "auto");
-    });
-    await act(async () => {
-      await result.current.onFileDrop(fresh.file, "jsonl");
-      await stalePromise;
-    });
+    const stalePromise = result.onFileDrop(stale.file, "auto");
+    flush();
+    await result.onFileDrop(fresh.file, "jsonl");
+    await stalePromise;
+    flush();
 
     expect(stale.isProbeCanceled()).toBe(true);
     expect(stale.stream).not.toHaveBeenCalled();
-    expect(snapshot(result.current).sourceAccess?.getFile()).toBe(fresh.file);
+    expect(snapshot(result).sourceAccess?.getFile()).toBe(fresh.file);
   });
 
   it("cancels an in-flight content probe when the owner unmounts", async () => {
     const controlled = createControlledProbeFile();
-    const { result, unmount } = setup();
-    let importPromise: Promise<void> | undefined;
+    const { result, cleanup: unmount } = setup();
 
-    act(() => {
-      importPromise = result.current.onFileDrop(controlled.file, "auto");
-    });
+    const importPromise = result.onFileDrop(controlled.file, "auto");
+    flush();
     unmount();
-    await act(async () => {
-      await importPromise;
-    });
+    await importPromise;
+    flush();
 
     expect(controlled.isProbeCanceled()).toBe(true);
     expect(controlled.stream).not.toHaveBeenCalled();
@@ -489,55 +481,51 @@ describe("useSourceLoader", () => {
       "large.json",
     );
     const { result } = setup();
-    let readPromise: Promise<void> | undefined;
 
-    act(() => {
-      readPromise = result.current.onFileDrop(controlled.file, "json");
-    });
-    expect(snapshot(result.current).mode).toBe("auto");
-    expect(snapshot(result.current).sourceRevision).toBe(0);
+    const readPromise = result.onFileDrop(controlled.file, "json");
+    flush();
+    expect(snapshot(result).mode).toBe("auto");
+    expect(snapshot(result).sourceRevision).toBe(0);
 
-    await act(async () => {
-      controlled.complete();
-      await readPromise;
-    });
+    controlled.complete();
+    await readPromise;
+    flush();
 
-    expect(snapshot(result.current).sourceAccess).toBeNull();
-    expect(snapshot(result.current).importedFile).toBe(controlled.file);
-    expect(snapshot(result.current).mode).toBe("json");
-    expect(snapshot(result.current).sourceRevision).toBe(1);
+    expect(snapshot(result).sourceAccess).toBeNull();
+    expect(snapshot(result).importedFile).toBe(controlled.file);
+    expect(snapshot(result).mode).toBe("json");
+    expect(snapshot(result).sourceRevision).toBe(1);
   });
 
   it("imports a chosen file through the same path as a drop", async () => {
     const { file, stream } = createStreamFile('{"file":true}', "opened.json");
     const { result } = setup();
 
-    await act(() => result.current.onFileDrop(file));
+    await result.onFileDrop(file);
+    flush();
 
     expect(stream).toHaveBeenCalledTimes(1);
-    expect(snapshot(result.current).importedFile).toBe(file);
+    expect(snapshot(result).importedFile).toBe(file);
   });
 
   it("cancels a superseded read instead of decoding a file nobody wants", async () => {
     const controlled = createControlledStreamFile("stale", "slow.json");
     const { result } = setup();
 
-    let readPromise: Promise<void> | undefined;
-    act(() => {
-      readPromise = result.current.onFileDrop(controlled.file);
-    });
-    act(() => controlled.enqueue("partial"));
+    const readPromise = result.onFileDrop(controlled.file);
+    flush();
+    controlled.enqueue("partial");
     expect(controlled.isCanceled()).toBe(false);
 
-    act(() => result.current.onSourceChange("replacement"));
-    await act(async () => {
-      await readPromise;
-    });
+    result.onSourceChange("replacement");
+    flush();
+    await readPromise;
+    flush();
 
     expect(controlled.isCanceled()).toBe(true);
-    expect(snapshot(result.current).sourceText).toBe("replacement");
-    expect(snapshot(result.current).importedFile).toBeNull();
-    expect(snapshot(result.current).readingFile).toBeNull();
+    expect(snapshot(result).sourceText).toBe("replacement");
+    expect(snapshot(result).importedFile).toBeNull();
+    expect(snapshot(result).readingFile).toBeNull();
     // Cancelling is the caller's own doing, so it must not look like a failure.
     expect(toastMocks.error).not.toHaveBeenCalled();
   });
@@ -547,30 +535,26 @@ describe("useSourceLoader", () => {
     const { file: fresh, stream } = createStreamFile('{"fresh":true}', "fresh.json");
     const { result } = setup();
 
-    let stalePromise: Promise<void> | undefined;
-    act(() => {
-      stalePromise = result.current.onFileDrop(stale.file);
-    });
-    await act(async () => {
-      await result.current.onFileDrop(fresh);
-      await stalePromise;
-    });
+    const stalePromise = result.onFileDrop(stale.file);
+    flush();
+    await result.onFileDrop(fresh);
+    await stalePromise;
+    flush();
 
     expect(stale.isCanceled()).toBe(true);
     expect(stream).toHaveBeenCalledTimes(1);
-    expect(snapshot(result.current).importedFile).toBe(fresh);
-    expect(snapshot(result.current).sourceText).toBe('{"fresh":true}');
+    expect(snapshot(result).importedFile).toBe(fresh);
+    expect(snapshot(result).sourceText).toBe('{"fresh":true}');
     expect(toastMocks.error).not.toHaveBeenCalled();
   });
 
-  it("cancels an in-flight read when the owner unmounts", async () => {
+  it("cancels an in-flight read when the owner unmounts", () => {
     const controlled = createControlledStreamFile("stale", "slow.json");
-    const { result, unmount } = setup();
+    const { result, cleanup: unmount } = setup();
 
-    act(() => {
-      void result.current.onFileDrop(controlled.file);
-    });
-    act(() => controlled.enqueue("partial"));
+    void result.onFileDrop(controlled.file);
+    flush();
+    controlled.enqueue("partial");
 
     unmount();
 
@@ -582,77 +566,72 @@ describe("useSourceLoader", () => {
     const { file } = createFailingStreamFile(new Error("disk gone"), "broken.json");
     const { result } = setup();
 
-    await act(() => result.current.onFileDrop(file));
+    await result.onFileDrop(file);
+    flush();
 
     expect(toastMocks.error).toHaveBeenCalledWith("Failed to read file");
-    expect(snapshot(result.current).readingFile).toBeNull();
+    expect(snapshot(result).readingFile).toBeNull();
   });
 
   it("stops pulling chunks once a read is superseded", async () => {
     const counted = createCountingStreamFile();
     const { result } = setup();
 
-    let readPromise: Promise<void> | undefined;
-    act(() => {
-      readPromise = result.current.onFileDrop(counted.file);
-    });
+    const readPromise = result.onFileDrop(counted.file);
+    flush();
     for (let chunk = 0; chunk < 3; chunk += 1) {
-      await act(async () => {
-        counted.releaseChunk();
-        await Promise.resolve();
-      });
+      counted.releaseChunk();
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
     }
     const pulledBeforeAbort = counted.pulled();
     expect(pulledBeforeAbort).toBeGreaterThan(0);
 
-    act(() => result.current.onSourceChange("replacement"));
-    await act(async () => {
-      await readPromise;
-    });
+    result.onSourceChange("replacement");
+    flush();
+    await readPromise;
+    flush();
 
     // Five more releases cannot restart a canceled read: at most the one chunk
     // already in flight lands, and the rest of the file is never decoded.
     for (let chunk = 0; chunk < 5; chunk += 1) {
-      await act(async () => {
-        counted.releaseChunk();
-        await Promise.resolve();
-      });
+      counted.releaseChunk();
+      await Promise.resolve();
+      await Promise.resolve();
+      flush();
     }
 
     expect(counted.pulled()).toBeLessThanOrEqual(pulledBeforeAbort + 1);
-    expect(snapshot(result.current).sourceText).toBe("replacement");
+    expect(snapshot(result).sourceText).toBe("replacement");
   });
 
   it("drops a stale read failure toast when a newer source supersedes it while the toaster loads", async () => {
-    let releaseToaster: (() => void) | null = null;
+    const toasterGate: { release: (() => void) | null } = { release: null };
     const { result } = renderHook(
       () =>
         useSourceLoader({
           initialInput: "",
           onToastRequired: () =>
             new Promise<void>((resolve) => {
-              releaseToaster = resolve;
+              toasterGate.release = resolve;
             }),
         }),
-      { wrapper },
+      { wrapper: I18nProvider },
     );
 
     const { file: broken } = createFailingStreamFile(new Error("disk gone"), "broken.json");
-    let dropPromise: Promise<void> | undefined;
-    act(() => {
-      dropPromise = result.current.onFileDrop(broken);
-    });
+    const dropPromise = result.onFileDrop(broken);
+    flush();
 
-    await waitFor(() => expect(releaseToaster).not.toBeNull());
-    act(() => {
-      result.current.onSourceChange('{"fresh":true}');
-      releaseToaster?.();
-    });
-    await act(async () => {
-      await dropPromise;
-    });
+    await waitFor(() => expect(toasterGate.release).not.toBeNull());
+    result.onSourceChange('{"fresh":true}');
+    flush();
+    toasterGate.release?.();
+    await dropPromise;
+    flush();
 
     expect(toastMocks.error).not.toHaveBeenCalled();
-    expect(snapshot(result.current).sourceText).toBe('{"fresh":true}');
+    expect(snapshot(result).sourceText).toBe('{"fresh":true}');
   });
 });

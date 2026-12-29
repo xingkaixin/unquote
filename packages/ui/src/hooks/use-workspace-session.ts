@@ -1,5 +1,5 @@
 import type { JsonlRecord } from "@unquote/core";
-import { useCallback, useMemo } from "react";
+import { createMemo, untrack, type Accessor } from "solid-js";
 import type { AgentDetailSelection } from "../lib/agent-session";
 import { markPerf, measurePerfFn } from "../lib/perf";
 import type { QueryNavigationTarget } from "../lib/query-navigation";
@@ -28,6 +28,11 @@ export type { SelectedPath } from "../lib/workspace-selection";
 const createExpandedPaths = (): ExpandedStringifiedPathsByRecord => new Map();
 
 const noSearchExpandedPaths: ExpandedStringifiedPathsByRecord = new Map();
+
+const defaultSearchExpandedPaths: Accessor<ExpandedStringifiedPathsByRecord> = () =>
+  noSearchExpandedPaths;
+
+const defaultSearchExpansionRevision: Accessor<number> = () => 0;
 
 interface WorkspaceSessionValue extends StringifiedExpansionState {
   selection: ReturnType<typeof createInitialWorkspaceSelectionState>;
@@ -70,51 +75,63 @@ const collectAllStringifiedPaths = (record: JsonlRecord, seed: ReadonlySet<strin
 };
 
 export const useWorkspaceSession = (
-  sourceRevision: SourceRevision,
-  searchExpandedPaths: ExpandedStringifiedPathsByRecord = noSearchExpandedPaths,
-  searchExpansionRevision = 0,
+  sourceRevision: Accessor<SourceRevision>,
+  searchExpandedPaths: Accessor<ExpandedStringifiedPathsByRecord> = defaultSearchExpandedPaths,
+  searchExpansionRevision: Accessor<number> = defaultSearchExpansionRevision,
 ) => {
-  const [workspaceState, updateWorkspace, replaceWorkspaceForRevision] = useSourceRevisionState(
-    sourceRevision,
-    createWorkspaceSessionValue,
-  );
-  const { expandedPaths, searchExpansionSuppressions } = workspaceState;
-  const displayedExpandedPaths = useMemo(
-    () =>
-      projectExpandedStringifiedPaths(
-        { expandedPaths, searchExpansionSuppressions },
-        searchExpandedPaths,
-        searchExpansionRevision,
-      ),
-    [expandedPaths, searchExpandedPaths, searchExpansionRevision, searchExpansionSuppressions],
-  );
-  const dispatchSelection = useCallback(
-    (action: WorkspaceSelectionAction) => {
+  const [workspaceState, , replaceWorkspaceForRevision, updateWorkspaceForRevision] =
+    useSourceRevisionState(sourceRevision, createWorkspaceSessionValue);
+  const displayedExpandedPaths = createMemo(() => {
+    const current = workspaceState();
+    return projectExpandedStringifiedPaths(
+      {
+        expandedPaths: current.expandedPaths,
+        searchExpansionSuppressions: current.searchExpansionSuppressions,
+      },
+      searchExpandedPaths(),
+      searchExpansionRevision(),
+    );
+  });
+
+  const setSampleExpansions = (
+    revision: SourceRevision,
+    entries: readonly { recordId: string; paths: readonly string[] }[],
+  ) => {
+    replaceWorkspaceForRevision(revision, {
+      ...createWorkspaceSessionValue(),
+      expandedPaths: new Map(entries.map(({ recordId, paths }) => [recordId, new Set(paths)])),
+    });
+  };
+
+  const revisionActions = createMemo(() => {
+    const revision = sourceRevision();
+    const initial = createWorkspaceSessionValue();
+    const updateWorkspace = (updater: SourceRevisionUpdater<WorkspaceSessionValue>) => {
+      if (untrack(sourceRevision) !== revision) {
+        return;
+      }
+      updateWorkspaceForRevision(revision, initial, updater);
+    };
+
+    const dispatchSelection = (action: WorkspaceSelectionAction) => {
       updateWorkspace((current) => {
         const selection = reduceWorkspaceSelection(current.selection, action);
         return selection === current.selection ? current : { ...current, selection };
       });
-    },
-    [updateWorkspace],
-  );
-  const setExpandedPaths = useCallback(
-    (updater: SourceRevisionUpdater<ExpandedStringifiedPathsByRecord>) => {
+    };
+
+    const setExpandedPaths = (updater: SourceRevisionUpdater<ExpandedStringifiedPathsByRecord>) => {
       updateWorkspace((current) => {
         const expandedPaths = updater(current.expandedPaths);
         return expandedPaths === current.expandedPaths ? current : { ...current, expandedPaths };
       });
-    },
-    [updateWorkspace],
-  );
-  const scrollToPath = useCallback(
-    (recordId: string, pathText: string) => {
-      dispatchSelection({ type: "scrollToPath", recordId, pathText });
-    },
-    [dispatchSelection],
-  );
+    };
 
-  const selectPath = useCallback(
-    (
+    const scrollToPath = (recordId: string, pathText: string) => {
+      dispatchSelection({ type: "scrollToPath", recordId, pathText });
+    };
+
+    const selectPath = (
       selection: SelectedPath,
       stringifiedPathChain: readonly string[] = [],
       options?: { scroll?: boolean },
@@ -129,62 +146,32 @@ export const useWorkspaceSession = (
           addExpandedStringifiedPaths(current, selection.recordId, stringifiedPathChain),
         );
       }
-    },
-    [dispatchSelection, setExpandedPaths],
-  );
+    };
 
-  const selectNode = useCallback(
-    (record: JsonlRecord, row: TreeRow) =>
-      selectPath(createSelectionFromRow(record, row), [], { scroll: false }),
-    [selectPath],
-  );
+    const selectNode = (record: JsonlRecord, row: TreeRow) =>
+      selectPath(createSelectionFromRow(record, row), [], { scroll: false });
 
-  const selectRecord = useCallback(
-    (record: JsonlRecord, options?: { scroll?: boolean }) => {
+    const selectRecord = (record: JsonlRecord, options?: { scroll?: boolean }) => {
       dispatchSelection({
         type: "selectRecord",
         recordId: record.id,
         ...(options?.scroll === false ? { scroll: false } : {}),
       });
-    },
-    [dispatchSelection],
-  );
+    };
 
-  const selectAgentDetail = useCallback(
-    (selection: AgentDetailSelection) => {
+    const selectAgentDetail = (selection: AgentDetailSelection) => {
       dispatchSelection({ type: "selectAgentDetail", selection });
-    },
-    [dispatchSelection],
-  );
+    };
 
-  const openAgentRecord = useCallback(
-    (selection: AgentDetailSelection, recordId: string) => {
+    const openAgentRecord = (selection: AgentDetailSelection, recordId: string) => {
       dispatchSelection({ type: "openAgentRecord", selection, recordId });
-    },
-    [dispatchSelection],
-  );
+    };
 
-  const setSampleExpansions = useCallback(
-    (
-      revision: SourceRevision,
-      entries: readonly { recordId: string; paths: readonly string[] }[],
-    ) => {
-      replaceWorkspaceForRevision(revision, {
-        ...createWorkspaceSessionValue(),
-        expandedPaths: new Map(entries.map(({ recordId, paths }) => [recordId, new Set(paths)])),
-      });
-    },
-    [replaceWorkspaceForRevision],
-  );
-
-  const expandAll = useCallback(
-    (records: readonly JsonlRecord[]) => {
+    const expandAll = (records: readonly JsonlRecord[]) => {
+      const searchPaths = searchExpandedPaths();
+      const searchRev = searchExpansionRevision();
       updateWorkspace((current) => {
-        const displayedPaths = projectExpandedStringifiedPaths(
-          current,
-          searchExpandedPaths,
-          searchExpansionRevision,
-        );
+        const displayedPaths = projectExpandedStringifiedPaths(current, searchPaths, searchRev);
         const expandedPaths = measurePerfFn("expand:all:collect", () =>
           replaceExpandedStringifiedPathsBatch(
             current.expandedPaths,
@@ -203,41 +190,29 @@ export const useWorkspaceSession = (
         return expandedPaths === current.expandedPaths ? current : { ...current, expandedPaths };
       });
       markPerf("expand:all:set-state");
-    },
-    [searchExpandedPaths, searchExpansionRevision, updateWorkspace],
-  );
+    };
 
-  const collapseAll = useCallback(
-    (recordIds: readonly string[]) => {
+    const collapseAll = (recordIds: readonly string[]) => {
+      const searchPaths = searchExpandedPaths();
+      const searchRev = searchExpansionRevision();
       updateWorkspace((current) =>
-        collapseExpandedStringifiedPaths(
-          current,
-          recordIds,
-          "all",
-          searchExpandedPaths,
-          searchExpansionRevision,
-        ),
+        collapseExpandedStringifiedPaths(current, recordIds, "all", searchPaths, searchRev),
       );
-    },
-    [searchExpandedPaths, searchExpansionRevision, updateWorkspace],
-  );
+    };
 
-  const togglePath = useCallback(
-    (recordId: string, path: string) => {
+    const togglePath = (recordId: string, path: string) => {
       markPerf("expand:path");
+      const searchPaths = searchExpandedPaths();
+      const searchRev = searchExpansionRevision();
       updateWorkspace((current) => {
-        const displayedPaths = projectExpandedStringifiedPaths(
-          current,
-          searchExpandedPaths,
-          searchExpansionRevision,
-        );
+        const displayedPaths = projectExpandedStringifiedPaths(current, searchPaths, searchRev);
         if (getExpandedStringifiedPaths(displayedPaths, recordId).has(path)) {
           return collapseExpandedStringifiedPaths(
             current,
             [recordId],
             new Set([path]),
-            searchExpandedPaths,
-            searchExpansionRevision,
+            searchPaths,
+            searchRev,
           );
         }
 
@@ -246,17 +221,12 @@ export const useWorkspaceSession = (
           expandedPaths: addExpandedStringifiedPaths(current.expandedPaths, recordId, [path]),
         };
       });
-    },
-    [searchExpandedPaths, searchExpansionRevision, updateWorkspace],
-  );
+    };
 
-  const clearScrollIntent = useCallback(
-    () => dispatchSelection({ type: "clearScrollIntent" }),
-    [dispatchSelection],
-  );
-  const navigate = useCallback(
-    (navigation: QueryNavigationTarget) => {
-      if (!belongsToSourceRevision(sourceRevision, navigation)) {
+    const clearScrollIntent = () => dispatchSelection({ type: "clearScrollIntent" });
+
+    const navigate = (navigation: QueryNavigationTarget) => {
+      if (!belongsToSourceRevision(revision, navigation)) {
         return;
       }
 
@@ -278,28 +248,71 @@ export const useWorkspaceSession = (
         },
         navigation.target.stringifiedPathChain,
       );
-    },
-    [clearScrollIntent, scrollToPath, selectPath, sourceRevision],
-  );
+    };
+
+    return {
+      navigate,
+      selectPath,
+      selectNode,
+      selectRecord,
+      selectAgentDetail,
+      openAgentRecord,
+      scrollToPath,
+      expandAll,
+      collapseAll,
+      togglePath,
+      clearScrollIntent,
+    };
+  });
 
   return {
-    displayedExpandedPaths,
-    state: {
-      sourceRevision,
-      selection: workspaceState.selection,
-      expandedPaths: workspaceState.expandedPaths,
+    get displayedExpandedPaths() {
+      return displayedExpandedPaths();
     },
-    navigate,
-    selectPath,
-    selectNode,
-    selectRecord,
-    selectAgentDetail,
-    openAgentRecord,
-    scrollToPath,
+    state: {
+      get sourceRevision() {
+        return sourceRevision();
+      },
+      get selection() {
+        return workspaceState().selection;
+      },
+      get expandedPaths() {
+        return workspaceState().expandedPaths;
+      },
+    },
+    get navigate() {
+      return revisionActions().navigate;
+    },
+    get selectPath() {
+      return revisionActions().selectPath;
+    },
+    get selectNode() {
+      return revisionActions().selectNode;
+    },
+    get selectRecord() {
+      return revisionActions().selectRecord;
+    },
+    get selectAgentDetail() {
+      return revisionActions().selectAgentDetail;
+    },
+    get openAgentRecord() {
+      return revisionActions().openAgentRecord;
+    },
+    get scrollToPath() {
+      return revisionActions().scrollToPath;
+    },
     setSampleExpansions,
-    expandAll,
-    collapseAll,
-    togglePath,
-    clearScrollIntent,
+    get expandAll() {
+      return revisionActions().expandAll;
+    },
+    get collapseAll() {
+      return revisionActions().collapseAll;
+    },
+    get togglePath() {
+      return revisionActions().togglePath;
+    },
+    get clearScrollIntent() {
+      return revisionActions().clearScrollIntent;
+    },
   };
 };

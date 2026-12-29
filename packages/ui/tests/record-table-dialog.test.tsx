@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseInput } from "@unquote/core";
 import { RecordTableDialog } from "../src/components/record-table-dialog";
@@ -14,7 +15,7 @@ it("filters selected columns and returns a matching row to its canonical record"
   const records = parseInput(text, { forcedFormat: "jsonl" }).records;
   const onOpenRecord = vi.fn();
   const onClose = vi.fn();
-  render(
+  render(() => (
     <I18nProvider>
       <RecordTableDialog
         source={createTextSourceRevision(1, text, "jsonl")}
@@ -23,11 +24,12 @@ it("filters selected columns and returns a matching row to its canonical record"
         onOpenRecord={onOpenRecord}
         onClose={onClose}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   await screen.findByRole("dialog");
   await user.selectOptions(screen.getByRole("combobox", { name: "Condition" }), "greater");
   fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "15" } });
+  flush();
   await user.click(screen.getByRole("button", { name: "Apply and scan" }));
   expect(
     await screen.findByText("1 matches · 2 scanned · 0 invalid lines skipped"),
@@ -41,7 +43,7 @@ it("replaces conditions when drilling into a profile count", async () => {
   const user = userEvent.setup();
   const text = '{"price":10}\n{"price":null}\n{}';
   const records = parseInput(text, { forcedFormat: "jsonl" }).records;
-  render(
+  render(() => (
     <I18nProvider>
       <RecordTableDialog
         source={createTextSourceRevision(1, text, "jsonl")}
@@ -50,8 +52,8 @@ it("replaces conditions when drilling into a profile count", async () => {
         onOpenRecord={vi.fn()}
         onClose={vi.fn()}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   await screen.findByRole("dialog");
   await user.click(screen.getByRole("button", { name: "Apply and scan" }));
   await user.click(await screen.findByRole("button", { name: "$.price: Missing (1)" }));

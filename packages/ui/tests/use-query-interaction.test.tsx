@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { cleanup, renderHook, waitFor } from "@solidjs/testing-library";
 import type { ParseResult } from "@unquote/core";
 import { parseInput } from "@unquote/core";
+import { createMemo, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memorySearchDebounceMs, useQueryInteraction } from "../src/hooks/use-query-interaction";
 import { createTextSourceRevision } from "../src/lib/published-source";
@@ -28,17 +29,29 @@ interface RevisionedQueryProps {
   parseResult: ParseResult;
 }
 
-const renderRevisionedQuery = (initialProps: RevisionedQueryProps) =>
-  renderHook(
-    ({ sourceRevision, parseResult }: RevisionedQueryProps) =>
-      useQueryInteraction({
-        source: createSource(source, sourceRevision),
-        resultRevision: sourceRevision,
-        result: parseResult,
-        translateError: (reason) => reason,
-      }),
-    { initialProps },
-  );
+const renderRevisionedQuery = (initialProps: RevisionedQueryProps) => {
+  const [props, setProps] = createSignal(initialProps);
+  const rendered = renderHook(() => {
+    const currentSource = createMemo(() => createSource(source, props().sourceRevision));
+    return useQueryInteraction({
+      get source() {
+        return currentSource();
+      },
+      get resultRevision() {
+        return props().sourceRevision;
+      },
+      get result() {
+        return props().parseResult;
+      },
+      translateError: (reason) => reason,
+    });
+  });
+  const rerender = (nextProps: RevisionedQueryProps) => {
+    setProps(nextProps);
+    flush();
+  };
+  return { ...rendered, rerender };
+};
 
 describe("useQueryInteraction", () => {
   beforeEach(() => {
@@ -46,6 +59,7 @@ describe("useQueryInteraction", () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
     Reflect.deleteProperty(globalThis, "Worker");
   });
@@ -54,38 +68,49 @@ describe("useQueryInteraction", () => {
     vi.useFakeTimers();
     const { result: query } = renderQuery();
 
-    act(() => query.current.intent.changeToolbarQuery("needle"));
-    expect(query.current.snapshot.searchStatus).toBe("pending");
+    query.intent.changeToolbarQuery("needle");
+    flush();
+    expect(query.snapshot.searchStatus).toBe("pending");
 
-    await act(() => vi.advanceTimersByTimeAsync(memorySearchDebounceMs - 1));
-    expect(query.current.snapshot.searchStatus).toBe("pending");
+    await vi.advanceTimersByTimeAsync(memorySearchDebounceMs - 1);
+    flush();
+    expect(query.snapshot.searchStatus).toBe("pending");
 
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    await act(() => vi.dynamicImportSettled());
-    expect(query.current.snapshot.searchStatus).toBe("complete");
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.dynamicImportSettled();
+    flush();
+    expect(query.snapshot.searchStatus).toBe("complete");
   });
 
   it("runs a submitted search without waiting for the debounce", async () => {
     vi.useFakeTimers();
     const { result: query } = renderQuery();
 
-    act(() => query.current.intent.changeToolbarQuery("needle"));
-    act(() => query.current.intent.submitToolbarQuery("needle"));
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(query.current.snapshot.searchStatus).toBe("complete");
+    query.intent.changeToolbarQuery("needle");
+    flush();
+    query.intent.submitToolbarQuery("needle");
+    flush();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.dynamicImportSettled();
+    flush();
+    expect(query.snapshot.searchStatus).toBe("complete");
 
-    act(() => query.current.intent.searchFromCommand("payload"));
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(query.current.snapshot.searchStatus).toBe("complete");
+    query.intent.searchFromCommand("payload");
+    flush();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.dynamicImportSettled();
+    flush();
+    expect(query.snapshot.searchStatus).toBe("complete");
   });
 
   it("owns search results, filtering, and match navigation behind its interface", async () => {
     const { result: query } = renderQuery();
 
-    act(() => query.current.intent.searchFromCommand("needle"));
+    query.intent.searchFromCommand("needle");
+    flush();
 
-    await waitFor(() => expect(query.current.snapshot.searchStatus).toBe("complete"));
-    expect(query.current.snapshot).toMatchObject({
+    await waitFor(() => expect(query.snapshot.searchStatus).toBe("complete"));
+    expect(query.snapshot).toMatchObject({
       mode: "search",
       recordFilter: "matches",
       matchCount: 2,
@@ -95,12 +120,13 @@ describe("useQueryInteraction", () => {
         pathText: "$.payload",
       },
     });
-    expect(query.current.snapshot.visibleRecords).toHaveLength(2);
-    const firstRequestId = query.current.navigation?.requestId;
+    expect(query.snapshot.visibleRecords).toHaveLength(2);
+    const firstRequestId = query.navigation?.requestId;
 
-    act(() => query.current.intent.nextResult());
-    expect(query.current.snapshot.currentMatchIndex).toBe(1);
-    expect(query.current.navigation).toEqual({
+    query.intent.nextResult();
+    flush();
+    expect(query.snapshot.currentMatchIndex).toBe(1);
+    expect(query.navigation).toEqual({
       requestId: expect.any(Number),
       target: {
         sourceRevision: 0,
@@ -109,8 +135,8 @@ describe("useQueryInteraction", () => {
         pathText: "$.payload",
       },
     });
-    expect(query.current.navigation!.requestId).toBeGreaterThan(firstRequestId!);
-    expect(query.current.snapshot.activeSearchMatch).toMatchObject({
+    expect(query.navigation!.requestId).toBeGreaterThan(firstRequestId!);
+    expect(query.snapshot.activeSearchMatch).toMatchObject({
       recordId: "record-2",
       pathText: "$.payload",
     });
@@ -121,26 +147,28 @@ describe("useQueryInteraction", () => {
     const nextResult = parseInput('{"message":"first"}\n{"message":"second"}', {
       forcedFormat: "jsonl",
     });
-    const { result: query, rerender } = renderHook(
-      ({ parseResult }) =>
-        useQueryInteraction({
-          source: createSource(""),
-          resultRevision: 0,
-          result: parseResult,
-          translateError: (reason) => reason,
-        }),
-      { initialProps: { parseResult: firstResult } },
+    const [parseResult, setParseResult] = createSignal(firstResult);
+    const { result: query } = renderHook(() =>
+      useQueryInteraction({
+        source: createSource(""),
+        resultRevision: 0,
+        get result() {
+          return parseResult();
+        },
+        translateError: (reason) => reason,
+      }),
     );
 
-    expect(query.current.snapshot.visibleRecords).toHaveLength(1);
-    expect(query.current.snapshot.recordsById.size).toBe(1);
-    expect(query.current.snapshot.fileOverview.total).toBe(1);
+    expect(query.snapshot.visibleRecords).toHaveLength(1);
+    expect(query.snapshot.recordsById.size).toBe(1);
+    expect(query.snapshot.fileOverview.total).toBe(1);
 
-    rerender({ parseResult: nextResult });
+    setParseResult(nextResult);
+    flush();
 
-    expect(query.current.snapshot.visibleRecords).toHaveLength(2);
-    expect(query.current.snapshot.recordsById.size).toBe(2);
-    expect(query.current.snapshot.fileOverview.total).toBe(2);
+    expect(query.snapshot.visibleRecords).toHaveLength(2);
+    expect(query.snapshot.recordsById.size).toBe(2);
+    expect(query.snapshot.fileOverview.total).toBe(2);
   });
 
   it("keeps a clear request stable when parser records change", () => {
@@ -148,32 +176,36 @@ describe("useQueryInteraction", () => {
     const nextResult = parseInput('{"message":"first"}\n{"message":"second"}', {
       forcedFormat: "jsonl",
     });
-    const { result: query, rerender } = renderHook(
-      ({ parseResult }) =>
-        useQueryInteraction({
-          source: createSource(""),
-          resultRevision: 0,
-          result: parseResult,
-          translateError: (reason) => reason,
-        }),
-      { initialProps: { parseResult: firstResult } },
+    const [parseResult, setParseResult] = createSignal(firstResult);
+    const { result: query } = renderHook(() =>
+      useQueryInteraction({
+        source: createSource(""),
+        resultRevision: 0,
+        get result() {
+          return parseResult();
+        },
+        translateError: (reason) => reason,
+      }),
     );
 
-    act(() => query.current.intent.setFilter("message"));
-    const clearRequest = query.current.navigation;
+    query.intent.setFilter("message");
+    flush();
+    const clearRequest = query.navigation;
 
-    rerender({ parseResult: nextResult });
+    setParseResult(nextResult);
+    flush();
 
-    expect(query.current.navigation).toBe(clearRequest);
+    expect(query.navigation).toBe(clearRequest);
   });
 
   it("reissues repeated path navigation through its interface", async () => {
     const { result: query } = renderQuery();
 
-    act(() => query.current.intent.submitToolbarQuery("$.payload"));
-    await waitFor(() => expect(query.current.snapshot.searchStatus).toBe("complete"));
-    expect(query.current.snapshot.activeSearchMatch).toBeNull();
-    expect(query.current.navigation?.target).toEqual({
+    query.intent.submitToolbarQuery("$.payload");
+    flush();
+    await waitFor(() => expect(query.snapshot.searchStatus).toBe("complete"));
+    expect(query.snapshot.activeSearchMatch).toBeNull();
+    expect(query.navigation?.target).toEqual({
       sourceRevision: 0,
       kind: "path",
       target: expect.objectContaining({
@@ -181,43 +213,49 @@ describe("useQueryInteraction", () => {
         pathText: "$.payload",
       }),
     });
-    const firstRequestId = query.current.navigation!.requestId;
-    const searchExpansionRevision = query.current.searchExpansionRevision;
+    const firstRequestId = query.navigation!.requestId;
+    const searchExpansionRevision = query.searchExpansionRevision;
     expect(searchExpansionRevision).toBe(0);
 
-    act(() => query.current.intent.submitToolbarQuery("$.payload"));
-    await waitFor(() => expect(query.current.snapshot.searchStatus).toBe("complete"));
-    expect(query.current.navigation!.requestId).toBeGreaterThan(firstRequestId);
-    expect(query.current.navigation?.target.kind).toBe("path");
-    expect(query.current.searchExpansionRevision).toBe(searchExpansionRevision);
+    query.intent.submitToolbarQuery("$.payload");
+    flush();
+    await waitFor(() => expect(query.snapshot.searchStatus).toBe("complete"));
+    expect(query.navigation!.requestId).toBeGreaterThan(firstRequestId);
+    expect(query.navigation?.target.kind).toBe("path");
+    expect(query.searchExpansionRevision).toBe(searchExpansionRevision);
   });
 
   it("versions navigation requests independently from search expansion", async () => {
     const { result: query } = renderQuery();
 
-    act(() => query.current.intent.setFilter("message"));
-    expect(query.current.navigation?.requestId).toBe(1);
-    expect(query.current.searchExpansionRevision).toBe(0);
+    query.intent.setFilter("message");
+    flush();
+    expect(query.navigation?.requestId).toBe(1);
+    expect(query.searchExpansionRevision).toBe(0);
 
-    act(() => query.current.intent.searchFromCommand("needle"));
-    await waitFor(() => expect(query.current.snapshot.searchStatus).toBe("complete"));
-    const firstSearchRevision = query.current.searchExpansionRevision;
+    query.intent.searchFromCommand("needle");
+    flush();
+    await waitFor(() => expect(query.snapshot.searchStatus).toBe("complete"));
+    const firstSearchRevision = query.searchExpansionRevision;
 
-    act(() => query.current.intent.changeCommandInput("unrelated"));
-    expect(query.current.searchExpansionRevision).toBe(firstSearchRevision);
+    query.intent.changeCommandInput("unrelated");
+    flush();
+    expect(query.searchExpansionRevision).toBe(firstSearchRevision);
 
-    act(() => query.current.intent.nextResult());
-    expect(query.current.searchExpansionRevision).toBe(firstSearchRevision + 1);
+    query.intent.nextResult();
+    flush();
+    expect(query.searchExpansionRevision).toBe(firstSearchRevision + 1);
   });
 
   it("exposes path counts and only the active navigation target", async () => {
     const { result: query } = renderQuery();
 
-    act(() => query.current.intent.submitToolbarQuery("$.payload"));
-    await waitFor(() => expect(query.current.snapshot.searchStatus).toBe("complete"));
+    query.intent.submitToolbarQuery("$.payload");
+    flush();
+    await waitFor(() => expect(query.snapshot.searchStatus).toBe("complete"));
 
-    expect(query.current.snapshot.pathMatchCount).toBe(2);
-    expect(query.current.navigation?.target).toEqual({
+    expect(query.snapshot.pathMatchCount).toBe(2);
+    expect(query.navigation?.target).toEqual({
       sourceRevision: 0,
       kind: "path",
       target: expect.objectContaining({
@@ -227,10 +265,11 @@ describe("useQueryInteraction", () => {
       }),
     });
 
-    act(() => query.current.intent.nextResult());
+    query.intent.nextResult();
+    flush();
 
-    expect(query.current.snapshot.currentPathMatchIndex).toBe(1);
-    expect(query.current.navigation?.target).toEqual({
+    expect(query.snapshot.currentPathMatchIndex).toBe(1);
+    expect(query.navigation?.target).toEqual({
       sourceRevision: 0,
       kind: "path",
       target: expect.objectContaining({
@@ -243,11 +282,13 @@ describe("useQueryInteraction", () => {
   it("keeps regex and jq mutually exclusive through option intents", () => {
     const { result: query } = renderQuery();
 
-    act(() => query.current.intent.setOption("jq", true));
-    expect(query.current.snapshot).toMatchObject({ searchJq: true, searchRegex: false });
+    query.intent.setOption("jq", true);
+    flush();
+    expect(query.snapshot).toMatchObject({ searchJq: true, searchRegex: false });
 
-    act(() => query.current.intent.setOption("regex", true));
-    expect(query.current.snapshot).toMatchObject({ searchJq: false, searchRegex: true });
+    query.intent.setOption("regex", true);
+    flush();
+    expect(query.snapshot).toMatchObject({ searchJq: false, searchRegex: true });
   });
 
   it("cancels query navigation while revealing all Records for an endpoint", async () => {
@@ -256,26 +297,30 @@ describe("useQueryInteraction", () => {
       parseResult: result,
     });
 
-    act(() => query.current.intent.searchFromCommand("needle"));
-    await waitFor(() => expect(query.current.snapshot.searchStatus).toBe("complete"));
-    act(() => query.current.intent.revealAllRecords());
-    expect(query.current.snapshot).toMatchObject({
+    query.intent.searchFromCommand("needle");
+    flush();
+    await waitFor(() => expect(query.snapshot.searchStatus).toBe("complete"));
+    query.intent.revealAllRecords();
+    flush();
+    expect(query.snapshot).toMatchObject({
       recordFilter: "all",
       searchQuery: "needle",
     });
-    expect(query.current.navigation).toBeNull();
+    expect(query.navigation).toBeNull();
 
     rerender({
       sourceRevision: 0,
       parseResult: parseInput(source, { forcedFormat: "jsonl" }),
     });
-    await act(async () => undefined);
+    await Promise.resolve();
+    flush();
 
-    expect(query.current.navigation).toBeNull();
+    expect(query.navigation).toBeNull();
 
-    act(() => query.current.intent.nextResult());
+    query.intent.nextResult();
+    flush();
     await waitFor(() =>
-      expect(query.current.navigation?.target).toEqual({
+      expect(query.navigation?.target).toEqual({
         sourceRevision: 0,
         kind: "search",
         recordId: "record-2",
@@ -290,17 +335,20 @@ describe("useQueryInteraction", () => {
       parseResult: result,
     });
 
-    act(() => query.current.intent.searchFromCommand("needle"));
-    await waitFor(() => expect(query.current.snapshot.searchStatus).toBe("complete"));
-    act(() => query.current.intent.revealAllRecords());
-    expect(query.current.navigation).toBeNull();
+    query.intent.searchFromCommand("needle");
+    flush();
+    await waitFor(() => expect(query.snapshot.searchStatus).toBe("complete"));
+    query.intent.revealAllRecords();
+    flush();
+    expect(query.navigation).toBeNull();
 
     rerender({ sourceRevision: 1, parseResult: result });
-    expect(query.current.navigation).toBeNull();
-    act(() => query.current.intent.searchFromCommand("needle"));
+    expect(query.navigation).toBeNull();
+    query.intent.searchFromCommand("needle");
+    flush();
 
     await waitFor(() =>
-      expect(query.current.navigation?.target).toEqual({
+      expect(query.navigation?.target).toEqual({
         sourceRevision: 1,
         kind: "search",
         recordId: "record-1",
@@ -314,14 +362,16 @@ describe("useQueryInteraction", () => {
       sourceRevision: 0,
       parseResult: result,
     });
-    const obsoleteIntent = query.current.intent;
+    const obsoleteIntent = query.intent;
 
     rerender({ sourceRevision: 1, parseResult: result });
-    act(() => query.current.intent.setFilter("message"));
-    expect(query.current.snapshot.recordFilter).toBe("message");
+    query.intent.setFilter("message");
+    flush();
+    expect(query.snapshot.recordFilter).toBe("message");
 
-    act(() => obsoleteIntent.setFilter("tool"));
+    obsoleteIntent.setFilter("tool");
+    flush();
 
-    expect(query.current.snapshot.recordFilter).toBe("message");
+    expect(query.snapshot.recordFilter).toBe("message");
   });
 });

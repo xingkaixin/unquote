@@ -1,14 +1,14 @@
 import { defineConfig, type Plugin } from "vite";
-import react from "@vitejs/plugin-react";
+import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import svgr from "vite-plugin-svgr";
-import { renderHomepagePage } from "./src/homepage.tsx";
+import { solidSvg } from "../../tools/vite/solid-svg.ts";
+import { addAnalytics } from "./src/analytics.ts";
 import { renderChangelogPage } from "./src/changelog-page.ts";
 import { isChangelogLocale } from "./src/changelog-routes.ts";
-import { renderGuidePage } from "./src/guide-page.tsx";
-import { addAnalytics } from "./src/analytics.ts";
+import { renderGuidePage } from "./src/guide-page.ts";
+import { renderHomepagePage } from "./src/homepage.ts";
 import { isHomeLocale } from "./src/site-links.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,13 +69,8 @@ export default defineConfig({
         return context.path === "/404.html" ? html : addAnalytics(html);
       },
     },
-    svgr({
-      svgrOptions: {
-        plugins: ["@svgr/plugin-svgo", "@svgr/plugin-jsx"],
-        svgoConfig: { plugins: ["preset-default", "removeXMLNS"] },
-      },
-    }),
-    react(),
+    solidSvg(),
+    solid(),
     tailwindcss(),
   ],
   build: {

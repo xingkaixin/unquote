@@ -6,6 +6,11 @@ export interface WelcomeFaq {
   answer: string;
 }
 
+export const welcomeExample = {
+  input: JSON.stringify({ body: JSON.stringify({ user: { id: 42 } }) }, null, 2),
+  output: JSON.stringify({ body: { user: { id: 42 } } }, null, 2),
+};
+
 export interface WelcomeCopy {
   guidesTitle: string;
   guidesLocale: GuideLocale;

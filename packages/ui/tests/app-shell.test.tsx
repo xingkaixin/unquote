@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { UnquoteApp } from "../src/app";
 import { I18nProvider } from "../src/i18n/context";
@@ -15,11 +16,11 @@ import {
 describe("UnquoteApp", () => {
   describe("shell and import", () => {
     it("renders the shell landmarks around a loaded source", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"ok":true}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       const skipLink = screen.getByRole("link", { name: "Skip to main content" });
       const main = screen.getByRole("main");
       expect(skipLink).toHaveAttribute("href", "#main-content");
@@ -35,11 +36,11 @@ describe("UnquoteApp", () => {
 
     it("opens the import dialog over a loaded workspace and returns from it", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"ok":true}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(document.querySelectorAll("#record-1")).toHaveLength(1));
 
       await user.click(sourceButton());
@@ -76,11 +77,11 @@ describe("UnquoteApp", () => {
     });
 
     it("opens straight into the workspace for an extension selection", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"selection":"handoff"}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       // The extension passes the selected text as initialInput and never sees the
       // empty state, so hasData has to be true on the very first paint.
@@ -99,11 +100,12 @@ describe("UnquoteApp", () => {
 
     it("renders the empty state with disabled workspace chrome", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       expect(screen.getAllByRole("textbox", { name: "Source input" })).toHaveLength(1);
       expect(screen.getByText("No data loaded · waiting for import")).toBeInTheDocument();
@@ -124,11 +126,12 @@ describe("UnquoteApp", () => {
     });
 
     it("gives the header chrome controls one bordered treatment", () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       // dc:58-59 borders the header controls with --line2; the locale, theme and
       // export triggers used to compute a transparent border and a 0px radius.
@@ -142,11 +145,11 @@ describe("UnquoteApp", () => {
 
     it("keeps table and comparison actions reachable from the compact menu", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"ok":true}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
 
       await user.click(screen.getByRole("button", { name: "More actions" }));
@@ -164,11 +167,11 @@ describe("UnquoteApp", () => {
     it("renders configured extension store links", () => {
       const chromeWebStoreUrl = "https://chrome.example/extension";
       const edgeAddonsUrl = "https://edge.example/extension";
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp chromeWebStoreUrl={chromeWebStoreUrl} edgeAddonsUrl={edgeAddonsUrl} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       expect(screen.getByRole("link", { name: "Chrome Extension" })).toHaveAttribute(
         "href",
@@ -185,7 +188,7 @@ describe("UnquoteApp", () => {
     });
 
     it("renders the configured product updates link", () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp
             changelogUrls={{
@@ -194,8 +197,8 @@ describe("UnquoteApp", () => {
               ja: "/ja/changelog/",
             }}
           />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       expect(screen.getByRole("link", { name: "Product updates" })).toHaveAttribute(
         "href",
@@ -205,11 +208,11 @@ describe("UnquoteApp", () => {
 
     it("exposes command options and restores focus when the palette closes", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"ok":true}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       expect(getToolbarInput().closest("form")).toHaveClass("focus-within:outline-2");
       const trigger = screen.getAllByRole("button", { name: "Commands" })[0]!;
@@ -244,11 +247,11 @@ describe("UnquoteApp", () => {
 
     it("replaces the command palette when opening the import dialog", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"ok":true}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const importTrigger = sourceButton();
       await user.click(screen.getAllByRole("button", { name: "Commands" })[0]!);
@@ -266,11 +269,12 @@ describe("UnquoteApp", () => {
 
     it("exposes theme and locale choices as checked menu radio items", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       await user.click(screen.getByRole("button", { name: "Switch theme" }));
       expect(await screen.findByRole("menuitemradio", { name: "System" })).toHaveAttribute(
@@ -302,22 +306,22 @@ describe("UnquoteApp", () => {
     });
 
     it("renders and parses input", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"payload":"{\\"ok\\":true}"}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
       expect(screen.getAllByText("Expand All")[0]).toBeInTheDocument();
       expect(screen.getAllByPlaceholderText(commandInputPlaceholder)[0]).toBeInTheDocument();
     });
 
     it("renders a continuous heading hierarchy", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"value":1}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("value").length).toBeGreaterThan(0));
 
       const levels = screen
@@ -331,11 +335,12 @@ describe("UnquoteApp", () => {
     });
 
     it("shows localized sample chips for empty input", () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       const sampleGroup = screen.getAllByRole("group", { name: "Sample inputs" })[0]!;
       expect(
@@ -352,11 +357,12 @@ describe("UnquoteApp", () => {
     it("shows sample chip labels in Chinese locale", () => {
       localStorage.setItem("unquote-locale", "zh-CN");
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       const sampleGroup = screen.getAllByRole("group", { name: "样例输入" })[0]!;
       expect(
@@ -378,11 +384,12 @@ describe("UnquoteApp", () => {
     it("shows sample chip labels in Japanese locale", () => {
       localStorage.setItem("unquote-locale", "ja");
 
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       const sampleGroup = screen.getAllByRole("group", { name: "サンプル入力" })[0]!;
       expect(
@@ -407,11 +414,12 @@ describe("UnquoteApp", () => {
 
     it("updates document language and accessible copy when locale changes", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <LocaleProbe />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       expect(document.documentElement).toHaveAttribute("lang", "en");
       await user.click(screen.getByRole("button", { name: "Clear" }));
@@ -422,7 +430,7 @@ describe("UnquoteApp", () => {
 
     it("supports a web introduction that imports samples and returns after clearing", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp
             renderWelcome={(controls, onSelectSample) => (
@@ -444,8 +452,8 @@ describe("UnquoteApp", () => {
               </>
             )}
           />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await user.click(screen.getByRole("button", { name: "Try web example" }));
       await waitFor(() => expect(screen.getAllByText("user").length).toBeGreaterThan(0));
       expect(screen.queryByRole("heading", { name: "Web introduction" })).not.toBeInTheDocument();
@@ -456,11 +464,12 @@ describe("UnquoteApp", () => {
 
     it("loads the escaped API response sample", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       const sampleGroup = screen.getAllByRole("group", { name: "Sample inputs" })[0]!;
       await user.click(within(sampleGroup).getByRole("button", { name: "Escaped API response" }));
@@ -474,11 +483,12 @@ describe("UnquoteApp", () => {
 
     it("loads the agent tool-call JSONL sample", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
+      flush();
 
       const sampleGroup = screen.getAllByRole("group", { name: "Sample inputs" })[0]!;
       await user.click(within(sampleGroup).getByRole("button", { name: "Agent tool-call JSONL" }));
@@ -495,11 +505,11 @@ describe("UnquoteApp", () => {
     });
 
     it("imports a file dropped onto the window while a workspace is active", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput='{"initial":true}' />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
 
       const droppedFile = new File(['{"dropped":42}'], "dropped.json", {

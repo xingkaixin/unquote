@@ -1,5 +1,6 @@
-import * as React from "react";
+import type { JSX } from "@solidjs/web";
 import { cva, type VariantProps } from "class-variance-authority";
+import { omit } from "solid-js";
 import { cn } from "../lib/utils";
 
 const buttonVariants = cva(
@@ -38,16 +39,17 @@ const buttonVariants = cva(
 );
 
 export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {}
+  extends JSX.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {}
 
-export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, radius, ...props }, ref) => (
+export const Button = (props: ButtonProps) => {
+  const rest = omit(props, "class", "variant", "size", "radius");
+  return (
     <button
-      ref={ref}
-      className={cn(buttonVariants({ variant, size, radius }), className)}
-      {...props}
+      class={cn(
+        buttonVariants({ variant: props.variant, size: props.size, radius: props.radius }),
+        typeof props.class === "string" ? props.class : undefined,
+      )}
+      {...rest}
     />
-  ),
-);
-
-Button.displayName = "Button";
+  );
+};

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { For, Show, createMemo } from "solid-js";
 import type { MessageKey } from "../i18n/i18n";
 import { useTranslation } from "../i18n/context";
 import { formatClockTime } from "../lib/format";
@@ -150,75 +150,61 @@ const tokenUsageFactsFor = (item: AgentTrajectoryItem): TokenUsageFact[] => {
   return facts;
 };
 
-const DetailFact = ({
-  label,
-  value,
-  preserveWhitespace = false,
-}: {
+const DetailFact = (props: {
   label: string;
   value: string | number;
-  preserveWhitespace?: boolean;
+  preserveWhitespace?: boolean | undefined;
 }) => (
-  <div className="flex min-w-0 flex-col gap-1">
-    <dt className="uq-label">{label}</dt>
+  <div class="flex min-w-0 flex-col gap-1">
+    <dt class="uq-label">{props.label}</dt>
     <dd
-      className={`m-0 break-words font-mono text-[11px] text-text-secondary ${
-        preserveWhitespace ? "whitespace-pre-wrap" : ""
-      }`}
+      class={[
+        "m-0 break-words font-mono text-[11px] text-text-secondary",
+        props.preserveWhitespace ? "whitespace-pre-wrap" : "",
+      ]}
     >
-      {value}
+      {props.value}
     </dd>
   </div>
 );
 
-const UnattachedWarningGroups = ({
-  groups,
-  onOpenUnattachedWarning,
-}: {
+const UnattachedWarningGroups = (props: {
   groups: readonly AgentTrajectoryWarningGroup[];
   onOpenUnattachedWarning: (selection: AgentCanonicalSelection) => void;
 }) => {
-  const { t } = useTranslation();
-  if (groups.length === 0) {
-    return null;
-  }
+  const i18n = useTranslation();
 
   return (
-    <section
-      className="flex flex-col gap-2"
-      aria-labelledby="trajectory-detail-unattached-warnings"
-    >
-      <h3 id="trajectory-detail-unattached-warnings" className="uq-label m-0">
-        {t("trajectory.warnings")}
-      </h3>
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
-        {groups.map((group) => {
-          const warning = group.warning;
-          return (
-            <li
-              key={warning.kind}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning px-2 py-1.5 text-[11px] text-warning"
-            >
-              <span>
-                {t(trajectoryWarningMessageKey(warning))} · {group.count} ·{" "}
-                {t("trajectory.line", { line: warning.lineNumber })}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={`${t("trajectory.openRecord")}: ${t("trajectory.line", {
-                  line: warning.lineNumber,
-                })}`}
-                onClick={() => onOpenUnattachedWarning(warning.selection)}
-              >
-                {t("trajectory.openRecord")}
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <Show when={props.groups.length > 0}>
+      <section class="flex flex-col gap-2" aria-labelledby="trajectory-detail-unattached-warnings">
+        <h3 id="trajectory-detail-unattached-warnings" class="uq-label m-0">
+          {i18n.t("trajectory.warnings")}
+        </h3>
+        <ul class="m-0 flex list-none flex-col gap-2 p-0">
+          <For each={props.groups} keyed={(group) => group.warning.kind}>
+            {(group) => (
+              <li class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning px-2 py-1.5 text-[11px] text-warning">
+                <span>
+                  {i18n.t(trajectoryWarningMessageKey(group().warning))} · {group().count} ·{" "}
+                  {i18n.t("trajectory.line", { line: group().warning.lineNumber })}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`${i18n.t("trajectory.openRecord")}: ${i18n.t("trajectory.line", {
+                    line: group().warning.lineNumber,
+                  })}`}
+                  onClick={() => props.onOpenUnattachedWarning(group().warning.selection)}
+                >
+                  {i18n.t("trajectory.openRecord")}
+                </Button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
+    </Show>
   );
 };
 
@@ -226,28 +212,45 @@ export type TrajectoryRawJson =
   | { readonly kind: "full"; readonly text: string; readonly truncated: boolean }
   | { readonly kind: "preview" };
 
-const RawJsonBlock = ({ title, raw }: { title: string; raw: TrajectoryRawJson | null }) => {
-  const { t } = useTranslation();
-  if (!raw) {
-    return null;
-  }
+const RawJsonBlock = (props: { title: string; raw: TrajectoryRawJson | null }) => {
+  const i18n = useTranslation();
 
   return (
-    <section className="flex min-w-0 flex-col gap-1.5" data-trajectory-raw>
-      <h3 className="uq-label m-0">{title}</h3>
-      {raw.kind === "preview" ? (
-        <p className="m-0 text-[11px] text-text-tertiary">{t("trajectory.rawUnavailable")}</p>
-      ) : (
-        <>
-          <pre className="m-0 max-h-72 overflow-auto rounded-md border border-border bg-surface-50 p-2 font-mono text-[10.5px] leading-[1.6] break-words whitespace-pre-wrap text-text-secondary">
-            {raw.text}
-          </pre>
-          {raw.truncated ? (
-            <p className="m-0 text-[10.5px] text-text-tertiary">{t("trajectory.rawTruncated")}</p>
-          ) : null}
-        </>
-      )}
-    </section>
+    <Show when={props.raw}>
+      {(raw) => {
+        const fullRaw = createMemo(() => {
+          const current = raw();
+          return current.kind === "full" ? current : null;
+        });
+
+        return (
+          <section class="flex min-w-0 flex-col gap-1.5" data-trajectory-raw>
+            <h3 class="uq-label m-0">{props.title}</h3>
+            <Show
+              when={fullRaw()}
+              fallback={
+                <p class="m-0 text-[11px] text-text-tertiary">
+                  {i18n.t("trajectory.rawUnavailable")}
+                </p>
+              }
+            >
+              {(full) => (
+                <>
+                  <pre class="m-0 max-h-72 overflow-auto rounded-md border border-border bg-surface-50 p-2 font-mono text-[10.5px] leading-[1.6] break-words whitespace-pre-wrap text-text-secondary">
+                    {full().text}
+                  </pre>
+                  <Show when={full().truncated}>
+                    <p class="m-0 text-[10.5px] text-text-tertiary">
+                      {i18n.t("trajectory.rawTruncated")}
+                    </p>
+                  </Show>
+                </>
+              )}
+            </Show>
+          </section>
+        );
+      }}
+    </Show>
   );
 };
 
@@ -259,218 +262,271 @@ export interface AgentTrajectoryDetailProps {
   onOpenUnattachedWarning: (selection: AgentCanonicalSelection) => void;
 }
 
-export const AgentTrajectoryDetail = memo(
-  ({
-    item,
-    unattachedWarningGroups,
-    resolveRawJson,
-    onOpenSelection,
-    onOpenUnattachedWarning,
-  }: AgentTrajectoryDetailProps) => {
-    const { locale, t } = useTranslation();
+export const AgentTrajectoryDetail = (props: AgentTrajectoryDetailProps) => {
+  const i18n = useTranslation();
 
-    if (!item) {
-      return (
+  return (
+    <Show
+      when={props.item}
+      fallback={
         <div
           data-trajectory-detail-item-token=""
-          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
+          class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
         >
-          <h2 className="uq-label m-0">{t("trajectory.detail")}</h2>
-          <p className="m-0 text-[12px] text-text-tertiary">{t("trajectory.detailEmpty")}</p>
+          <h2 class="uq-label m-0">{i18n.t("trajectory.detail")}</h2>
+          <p class="m-0 text-[12px] text-text-tertiary">{i18n.t("trajectory.detailEmpty")}</p>
           <UnattachedWarningGroups
-            groups={unattachedWarningGroups}
-            onOpenUnattachedWarning={onOpenUnattachedWarning}
+            groups={props.unattachedWarningGroups}
+            onOpenUnattachedWarning={props.onOpenUnattachedWarning}
           />
         </div>
-      );
-    }
+      }
+    >
+      {(item) => {
+        const actions = createMemo(() => detailActionsFor(item().item));
+        const warningActions = createMemo(() =>
+          warningActionVisibility(item().warningGroups, actions()),
+        );
+        const canonicalLabel = createMemo(() => boundedNonEmptyText(item().detail?.event.label));
+        const toolName = createMemo(() => {
+          const trajectoryItem = item().item;
+          return trajectoryItem.kind === "tool"
+            ? boundedNonEmptyText(trajectoryItem.toolName)
+            : undefined;
+        });
+        const callId = createMemo(() => {
+          const trajectoryItem = item().item;
+          return trajectoryItem.kind === "tool" &&
+            trajectoryItem.callId !== undefined &&
+            trajectoryItem.callId.length > 0
+            ? truncateTrajectoryDisplayText(trajectoryItem.callId)
+            : undefined;
+        });
+        const metadata = createMemo(() => {
+          const trajectoryItem = item().item;
+          const turnIndex = trajectoryItem.turnIndex ?? item().turn?.turnIndex;
+          return [
+            i18n.t("trajectory.line", { line: trajectoryItem.lineNumber }),
+            turnIndex === undefined ? "" : i18n.t("trajectory.turn", { turn: turnIndex }),
+          ].filter(Boolean);
+        });
+        const time = createMemo(() => {
+          const trajectoryItem = item().item;
+          return finiteNumber(trajectoryItem.timestamp) === undefined
+            ? ""
+            : formatClockTime(trajectoryItem.timestamp, i18n.locale);
+        });
+        const duration = createMemo(() => {
+          const trajectoryItem = item().item;
+          return trajectoryItem.kind === "tool"
+            ? formatTrajectoryDuration(trajectoryItem.durationMs, i18n.locale)
+            : "";
+        });
+        const startedAt = createMemo(() => {
+          const trajectoryItem = item().item;
+          return trajectoryItem.kind === "tool" &&
+            finiteNumber(trajectoryItem.startedAt) !== undefined
+            ? formatClockTime(trajectoryItem.startedAt, i18n.locale)
+            : "";
+        });
+        const endedAt = createMemo(() => {
+          const trajectoryItem = item().item;
+          return trajectoryItem.kind === "tool" &&
+            finiteNumber(trajectoryItem.endedAt) !== undefined
+            ? formatClockTime(trajectoryItem.endedAt, i18n.locale)
+            : "";
+        });
+        const derivedStep = createMemo(() => {
+          const trajectoryItem = item().item;
+          return trajectoryItem.kind === "assistant" || trajectoryItem.kind === "reasoning"
+            ? trajectoryItem.step
+            : undefined;
+        });
+        const retry = createMemo(() => {
+          const trajectoryItem = item().item;
+          return trajectoryItem.kind === "api-error"
+            ? trajectoryRetryValue(trajectoryItem, i18n.t)
+            : "";
+        });
+        const retryDelay = createMemo(() => {
+          const trajectoryItem = item().item;
+          return trajectoryItem.kind === "api-error"
+            ? formatTrajectoryDuration(trajectoryItem.retryInMs, i18n.locale)
+            : "";
+        });
+        const tokenUsageFacts = createMemo(() => tokenUsageFactsFor(item().item));
+        const rawRecords = createMemo(() => trajectoryRawRecordsFor(item().item));
+        const kind = createMemo(() => i18n.t(trajectoryKindMessageKey[item().item.kind]));
+        const summary = createMemo(() => truncateTrajectoryDisplayText(item().summary) || kind());
+        const status = createMemo(() => i18n.t(trajectoryStatusMessageKey[item().item.status]));
+        const hasDetailFacts = createMemo(() =>
+          Boolean(
+            time() ||
+            duration() ||
+            startedAt() ||
+            endedAt() ||
+            toolName() ||
+            callId() ||
+            derivedStep() ||
+            retry() ||
+            retryDelay(),
+          ),
+        );
 
-    const trajectoryItem = item.item;
-    const actions = detailActionsFor(trajectoryItem);
-    const warningActions = warningActionVisibility(item.warningGroups, actions);
-    const canonicalLabel = boundedNonEmptyText(item.detail?.event.label);
-    const toolName =
-      trajectoryItem.kind === "tool" ? boundedNonEmptyText(trajectoryItem.toolName) : undefined;
-    const callId =
-      trajectoryItem.kind === "tool" &&
-      trajectoryItem.callId !== undefined &&
-      trajectoryItem.callId.length > 0
-        ? truncateTrajectoryDisplayText(trajectoryItem.callId)
-        : undefined;
-    const turnIndex = trajectoryItem.turnIndex ?? item.turn?.turnIndex;
-    const metadata = [
-      t("trajectory.line", { line: trajectoryItem.lineNumber }),
-      turnIndex === undefined ? "" : t("trajectory.turn", { turn: turnIndex }),
-    ].filter(Boolean);
-    const time =
-      finiteNumber(trajectoryItem.timestamp) === undefined
-        ? ""
-        : formatClockTime(trajectoryItem.timestamp, locale);
-    const duration =
-      trajectoryItem.kind === "tool"
-        ? formatTrajectoryDuration(trajectoryItem.durationMs, locale)
-        : "";
-    const startedAt =
-      trajectoryItem.kind === "tool" && finiteNumber(trajectoryItem.startedAt) !== undefined
-        ? formatClockTime(trajectoryItem.startedAt, locale)
-        : "";
-    const endedAt =
-      trajectoryItem.kind === "tool" && finiteNumber(trajectoryItem.endedAt) !== undefined
-        ? formatClockTime(trajectoryItem.endedAt, locale)
-        : "";
-    const derivedStep =
-      trajectoryItem.kind === "assistant" || trajectoryItem.kind === "reasoning"
-        ? trajectoryItem.step
-        : undefined;
-    const retry =
-      trajectoryItem.kind === "api-error" ? trajectoryRetryValue(trajectoryItem, t) : "";
-    const retryDelay =
-      trajectoryItem.kind === "api-error"
-        ? formatTrajectoryDuration(trajectoryItem.retryInMs, locale)
-        : "";
-    const tokenUsageFacts = tokenUsageFactsFor(trajectoryItem);
-    const rawRecords = trajectoryRawRecordsFor(trajectoryItem);
-    const kind = t(trajectoryKindMessageKey[trajectoryItem.kind]);
-    const summary = truncateTrajectoryDisplayText(item.summary) || kind;
-    const status = t(trajectoryStatusMessageKey[trajectoryItem.status]);
-    const hasDetailFacts = Boolean(
-      time ||
-      duration ||
-      startedAt ||
-      endedAt ||
-      toolName ||
-      callId ||
-      derivedStep ||
-      retry ||
-      retryDelay,
-    );
+        return (
+          <div
+            data-trajectory-detail-item-token={item().ordinal}
+            class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
+          >
+            <h2 class="uq-label m-0">{i18n.t("trajectory.detail")}</h2>
 
-    return (
-      <div
-        data-trajectory-detail-item-token={item.ordinal}
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
-      >
-        <h2 className="uq-label m-0">{t("trajectory.detail")}</h2>
+            <div class="flex min-w-0 flex-col gap-2">
+              <p class="m-0 break-words text-[14px] leading-5 text-text-primary">{summary()}</p>
+              <Show when={canonicalLabel()}>
+                {(label) => (
+                  <p class="m-0 break-words font-mono text-[11px] text-text-secondary">{label()}</p>
+                )}
+              </Show>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded-xs border border-border-medium px-1.5 py-0.5 font-mono text-[10.5px] text-text-secondary">
+                  {kind()}
+                </span>
+                <span
+                  class={[
+                    "rounded-xs border px-1.5 py-0.5 font-mono text-[10.5px]",
+                    statusTone[item().item.status],
+                  ]}
+                >
+                  {status()}
+                </span>
+              </div>
+            </div>
 
-        <div className="flex min-w-0 flex-col gap-2">
-          <p className="m-0 break-words text-[14px] leading-5 text-text-primary">{summary}</p>
-          {canonicalLabel ? (
-            <p className="m-0 break-words font-mono text-[11px] text-text-secondary">
-              {canonicalLabel}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-xs border border-border-medium px-1.5 py-0.5 font-mono text-[10.5px] text-text-secondary">
-              {kind}
-            </span>
-            <span
-              className={`rounded-xs border px-1.5 py-0.5 font-mono text-[10.5px] ${statusTone[trajectoryItem.status]}`}
-            >
-              {status}
-            </span>
-          </div>
-        </div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 font-mono text-[11px] text-text-secondary">
+              <For each={metadata()} keyed={false}>
+                {(entry) => <span>{entry()}</span>}
+              </For>
+            </div>
 
-        <div className="flex flex-wrap gap-x-2 gap-y-1 font-mono text-[11px] text-text-secondary">
-          {metadata.map((entry) => (
-            <span key={entry}>{entry}</span>
-          ))}
-        </div>
+            <Show when={hasDetailFacts()}>
+              <dl class="grid grid-cols-2 gap-x-3 gap-y-3">
+                <Show when={time()}>
+                  {(value) => <DetailFact label={i18n.t("trajectory.time")} value={value()} />}
+                </Show>
+                <Show when={duration()}>
+                  {(value) => <DetailFact label={i18n.t("trajectory.duration")} value={value()} />}
+                </Show>
+                <Show when={startedAt()}>
+                  {(value) => <DetailFact label={i18n.t("trajectory.startedAt")} value={value()} />}
+                </Show>
+                <Show when={endedAt()}>
+                  {(value) => <DetailFact label={i18n.t("trajectory.endedAt")} value={value()} />}
+                </Show>
+                <Show when={toolName()}>
+                  {(value) => <DetailFact label={i18n.t("trajectory.kind.tool")} value={value()} />}
+                </Show>
+                <Show when={callId()}>
+                  {(value) => (
+                    <DetailFact
+                      label={i18n.t("trajectory.callId")}
+                      value={value()}
+                      preserveWhitespace
+                    />
+                  )}
+                </Show>
+                <Show when={retry()}>
+                  {(value) => <DetailFact label={i18n.t("trajectory.retry")} value={value()} />}
+                </Show>
+                <Show when={retryDelay()}>
+                  {(value) => (
+                    <DetailFact label={i18n.t("trajectory.retryDelay")} value={value()} />
+                  )}
+                </Show>
+                <Show when={derivedStep()}>
+                  {(step) => (
+                    <DetailFact
+                      label={i18n.t("trajectory.derivedStep", { step: step().index })}
+                      value={i18n.t("trajectory.derivedStepHint")}
+                    />
+                  )}
+                </Show>
+              </dl>
+            </Show>
 
-        {hasDetailFacts ? (
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-3">
-            {time ? <DetailFact label={t("trajectory.time")} value={time} /> : null}
-            {duration ? <DetailFact label={t("trajectory.duration")} value={duration} /> : null}
-            {startedAt ? <DetailFact label={t("trajectory.startedAt")} value={startedAt} /> : null}
-            {endedAt ? <DetailFact label={t("trajectory.endedAt")} value={endedAt} /> : null}
-            {toolName ? <DetailFact label={t("trajectory.kind.tool")} value={toolName} /> : null}
-            {callId ? (
-              <DetailFact label={t("trajectory.callId")} value={callId} preserveWhitespace />
-            ) : null}
-            {retry ? <DetailFact label={t("trajectory.retry")} value={retry} /> : null}
-            {retryDelay ? (
-              <DetailFact label={t("trajectory.retryDelay")} value={retryDelay} />
-            ) : null}
-            {derivedStep ? (
-              <DetailFact
-                label={t("trajectory.derivedStep", { step: derivedStep.index })}
-                value={t("trajectory.derivedStepHint")}
-              />
-            ) : null}
-          </dl>
-        ) : null}
+            <Show when={tokenUsageFacts().length > 0}>
+              <dl class="grid grid-cols-2 gap-x-3 gap-y-3 border-t border-border pt-3">
+                <For each={tokenUsageFacts()} keyed={(fact) => fact.labelKey}>
+                  {(fact) => <DetailFact label={i18n.t(fact().labelKey)} value={fact().value} />}
+                </For>
+              </dl>
+            </Show>
 
-        {tokenUsageFacts.length > 0 ? (
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-3 border-t border-border pt-3">
-            {tokenUsageFacts.map((fact) => (
-              <DetailFact key={fact.labelKey} label={t(fact.labelKey)} value={fact.value} />
-            ))}
-          </dl>
-        ) : null}
+            <For each={rawRecords()} keyed={(record) => `${record.role}:${record.recordId}`}>
+              {(record) => (
+                <RawJsonBlock
+                  title={i18n.t(rawRecordMessageKey[record().role])}
+                  raw={props.resolveRawJson(record().recordId)}
+                />
+              )}
+            </For>
 
-        {rawRecords.map((record) => (
-          <RawJsonBlock
-            key={`${record.role}:${record.recordId}`}
-            title={t(rawRecordMessageKey[record.role])}
-            raw={resolveRawJson(record.recordId)}
-          />
-        ))}
-
-        <div className="flex flex-wrap gap-2">
-          {actions.map((action) => (
-            <Button
-              key={action.id}
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenSelection(action.selection)}
-            >
-              {t(action.labelKey)}
-            </Button>
-          ))}
-        </div>
-
-        {item.warningGroups.length > 0 ? (
-          <section className="flex flex-col gap-2" aria-labelledby="trajectory-detail-warnings">
-            <h3 id="trajectory-detail-warnings" className="uq-label m-0">
-              {t("trajectory.warnings")}
-            </h3>
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              {item.warningGroups.map((group, index) => {
-                const warning = group.warning;
-                return (
-                  <li
-                    key={warning.kind}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning px-2 py-1.5 text-[11px] text-warning"
+            <div class="flex flex-wrap gap-2">
+              <For each={actions()} keyed={(action) => action.id}>
+                {(action) => (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => props.onOpenSelection(action().selection)}
                   >
-                    <span>
-                      {t(trajectoryWarningMessageKey(warning))} · {group.count} ·{" "}
-                      {t("trajectory.line", { line: warning.lineNumber })}
-                    </span>
-                    {warningActions[index] ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`${t("trajectory.openRecord")}: ${t("trajectory.line", {
-                          line: warning.lineNumber,
-                        })}`}
-                        onClick={() => onOpenSelection(warning.selection)}
-                      >
-                        {t("trajectory.openRecord")}
-                      </Button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ) : null}
-        <UnattachedWarningGroups
-          groups={unattachedWarningGroups}
-          onOpenUnattachedWarning={onOpenUnattachedWarning}
-        />
-      </div>
-    );
-  },
-);
+                    {i18n.t(action().labelKey)}
+                  </Button>
+                )}
+              </For>
+            </div>
+
+            <Show when={item().warningGroups.length > 0}>
+              <section class="flex flex-col gap-2" aria-labelledby="trajectory-detail-warnings">
+                <h3 id="trajectory-detail-warnings" class="uq-label m-0">
+                  {i18n.t("trajectory.warnings")}
+                </h3>
+                <ul class="m-0 flex list-none flex-col gap-2 p-0">
+                  <For each={item().warningGroups} keyed={(group) => group.warning.kind}>
+                    {(group, index) => (
+                      <li class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning px-2 py-1.5 text-[11px] text-warning">
+                        <span>
+                          {i18n.t(trajectoryWarningMessageKey(group().warning))} · {group().count} ·{" "}
+                          {i18n.t("trajectory.line", { line: group().warning.lineNumber })}
+                        </span>
+                        <Show when={warningActions()[index()]}>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`${i18n.t("trajectory.openRecord")}: ${i18n.t(
+                              "trajectory.line",
+                              {
+                                line: group().warning.lineNumber,
+                              },
+                            )}`}
+                            onClick={() => props.onOpenSelection(group().warning.selection)}
+                          >
+                            {i18n.t("trajectory.openRecord")}
+                          </Button>
+                        </Show>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </section>
+            </Show>
+            <UnattachedWarningGroups
+              groups={props.unattachedWarningGroups}
+              onOpenUnattachedWarning={props.onOpenUnattachedWarning}
+            />
+          </div>
+        );
+      }}
+    </Show>
+  );
+};

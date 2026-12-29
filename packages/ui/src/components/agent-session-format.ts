@@ -1,10 +1,10 @@
-import BrainIcon from "@phosphor-icons/core/regular/brain.svg?react";
-import FileCodeIcon from "@phosphor-icons/core/regular/file-code.svg?react";
-import RobotIcon from "@phosphor-icons/core/regular/robot.svg?react";
-import TerminalWindowIcon from "@phosphor-icons/core/regular/terminal-window.svg?react";
-import UserIcon from "@phosphor-icons/core/regular/user.svg?react";
-import WrenchIcon from "@phosphor-icons/core/regular/wrench.svg?react";
-import type { ComponentType } from "react";
+import BrainIcon from "@phosphor-icons/core/regular/brain.svg?solid";
+import FileCodeIcon from "@phosphor-icons/core/regular/file-code.svg?solid";
+import RobotIcon from "@phosphor-icons/core/regular/robot.svg?solid";
+import TerminalWindowIcon from "@phosphor-icons/core/regular/terminal-window.svg?solid";
+import UserIcon from "@phosphor-icons/core/regular/user.svg?solid";
+import WrenchIcon from "@phosphor-icons/core/regular/wrench.svg?solid";
+import type { JSX } from "@solidjs/web";
 import type { useTranslation } from "../i18n/context";
 import type { Locale, MessageKey } from "../i18n/i18n";
 import type {
@@ -26,7 +26,7 @@ export const agentParseWarningMessageKey: Record<AgentParseWarningKind, MessageK
 
 export interface RoleConfig {
   label: string;
-  icon: ComponentType<{ className?: string }>;
+  icon: (props: JSX.SvgSVGAttributes<SVGSVGElement>) => JSX.Element;
 }
 
 export const roleConfig = (

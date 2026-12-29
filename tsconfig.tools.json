@@ -12,6 +12,7 @@
     "scripts/**/*.mjs",
     "scripts/**/*.mts",
     "scripts/**/*.ts",
+    "tools/vite/**/*.ts",
     "vitest.config.ts"
   ]
 }

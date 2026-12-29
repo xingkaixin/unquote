@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeToggle } from "../src/components/theme-toggle";
@@ -10,11 +10,11 @@ const themes = ["system", "light", "dark"] as const;
 
 describe("ThemeToggle", () => {
   it.each(themes)("renders the %s theme icon", (theme) => {
-    render(
+    render(() => (
       <I18nProvider>
         <ThemeToggle theme={theme} onChange={vi.fn()} />
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     expect(screen.getByRole("button", { name: "Switch theme" }).querySelector("svg")).toHaveClass(
       "size-4",
@@ -24,11 +24,11 @@ describe("ThemeToggle", () => {
   it("forwards the selected menu theme", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
-    render(
+    render(() => (
       <I18nProvider>
         <ThemeToggle theme="system" onChange={onChange} />
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     await user.click(screen.getByRole("button", { name: "Switch theme" }));
     expect(await screen.findByRole("menu")).toHaveClass("uq-dropdown-popup");

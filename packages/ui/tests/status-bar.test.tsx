@@ -1,8 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StatusBar } from "../src/components/status-bar";
+import { StatusBar, type StatusBarProps } from "../src/components/status-bar";
 import { I18nProvider } from "../src/i18n/context";
 
 afterEach(() => {
@@ -10,8 +10,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const renderBar = (overrides: Partial<ComponentProps<typeof StatusBar>> = {}) => {
-  const props: ComponentProps<typeof StatusBar> = {
+const renderBar = (overrides: Partial<StatusBarProps> = {}) => {
+  const props: StatusBarProps = {
     summary: "3 total · 2 ok · 1 err",
     failedCount: 0,
     onSelectFailed: vi.fn(),
@@ -24,12 +24,17 @@ const renderBar = (overrides: Partial<ComponentProps<typeof StatusBar>> = {}) =>
     onClear: vi.fn(),
     ...overrides,
   };
-  const rendered = render(
+  const [barProps, setBarProps] = createSignal<StatusBarProps>(props);
+  const rendered = render(() => (
     <I18nProvider>
-      <StatusBar {...props} />
-    </I18nProvider>,
-  );
-  return { ...rendered, props };
+      <StatusBar {...barProps()} />
+    </I18nProvider>
+  ));
+  const update = (next: Partial<StatusBarProps>) => {
+    setBarProps((current) => ({ ...current, ...next }));
+    flush();
+  };
+  return { ...rendered, props, update };
 };
 
 describe("StatusBar source progress", () => {
@@ -81,16 +86,12 @@ describe("StatusBar summary", () => {
 
   it("offers the failed count as the only jump into the error filter", async () => {
     const user = userEvent.setup();
-    const { props, rerender } = renderBar({ failedCount: 1 });
+    const { props, update } = renderBar({ failedCount: 1 });
 
     await user.click(screen.getByRole("button", { name: "1 failed" }));
     expect(props.onSelectFailed).toHaveBeenCalledOnce();
 
-    rerender(
-      <I18nProvider>
-        <StatusBar {...props} failedCount={0} />
-      </I18nProvider>,
-    );
+    update({ failedCount: 0 });
     expect(screen.queryByRole("button", { name: /failed/ })).not.toBeInTheDocument();
   });
 
@@ -98,18 +99,14 @@ describe("StatusBar summary", () => {
     // Reading a file mounts its own progress region, so the failure region has
     // to be identified by what it announces rather than by being the only one.
     const liveRegions = () => Array.from(document.querySelectorAll("[aria-live]"));
-    const { container, props, rerender } = renderBar({
+    const { container, update } = renderBar({
       failedCount: 0,
       sourceStatus: "Reading payload.jsonl",
       sourceBusy: true,
     });
     const mounted = liveRegions();
 
-    rerender(
-      <I18nProvider>
-        <StatusBar {...props} failedCount={2} sourceStatus="Reading payload.jsonl" sourceBusy />
-      </I18nProvider>,
-    );
+    update({ failedCount: 2, sourceStatus: "Reading payload.jsonl", sourceBusy: true });
 
     const announcing = liveRegions().filter((region) => region.textContent?.includes("2 failed"));
     expect(announcing).toHaveLength(1);

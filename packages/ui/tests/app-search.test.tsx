@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { UnquoteApp } from "../src/app";
 import { memorySearchDebounceMs } from "../src/hooks/use-query-interaction";
@@ -13,11 +14,11 @@ describe("UnquoteApp", () => {
     it("counts and cycles search matches in the toolbar", async () => {
       const user = userEvent.setup();
       const input = ['{"msg":"alpha"}', '{"msg":"alpha"}', '{"msg":"beta"}'].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
 
       await user.type(getToolbarInput(), "alpha");
@@ -46,11 +47,11 @@ describe("UnquoteApp", () => {
       const input = Array.from({ length: 3 }, (_, index) =>
         JSON.stringify({ index, msg: "needle" }),
       ).join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
       await user.type(getToolbarInput(), "needle");
       await waitFor(() =>
@@ -68,11 +69,11 @@ describe("UnquoteApp", () => {
     it("follows a search match into a record the workspace was not showing", async () => {
       const user = userEvent.setup();
       const input = ['{"msg":"alpha"}', '{"msg":"beta"}', '{"msg":"needle"}'].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
       expect(railItem(1)).toHaveAttribute("aria-current", "true");
 
@@ -88,11 +89,11 @@ describe("UnquoteApp", () => {
     it("completes an in-memory search through the search worker", async () => {
       const user = userEvent.setup();
       const input = ['{"msg":"alpha"}', '{"msg":"beta"}'].join("\n");
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
 
       const shell = container.querySelector<HTMLElement>(".uq-shell")!;
@@ -104,11 +105,11 @@ describe("UnquoteApp", () => {
 
     it("shows a search timeout message and recovers once the worker responds to a later query", async () => {
       const input = ['{"msg":"alpha"}', '{"msg":"beta"}'].join("\n");
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
 
       const shell = container.querySelector<HTMLElement>(".uq-shell")!;
@@ -121,9 +122,9 @@ describe("UnquoteApp", () => {
       vi.useFakeTimers();
       try {
         fireEvent.change(getToolbarInput(), { target: { value: "alpha" } });
-        await act(() =>
-          vi.advanceTimersByTimeAsync(memorySearchDebounceMs + searchWorkerTimeoutMs),
-        );
+        flush();
+        await vi.advanceTimersByTimeAsync(memorySearchDebounceMs + searchWorkerTimeoutMs);
+        flush();
       } finally {
         vi.useRealTimers();
       }
@@ -140,11 +141,11 @@ describe("UnquoteApp", () => {
     it("routes path-like queries to path mode and reports path match counts", async () => {
       const user = userEvent.setup();
       const input = ['{"payload":{"items":[1,2]}}', '{"payload":{"items":[3,4]}}'].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
 
       // A path-like query jumps to the matched node(s).
@@ -159,11 +160,11 @@ describe("UnquoteApp", () => {
 
     it("enforces jq / regex mutual exclusion from the command palette", async () => {
       const user = userEvent.setup();
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"payload":1}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const commandsButton = screen.getAllByRole("button", { name: /Commands/i })[0]!;
       await waitFor(() => expect(commandsButton).toBeEnabled());
@@ -184,11 +185,11 @@ describe("UnquoteApp", () => {
     it("clears matches and resets to the all-records summary", async () => {
       const user = userEvent.setup();
       const input = ['{"msg":"alpha"}', '{"msg":"beta"}'].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
 
       await user.type(getToolbarInput(), "alpha");
@@ -205,11 +206,11 @@ describe("UnquoteApp", () => {
     it("steps matches with Enter and Shift+Enter and shows 0/0 or invalid regex feedback", async () => {
       const user = userEvent.setup();
       const input = ['{"msg":"alpha"}', '{"msg":"alpha"}', '{"msg":"[DONE]"}'].join("\n");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={input} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("#1").length).toBeGreaterThan(0));
 
       const searchInput = getToolbarInput();

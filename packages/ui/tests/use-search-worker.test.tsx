@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useMemo } from "react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createEffect, createMemo, createSignal, flush, Show } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   largeFileSearchWorkerTimeoutMs,
@@ -77,9 +77,8 @@ class MockWorker extends MockWorkerEvents {
   }
 }
 
-// Populated in the render body itself (not an effect), so it captures every
-// render React commits — including one that a passive-effect-based reset
-// would race past before assertions ever get to observe it via `screen`.
+// Computed during reactive graph evaluation (before effect apply runs), so it
+// captures any stale snapshot exposed before useSearchWorker's effect runs.
 interface RenderLogEntry {
   query: string;
   text: string;
@@ -91,57 +90,90 @@ interface RenderLogEntry {
 
 let renderLog: RenderLogEntry[] = [];
 
-const Probe = ({
-  query,
-  text,
-  sourceFile = null,
-  sourceRevision = 0,
-  debounceMs = 0,
-  options = defaultOptions,
-  access,
-  windowIndexes,
-}: {
+interface ProbeProps {
   query: string;
   text: string;
-  sourceFile?: File | null;
-  sourceRevision?: number;
-  debounceMs?: number;
-  options?: SearchOptions;
-  access?: LocalFileAccess;
-  windowIndexes?: Float64Array;
-}) => {
-  const source = useMemo(() => {
-    const sourceAccess = access ?? (sourceFile ? createLocalFileAccess(sourceFile) : null);
+  sourceFile?: File | null | undefined;
+  sourceRevision?: number | undefined;
+  debounceMs?: number | undefined;
+  options?: SearchOptions | undefined;
+  access?: LocalFileAccess | undefined;
+  windowIndexes?: Float64Array | undefined;
+}
+
+const Probe = (props: ProbeProps) => {
+  const source = createMemo(() => {
+    const sourceAccess =
+      props.access ?? (props.sourceFile ? createLocalFileAccess(props.sourceFile) : null);
     return sourceAccess
-      ? createStreamingFileSourceRevision(sourceRevision, sourceAccess, "jsonl")
-      : createTextSourceRevision(sourceRevision, text, "auto");
-  }, [access, sourceFile, sourceRevision, text]);
+      ? createStreamingFileSourceRevision(props.sourceRevision ?? 0, sourceAccess, "jsonl")
+      : createTextSourceRevision(props.sourceRevision ?? 0, props.text, "auto");
+  });
   const result = useSearchWorker({
-    source,
-    query,
-    options,
-    debounceMs,
+    get source() {
+      return source();
+    },
+    get query() {
+      return props.query;
+    },
+    get options() {
+      return props.options ?? defaultOptions;
+    },
+    get debounceMs() {
+      return props.debounceMs ?? 0;
+    },
   });
-  renderLog.push({
-    query,
-    text,
-    sourceFile,
-    status: result.status,
-    matches: result.result?.window.matches[0]?.recordId ?? "",
-    result: result.result,
-  });
+
+  createEffect(
+    () => ({
+      query: props.query,
+      text: props.text,
+      sourceFile: props.sourceFile ?? null,
+      status: result.status,
+      matches: result.result?.window.matches[0]?.recordId ?? "",
+      result: result.result,
+    }),
+    (entry) => {
+      renderLog.push(entry);
+    },
+  );
+
   return (
     <div>
       <div data-testid="status">{result.status}</div>
       <div data-testid="error-kind">{result.errorKind ?? ""}</div>
       <div data-testid="record-id">{result.result?.window.matches[0]?.recordId ?? ""}</div>
-      {windowIndexes ? (
-        <button type="button" onClick={() => result.requestWindow(windowIndexes)}>
-          Load window
-        </button>
-      ) : null}
+      <Show when={props.windowIndexes}>
+        {(indexes) => (
+          <button type="button" onClick={() => result.requestWindow(indexes())}>
+            Load window
+          </button>
+        )}
+      </Show>
     </div>
   );
+};
+
+const renderProbe = (initialProps: ProbeProps) => {
+  const [props, setProps] = createSignal(initialProps);
+  const rendered = render(() => (
+    <Probe
+      query={props().query}
+      text={props().text}
+      sourceFile={props().sourceFile}
+      sourceRevision={props().sourceRevision}
+      debounceMs={props().debounceMs}
+      options={props().options}
+      access={props().access}
+      windowIndexes={props().windowIndexes}
+    />
+  ));
+  flush();
+  const rerender = (nextProps: ProbeProps) => {
+    setProps(nextProps);
+    flush();
+  };
+  return { ...rendered, rerender };
 };
 
 describe("useSearchWorker", () => {
@@ -164,7 +196,7 @@ describe("useSearchWorker", () => {
 
   it("posts a search-text request and applies the completed result", () => {
     const measure = vi.spyOn(performance, "measure");
-    render(<Probe query="hello" text='{"a":"hello"}' />);
+    renderProbe({ query: "hello", text: '{"a":"hello"}' });
 
     const worker = MockWorker.instances[0]!;
     expect(worker.postMessage).toHaveBeenCalledWith({
@@ -179,7 +211,8 @@ describe("useSearchWorker", () => {
       options: defaultOptions,
     });
 
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("A") }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub("A") });
+    flush();
     expect(worker.terminated).toBe(false);
     expect(measure).toHaveBeenCalledWith(
       "unquote:search:request",
@@ -190,11 +223,12 @@ describe("useSearchWorker", () => {
   });
 
   it("reuses a worker after a completed search", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("first") }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub("first") });
+    flush();
 
-    rerender(<Probe query="b" text="text" />);
+    rerender({ query: "b", text: "text" });
 
     expect(MockWorker.instances).toHaveLength(1);
     expect(worker.postMessage).toHaveBeenLastCalledWith({
@@ -204,27 +238,31 @@ describe("useSearchWorker", () => {
       query: "b",
       options: defaultOptions,
     });
-    act(() => worker.respond({ type: "result", requestId: 2, result: resultStub("second") }));
+    worker.respond({ type: "result", requestId: 2, result: resultStub("second") });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("second");
   });
 
   it.each(["pending", "error"] as const)(
     "ignores window requests while the search is %s",
     (status) => {
-      render(<Probe query="a" text="text" windowIndexes={Float64Array.from([128])} />);
+      renderProbe({ query: "a", text: "text", windowIndexes: Float64Array.from([128]) });
       const worker = MockWorker.instances[0]!;
       if (status === "error") {
-        act(() => worker.respond({ type: "error", requestId: 1, message: "TypeError" }));
+        worker.respond({ type: "error", requestId: 1, message: "TypeError" });
+        flush();
       }
 
       fireEvent.click(screen.getByRole("button", { name: "Load window" }));
+      flush();
 
       expect(MockWorker.instances).toHaveLength(1);
       expect(worker.postMessage).toHaveBeenCalledTimes(1);
       expect(worker.terminated).toBe(false);
       expect(screen.getByTestId("status")).toHaveTextContent(status);
       if (status === "pending") {
-        act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("first") }));
+        worker.respond({ type: "result", requestId: 1, result: resultStub("first") });
+        flush();
         expect(screen.getByTestId("status")).toHaveTextContent("complete");
         expect(screen.getByTestId("record-id")).toHaveTextContent("first");
       }
@@ -232,20 +270,21 @@ describe("useSearchWorker", () => {
   );
 
   it("loads a requested window immediately while retaining the completed search index", async () => {
-    render(
-      <Probe
-        query="a"
-        text='{"value":"a"}'
-        debounceMs={250}
-        windowIndexes={Float64Array.from([128])}
-      />,
-    );
-    await act(() => vi.advanceTimersByTimeAsync(250));
+    renderProbe({
+      query: "a",
+      text: '{"value":"a"}',
+      debounceMs: 250,
+      windowIndexes: Float64Array.from([128]),
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    flush();
     const worker = MockWorker.instances[0]!;
     const initialResult = indexedResultStub(0, "first");
-    act(() => worker.respond({ type: "result", requestId: 1, result: initialResult }));
+    worker.respond({ type: "result", requestId: 1, result: initialResult });
+    flush();
 
     fireEvent.click(screen.getByRole("button", { name: "Load window" }));
+    flush();
 
     expect(worker.postMessage).toHaveBeenCalledTimes(2);
     expect(worker.postMessage).toHaveBeenLastCalledWith({
@@ -260,7 +299,8 @@ describe("useSearchWorker", () => {
     expect(screen.getByTestId("record-id")).toHaveTextContent("first");
 
     const nextWindow = windowStub(128, "next");
-    act(() => worker.respond({ type: "window", requestId: 2, window: nextWindow }));
+    worker.respond({ type: "window", requestId: 2, window: nextWindow });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("next");
     expect(renderLog.at(-1)?.result?.matchLineNumbers).toBe(initialResult.matchLineNumbers);
     expect(renderLog.at(-1)?.result?.total).toBe(initialResult.total);
@@ -268,27 +308,30 @@ describe("useSearchWorker", () => {
   });
 
   it("applies only the latest requested window without replacing the search index", () => {
-    const { rerender } = render(
-      <Probe query="a" text="text" windowIndexes={Float64Array.from([128])} />,
-    );
+    const { rerender } = renderProbe({
+      query: "a",
+      text: "text",
+      windowIndexes: Float64Array.from([128]),
+    });
     const staleWorker = MockWorker.instances[0]!;
     const initialResult = indexedResultStub(0, "first");
-    act(() => staleWorker.respond({ type: "result", requestId: 1, result: initialResult }));
+    staleWorker.respond({ type: "result", requestId: 1, result: initialResult });
+    flush();
     fireEvent.click(screen.getByRole("button", { name: "Load window" }));
+    flush();
 
-    rerender(<Probe query="a" text="text" windowIndexes={Float64Array.from([129])} />);
+    rerender({ query: "a", text: "text", windowIndexes: Float64Array.from([129]) });
     fireEvent.click(screen.getByRole("button", { name: "Load window" }));
+    flush();
     const currentWorker = MockWorker.instances.at(-1)!;
     expect(staleWorker.terminated).toBe(true);
 
-    act(() =>
-      currentWorker.respond({ type: "window", requestId: 2, window: windowStub(128, "stale") }),
-    );
+    currentWorker.respond({ type: "window", requestId: 2, window: windowStub(128, "stale") });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("first");
 
-    act(() =>
-      currentWorker.respond({ type: "window", requestId: 3, window: windowStub(129, "latest") }),
-    );
+    currentWorker.respond({ type: "window", requestId: 3, window: windowStub(129, "latest") });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("latest");
     expect(renderLog.at(-1)?.result?.matchLineNumbers).toBe(initialResult.matchLineNumbers);
     expect(renderLog.at(-1)?.result?.window.matchIndexes).toEqual(Float64Array.from([129]));
@@ -298,29 +341,29 @@ describe("useSearchWorker", () => {
     ["query", "b", "text", 0],
     ["source", "a", "different text", 1],
   ])("ignores a previous window after the %s changes", (_label, query, text, sourceRevision) => {
-    const { rerender } = render(
-      <Probe query="a" text="text" windowIndexes={Float64Array.from([128])} />,
-    );
+    const { rerender } = renderProbe({
+      query: "a",
+      text: "text",
+      windowIndexes: Float64Array.from([128]),
+    });
     const staleWorker = MockWorker.instances[0]!;
-    act(() =>
-      staleWorker.respond({ type: "result", requestId: 1, result: indexedResultStub(0, "old") }),
-    );
+    staleWorker.respond({ type: "result", requestId: 1, result: indexedResultStub(0, "old") });
+    flush();
     fireEvent.click(screen.getByRole("button", { name: "Load window" }));
+    flush();
 
-    rerender(<Probe query={query} text={text} sourceRevision={sourceRevision} />);
+    rerender({ query, text, sourceRevision });
     const currentWorker = MockWorker.instances.at(-1)!;
     expect(staleWorker.terminated).toBe(true);
-    act(() =>
-      currentWorker.respond({ type: "window", requestId: 2, window: windowStub(128, "stale") }),
-    );
+    currentWorker.respond({ type: "window", requestId: 2, window: windowStub(128, "stale") });
+    flush();
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
     expect(screen.getByTestId("record-id")).toBeEmptyDOMElement();
 
     const currentResult = resultStub("fresh");
-    act(() => currentWorker.respond({ type: "result", requestId: 3, result: currentResult }));
-    act(() =>
-      staleWorker.respond({ type: "window", requestId: 2, window: windowStub(128, "stale") }),
-    );
+    currentWorker.respond({ type: "result", requestId: 3, result: currentResult });
+    staleWorker.respond({ type: "window", requestId: 2, window: windowStub(128, "stale") });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("fresh");
     expect(renderLog.at(-1)?.result?.matchLineNumbers).toBe(currentResult.matchLineNumbers);
   });
@@ -328,23 +371,25 @@ describe("useSearchWorker", () => {
   it.each(["b", ""])(
     "requests a fresh index when returning from query %j to an old window request",
     (intermediateQuery) => {
-      const { rerender } = render(
-        <Probe query="a" text="text" windowIndexes={Float64Array.from([128])} />,
-      );
+      const { rerender } = renderProbe({
+        query: "a",
+        text: "text",
+        windowIndexes: Float64Array.from([128]),
+      });
       const worker = MockWorker.instances[0]!;
-      act(() =>
-        worker.respond({ type: "result", requestId: 1, result: indexedResultStub(0, "first-a") }),
-      );
+      worker.respond({ type: "result", requestId: 1, result: indexedResultStub(0, "first-a") });
+      flush();
       fireEvent.click(screen.getByRole("button", { name: "Load window" }));
-      act(() =>
-        worker.respond({ type: "window", requestId: 2, window: windowStub(128, "next-a") }),
-      );
+      flush();
+      worker.respond({ type: "window", requestId: 2, window: windowStub(128, "next-a") });
+      flush();
 
-      rerender(<Probe query={intermediateQuery} text="text" />);
+      rerender({ query: intermediateQuery, text: "text" });
       if (intermediateQuery) {
-        act(() => worker.respond({ type: "result", requestId: 3, result: resultStub("first-b") }));
+        worker.respond({ type: "result", requestId: 3, result: resultStub("first-b") });
+        flush();
       }
-      rerender(<Probe query="a" text="text" />);
+      rerender({ query: "a", text: "text" });
 
       expect(worker.postMessage).toHaveBeenLastCalledWith({
         type: "search-text",
@@ -353,18 +398,17 @@ describe("useSearchWorker", () => {
         query: "a",
         options: defaultOptions,
       });
-      act(() =>
-        worker.respond({ type: "result", requestId: 4, result: indexedResultStub(0, "fresh-a") }),
-      );
+      worker.respond({ type: "result", requestId: 4, result: indexedResultStub(0, "fresh-a") });
+      flush();
       expect(screen.getByTestId("status")).toHaveTextContent("complete");
       expect(screen.getByTestId("record-id")).toHaveTextContent("fresh-a");
     },
   );
 
   it("terminates a superseded worker and applies only the new query", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const staleWorker = MockWorker.instances[0]!;
-    rerender(<Probe query="b" text="text" />);
+    rerender({ query: "b", text: "text" });
 
     expect(staleWorker.terminated).toBe(true);
     expect(MockWorker.instances).toHaveLength(2);
@@ -373,89 +417,97 @@ describe("useSearchWorker", () => {
       expect.objectContaining({ query: "b", requestId: 2 }),
     );
 
-    act(() => staleWorker.respond({ type: "result", requestId: 1, result: resultStub("stale") }));
+    staleWorker.respond({ type: "result", requestId: 1, result: resultStub("stale") });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("");
 
-    act(() => currentWorker.respond({ type: "result", requestId: 2, result: resultStub("fresh") }));
+    currentWorker.respond({ type: "result", requestId: 2, result: resultStub("fresh") });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("fresh");
   });
 
   it("terminates the active worker when the query is cleared", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
 
-    rerender(<Probe query="" text="text" />);
+    rerender({ query: "", text: "text" });
 
     expect(worker.terminated).toBe(true);
     expect(screen.getByTestId("status")).toHaveTextContent("idle");
   });
 
   it("terminates a regex worker and reports a timeout when no response arrives", async () => {
-    render(
-      <Probe query="^(a+)+$" text="aaaaaaaa!" options={{ ...defaultOptions, syntax: "regex" }} />,
-    );
+    renderProbe({
+      query: "^(a+)+$",
+      text: "aaaaaaaa!",
+      options: { ...defaultOptions, syntax: "regex" },
+    });
     const worker = MockWorker.instances[0]!;
 
-    await act(() => vi.advanceTimersByTimeAsync(searchWorkerTimeoutMs));
+    await vi.advanceTimersByTimeAsync(searchWorkerTimeoutMs);
+    flush();
     expect(worker.terminated).toBe(true);
     expect(screen.getByTestId("status")).toHaveTextContent("error");
     expect(screen.getByTestId("error-kind")).toHaveTextContent("timeout");
   });
 
   it("creates a fresh worker for the next query after a timeout", async () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
-    await act(() => vi.advanceTimersByTimeAsync(searchWorkerTimeoutMs));
+    const { rerender } = renderProbe({ query: "a", text: "text" });
+    await vi.advanceTimersByTimeAsync(searchWorkerTimeoutMs);
+    flush();
     expect(MockWorker.instances).toHaveLength(1);
 
-    rerender(<Probe query="b" text="text" />);
+    rerender({ query: "b", text: "text" });
     expect(MockWorker.instances).toHaveLength(2);
 
     const worker = MockWorker.instances[1]!;
-    act(() => worker.respond({ type: "result", requestId: 2, result: resultStub("recovered") }));
+    worker.respond({ type: "result", requestId: 2, result: resultStub("recovered") });
+    flush();
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
     expect(screen.getByTestId("record-id")).toHaveTextContent("recovered");
   });
 
   it("extends the timeout for a large local file", async () => {
     const file = new File(["x".repeat(1_000_001)], "large.jsonl");
-    render(<Probe query="a" text="" sourceFile={file} />);
+    renderProbe({ query: "a", text: "", sourceFile: file });
     const worker = MockWorker.instances[0]!;
 
-    await act(() => vi.advanceTimersByTimeAsync(searchWorkerTimeoutMs));
+    await vi.advanceTimersByTimeAsync(searchWorkerTimeoutMs);
+    flush();
     expect(worker.terminated).toBe(false);
 
-    await act(() =>
-      vi.advanceTimersByTimeAsync(largeFileSearchWorkerTimeoutMs - searchWorkerTimeoutMs),
-    );
+    await vi.advanceTimersByTimeAsync(largeFileSearchWorkerTimeoutMs - searchWorkerTimeoutMs);
+    flush();
     expect(worker.terminated).toBe(true);
   });
 
   it("extends the timeout for a large in-memory text search", async () => {
     const text = `{"blob":"${"x".repeat(1_000_000)}"}`;
-    render(<Probe query="blob" text={text} />);
+    renderProbe({ query: "blob", text });
     const worker = MockWorker.instances[0]!;
 
-    await act(() => vi.advanceTimersByTimeAsync(searchWorkerTimeoutMs));
+    await vi.advanceTimersByTimeAsync(searchWorkerTimeoutMs);
+    flush();
     expect(worker.terminated).toBe(false);
 
-    await act(() =>
-      vi.advanceTimersByTimeAsync(largeFileSearchWorkerTimeoutMs - searchWorkerTimeoutMs),
-    );
+    await vi.advanceTimersByTimeAsync(largeFileSearchWorkerTimeoutMs - searchWorkerTimeoutMs);
+    flush();
     expect(worker.terminated).toBe(true);
     expect(screen.getByTestId("status")).toHaveTextContent("error");
     expect(screen.getByTestId("error-kind")).toHaveTextContent("timeout");
   });
 
   it("reports a worker error response", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
 
-    act(() => worker.respond({ type: "error", requestId: 1, message: "TypeError" }));
+    worker.respond({ type: "error", requestId: 1, message: "TypeError" });
+    flush();
     expect(worker.terminated).toBe(false);
     expect(screen.getByTestId("status")).toHaveTextContent("error");
     expect(screen.getByTestId("error-kind")).toHaveTextContent("worker-error");
 
-    rerender(<Probe query="b" text="text" />);
+    rerender({ query: "b", text: "text" });
     expect(worker.postMessage).toHaveBeenLastCalledWith(
       expect.objectContaining({
         source: expect.objectContaining({ kind: "content", sourceRevision: 0, text: "text" }),
@@ -466,8 +518,9 @@ describe("useSearchWorker", () => {
   it("falls back to a main-thread search when the worker cannot be constructed", async () => {
     MockWorker.failConstruction = true;
 
-    render(<Probe query="hello" text='{"a":"hello"}' />);
-    await act(() => vi.dynamicImportSettled());
+    renderProbe({ query: "hello", text: '{"a":"hello"}' });
+    await vi.dynamicImportSettled();
+    flush();
 
     expect(MockWorker.instances).toHaveLength(0);
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
@@ -478,13 +531,11 @@ describe("useSearchWorker", () => {
     MockWorker.failConstruction = true;
     const parse = vi.spyOn(JSON, "parse");
 
-    render(
-      <Probe
-        query="^(a+)+$"
-        text='{"a":"aaaaaaaa!"}'
-        options={{ ...defaultOptions, syntax: "regex" }}
-      />,
-    );
+    renderProbe({
+      query: "^(a+)+$",
+      text: '{"a":"aaaaaaaa!"}',
+      options: { ...defaultOptions, syntax: "regex" },
+    });
 
     expect(MockWorker.instances).toHaveLength(0);
     expect(parse).not.toHaveBeenCalled();
@@ -497,7 +548,11 @@ describe("useSearchWorker", () => {
     MockWorker.failPostMessage = true;
     const parse = vi.spyOn(JSON, "parse");
 
-    render(<Probe query="a" text="text" options={{ ...defaultOptions, syntax: "regex" }} />);
+    renderProbe({
+      query: "a",
+      text: "text",
+      options: { ...defaultOptions, syntax: "regex" },
+    });
 
     expect(MockWorker.instances[0]?.terminated).toBe(true);
     expect(parse).not.toHaveBeenCalled();
@@ -510,10 +565,11 @@ describe("useSearchWorker", () => {
     ["an uncaught worker error", (worker: MockWorker) => worker.fail()],
     ["an undeserializable message", (worker: MockWorker) => worker.failDeserialization()],
   ])("reports %s before the timeout elapses", (_label, provokeFailure) => {
-    render(<Probe query="a" text="text" />);
+    renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
 
-    act(() => provokeFailure(worker));
+    provokeFailure(worker);
+    flush();
 
     expect(worker.terminated).toBe(true);
     expect(screen.getByTestId("status")).toHaveTextContent("error");
@@ -521,10 +577,11 @@ describe("useSearchWorker", () => {
   });
 
   it("re-sends the source text to a fresh worker after an uncaught error", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
-    act(() => MockWorker.instances[0]!.fail());
+    const { rerender } = renderProbe({ query: "a", text: "text" });
+    MockWorker.instances[0]!.fail();
+    flush();
 
-    rerender(<Probe query="b" text="text" />);
+    rerender({ query: "b", text: "text" });
 
     expect(MockWorker.instances).toHaveLength(2);
     const recovered = MockWorker.instances[1]!;
@@ -534,13 +591,14 @@ describe("useSearchWorker", () => {
       }),
     );
 
-    act(() => recovered.respond({ type: "result", requestId: 2, result: resultStub("fresh") }));
+    recovered.respond({ type: "result", requestId: 2, result: resultStub("fresh") });
+    flush();
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
     expect(screen.getByTestId("record-id")).toHaveTextContent("fresh");
   });
 
   it("stays idle and does not post a message for an empty query", () => {
-    render(<Probe query="" text='{"a":"hello"}' />);
+    renderProbe({ query: "", text: '{"a":"hello"}' });
 
     expect(MockWorker.instances).toHaveLength(0);
     expect(screen.getByTestId("status")).toHaveTextContent("idle");
@@ -548,8 +606,9 @@ describe("useSearchWorker", () => {
 
   it("falls back to a main-thread search when Worker is unavailable", async () => {
     Reflect.deleteProperty(globalThis, "Worker");
-    render(<Probe query="hello" text='{"a":"hello"}' />);
-    await act(() => vi.dynamicImportSettled());
+    renderProbe({ query: "hello", text: '{"a":"hello"}' });
+    await vi.dynamicImportSettled();
+    flush();
 
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
     expect(screen.getByTestId("record-id")).toHaveTextContent("record-1");
@@ -562,20 +621,24 @@ describe("useSearchWorker", () => {
     const text = Array.from({ length: 200 }, (_, index) =>
       JSON.stringify({ value: index === 0 ? "needle alpha" : "needle" }),
     ).join("\n");
-    const { rerender } = render(
-      <Probe query="needle" text={text} windowIndexes={Float64Array.from([128])} />,
-    );
-    await act(() => vi.dynamicImportSettled());
+    const { rerender } = renderProbe({
+      query: "needle",
+      text,
+      windowIndexes: Float64Array.from([128]),
+    });
+    await vi.dynamicImportSettled();
+    flush();
     const initialIndex = renderLog.at(-1)?.result?.matchLineNumbers;
     expect(initialIndex).toHaveLength(200);
     expect(parseSpy).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Load window" }));
+    flush();
 
     expect(screen.getByTestId("record-id")).toHaveTextContent("record-129");
     expect(renderLog.at(-1)?.result?.matchLineNumbers).toBe(initialIndex);
 
-    rerender(<Probe query="alpha" text={text} />);
+    rerender({ query: "alpha", text });
     expect(screen.getByTestId("record-id")).toHaveTextContent("record-1");
     expect(parseSpy).toHaveBeenCalledTimes(1);
     parseSpy.mockRestore();
@@ -587,13 +650,21 @@ describe("useSearchWorker", () => {
     const nextResult = indexedResultStub(128, "next");
     const search = vi.fn().mockResolvedValueOnce(initialResult).mockResolvedValueOnce(nextResult);
     const access = { ...createLocalFileAccess(new File(["{}"], "payload.jsonl")), search };
-    render(
-      <Probe query="needle" text="" access={access} windowIndexes={Float64Array.from([128])} />,
-    );
-    await act(async () => undefined);
+    renderProbe({
+      query: "needle",
+      text: "",
+      access,
+      windowIndexes: Float64Array.from([128]),
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
 
     fireEvent.click(screen.getByRole("button", { name: "Load window" }));
-    await act(async () => undefined);
+    flush();
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
 
     expect(screen.getByTestId("record-id")).toHaveTextContent("next");
     expect(renderLog.at(-1)?.result?.matchLineNumbers).toBe(initialResult.matchLineNumbers);
@@ -604,13 +675,11 @@ describe("useSearchWorker", () => {
     Reflect.deleteProperty(globalThis, "Worker");
     const parse = vi.spyOn(JSON, "parse");
 
-    render(
-      <Probe
-        query="^(a+)+$"
-        text='{"a":"aaaaaaaa!"}'
-        options={{ ...defaultOptions, syntax: "regex" }}
-      />,
-    );
+    renderProbe({
+      query: "^(a+)+$",
+      text: '{"a":"aaaaaaaa!"}',
+      options: { ...defaultOptions, syntax: "regex" },
+    });
 
     expect(parse).not.toHaveBeenCalled();
     expect(screen.getByTestId("status")).toHaveTextContent("error");
@@ -619,9 +688,11 @@ describe("useSearchWorker", () => {
   });
 
   it("keeps regex search on the interruptible worker path", () => {
-    render(
-      <Probe query="[" text='{"a":"hello"}' options={{ ...defaultOptions, syntax: "regex" }} />,
-    );
+    renderProbe({
+      query: "[",
+      text: '{"a":"hello"}',
+      options: { ...defaultOptions, syntax: "regex" },
+    });
 
     const worker = MockWorker.instances[0]!;
     expect(worker.postMessage).toHaveBeenCalledWith(
@@ -631,7 +702,8 @@ describe("useSearchWorker", () => {
       }),
     );
 
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub() }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub() });
+    flush();
 
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
     expect(screen.getByTestId("error-kind")).toHaveTextContent("");
@@ -639,19 +711,23 @@ describe("useSearchWorker", () => {
   });
 
   it("debounces consecutive queries, dispatching only the last one after the window elapses", () => {
-    const { rerender } = render(<Probe query="a" text="text" debounceMs={250} />);
+    const { rerender } = renderProbe({ query: "a", text: "text", debounceMs: 250 });
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
     expect(MockWorker.instances).toHaveLength(0);
 
-    act(() => vi.advanceTimersByTime(100));
-    rerender(<Probe query="ab" text="text" debounceMs={250} />);
-    act(() => vi.advanceTimersByTime(100));
-    rerender(<Probe query="abc" text="text" debounceMs={250} />);
-    act(() => vi.advanceTimersByTime(200));
+    vi.advanceTimersByTime(100);
+    flush();
+    rerender({ query: "ab", text: "text", debounceMs: 250 });
+    vi.advanceTimersByTime(100);
+    flush();
+    rerender({ query: "abc", text: "text", debounceMs: 250 });
+    vi.advanceTimersByTime(200);
+    flush();
     // 200ms since the last change is still short of the 250ms window.
     expect(MockWorker.instances).toHaveLength(0);
 
-    act(() => vi.advanceTimersByTime(50));
+    vi.advanceTimersByTime(50);
+    flush();
     expect(MockWorker.instances).toHaveLength(1);
     const worker = MockWorker.instances[0]!;
     expect(worker.postMessage).toHaveBeenCalledTimes(1);
@@ -674,24 +750,25 @@ describe("useSearchWorker", () => {
         });
       }),
     };
-    const { rerender } = render(<Probe query="old" text="" access={access} debounceMs={250} />);
-    await act(() => vi.advanceTimersByTimeAsync(250));
+    const { rerender } = renderProbe({ query: "old", text: "", access, debounceMs: 250 });
+    await vi.advanceTimersByTimeAsync(250);
+    flush();
 
-    rerender(<Probe query="new" text="" access={access} debounceMs={250} />);
+    rerender({ query: "new", text: "", access, debounceMs: 250 });
     expect(searchSignal?.aborted).toBe(true);
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
 
-    await act(async () => {
-      resolveSearch?.(null);
-      await Promise.resolve();
-    });
+    resolveSearch?.(null);
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
 
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
   });
 
   it("terminates a superseded search-file worker", () => {
     const file = new File(["{}"], "payload.jsonl");
-    const { rerender } = render(<Probe query="a" text="" sourceFile={file} />);
+    const { rerender } = renderProbe({ query: "a", text: "", sourceFile: file });
 
     const staleWorker = MockWorker.instances[0]!;
     expect(staleWorker.postMessage).toHaveBeenCalledWith({
@@ -703,43 +780,41 @@ describe("useSearchWorker", () => {
       options: defaultOptions,
     });
 
-    rerender(<Probe query="b" text="" sourceFile={file} />);
+    rerender({ query: "b", text: "", sourceFile: file });
     expect(staleWorker.terminated).toBe(true);
     const currentWorker = MockWorker.instances[1]!;
 
-    act(() =>
-      staleWorker.respond({
-        type: "result",
-        requestId: 1,
-        result: resultStub("stale-file"),
-      }),
-    );
+    staleWorker.respond({
+      type: "result",
+      requestId: 1,
+      result: resultStub("stale-file"),
+    });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("");
 
-    act(() =>
-      currentWorker.respond({
-        type: "result",
-        requestId: 2,
-        result: resultStub("fresh-file"),
-      }),
-    );
+    currentWorker.respond({
+      type: "result",
+      requestId: 2,
+      result: resultStub("fresh-file"),
+    });
+    flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("fresh-file");
   });
 
   it("terminates the active worker when the hook unmounts", () => {
-    const { unmount } = render(<Probe query="a" text="text" />);
+    const { unmount } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub() }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub() });
+    flush();
 
     unmount();
 
     expect(worker.terminated).toBe(true);
   });
 
-  // Asserts against every render React actually committed for the rerender
-  // call, not just the state left after `act` finishes flushing passive
-  // effects: an effect-based reset can still commit one stale render first
-  // and a post-act `screen` assertion would never see it.
+  // Asserts against every reactive snapshot evaluated during the update, not
+  // just the final DOM after effects settle: an effect-only reset would expose
+  // stale matches before the effect runs.
   const rendersCommittedDuring = (perform: () => void): RenderLogEntry[] => {
     const startIndex = renderLog.length;
     perform();
@@ -747,13 +822,14 @@ describe("useSearchWorker", () => {
   };
 
   it("resets to pending immediately on rerender when text changes, never exposing stale matches", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") });
+    flush();
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
 
     const committed = rendersCommittedDuring(() =>
-      rerender(<Probe query="a" text="different text" sourceRevision={1} />),
+      rerender({ query: "a", text: "different text", sourceRevision: 1 }),
     );
 
     expect(worker.postMessage).toHaveBeenLastCalledWith(
@@ -776,13 +852,14 @@ describe("useSearchWorker", () => {
   it("resets to pending immediately on rerender when sourceFile changes, never exposing stale matches", () => {
     const fileA = new File(["{}"], "a.jsonl");
     const fileB = new File(["{}"], "b.jsonl");
-    const { rerender } = render(<Probe query="a" text="" sourceFile={fileA} />);
+    const { rerender } = renderProbe({ query: "a", text: "", sourceFile: fileA });
     const worker = MockWorker.instances[0]!;
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") });
+    flush();
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
 
     const committed = rendersCommittedDuring(() =>
-      rerender(<Probe query="a" text="" sourceFile={fileB} sourceRevision={1} />),
+      rerender({ query: "a", text: "", sourceFile: fileB, sourceRevision: 1 }),
     );
 
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
@@ -793,11 +870,12 @@ describe("useSearchWorker", () => {
   });
 
   it("resets to pending immediately when the query changes, never exposing stale matches", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") });
+    flush();
 
-    const committed = rendersCommittedDuring(() => rerender(<Probe query="b" text="text" />));
+    const committed = rendersCommittedDuring(() => rerender({ query: "b", text: "text" }));
 
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
     expect(screen.getByTestId("record-id")).toHaveTextContent("");
@@ -807,15 +885,18 @@ describe("useSearchWorker", () => {
   });
 
   it("resets to pending immediately on rerender when options change, never exposing stale matches", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") });
+    flush();
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
 
     const committed = rendersCommittedDuring(() =>
-      rerender(
-        <Probe query="a" text="text" options={{ ...defaultOptions, caseSensitive: true }} />,
-      ),
+      rerender({
+        query: "a",
+        text: "text",
+        options: { ...defaultOptions, caseSensitive: true },
+      }),
     );
 
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
@@ -826,24 +907,26 @@ describe("useSearchWorker", () => {
   });
 
   it("keeps completed matches on rerender when inputs are unchanged", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") });
+    flush();
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
 
-    rerender(<Probe query="a" text="text" />);
+    rerender({ query: "a", text: "text" });
 
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
     expect(screen.getByTestId("record-id")).toHaveTextContent("record-3");
   });
 
   it("goes idle immediately when the query is cleared after a completed search", () => {
-    const { rerender } = render(<Probe query="a" text="text" />);
+    const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
-    act(() => worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") }));
+    worker.respond({ type: "result", requestId: 1, result: resultStub("record-3") });
+    flush();
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
 
-    rerender(<Probe query="" text="text" />);
+    rerender({ query: "", text: "text" });
 
     expect(screen.getByTestId("status")).toHaveTextContent("idle");
     expect(screen.getByTestId("record-id")).toHaveTextContent("");
@@ -854,7 +937,7 @@ describe("useSearchWorker", () => {
     const parse = vi.spyOn(JSON, "parse");
     const text = `{"pad":"${"x".repeat(Math.floor(mainThreadWorkBudgetBytes / 2))}"}`;
 
-    render(<Probe query="pad" text={text} />);
+    renderProbe({ query: "pad", text });
 
     // Neither the fallback parse nor the search is entered.
     expect(parse).not.toHaveBeenCalled();
@@ -869,8 +952,9 @@ describe("useSearchWorker", () => {
   ])("searches %s within the budget", async (_label, query, options) => {
     Reflect.deleteProperty(globalThis, "Worker");
 
-    render(<Probe query={query} text='{"a":"hello"}' options={options} />);
-    await act(() => vi.dynamicImportSettled());
+    renderProbe({ query, text: '{"a":"hello"}', options });
+    await vi.dynamicImportSettled();
+    flush();
 
     expect(screen.getByTestId("status")).toHaveTextContent("complete");
     expect(screen.getByTestId("record-id")).toHaveTextContent("record-1");
@@ -879,7 +963,7 @@ describe("useSearchWorker", () => {
   it("still searches an oversized input through the worker", () => {
     const text = `{"pad":"${"x".repeat(mainThreadWorkBudgetBytes)}"}`;
 
-    render(<Probe query="pad" text={text} />);
+    renderProbe({ query: "pad", text });
 
     expect(MockWorker.instances).toHaveLength(1);
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
@@ -892,8 +976,9 @@ describe("useSearchWorker", () => {
     const search = vi.fn().mockResolvedValue(resultStub("from-file"));
     const access = { ...createLocalFileAccess(file), search };
 
-    render(<Probe query="a" text="" access={access} />);
-    await act(async () => undefined);
+    renderProbe({ query: "a", text: "", access });
+    await Promise.resolve();
+    flush();
 
     expect(search).not.toHaveBeenCalled();
     expect(screen.getByTestId("status")).toHaveTextContent("error");
@@ -906,15 +991,14 @@ describe("useSearchWorker", () => {
     const search = vi.fn().mockResolvedValue(resultStub("from-file"));
     const access = { ...createLocalFileAccess(file), search };
 
-    render(
-      <Probe
-        query="^(a+)+$"
-        text=""
-        access={access}
-        options={{ ...defaultOptions, syntax: "regex" }}
-      />,
-    );
-    await act(async () => undefined);
+    renderProbe({
+      query: "^(a+)+$",
+      text: "",
+      access,
+      options: { ...defaultOptions, syntax: "regex" },
+    });
+    await Promise.resolve();
+    flush();
 
     expect(search).not.toHaveBeenCalled();
     expect(screen.getByTestId("status")).toHaveTextContent("error");

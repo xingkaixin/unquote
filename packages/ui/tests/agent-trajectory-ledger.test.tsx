@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentCanonicalSelection } from "../src/lib/agent-session/session-types";
 import type {
@@ -23,28 +24,32 @@ const scrollToIndex = vi.fn();
 
 let containerScrolls: number[] = [];
 
-let latestGetItemKey: Parameters<
-  typeof import("@tanstack/react-virtual").useVirtualizer
->[0]["getItemKey"];
+let latestGetItemKey:
+  | ReturnType<
+      Parameters<typeof import("../src/lib/solid-virtualizer").createVirtualizer>[0]
+    >["getItemKey"]
+  | undefined;
 
 let latestEstimateSize: ((index: number) => number) | undefined;
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- Keep the real virtualizer and intercept scrollToIndex because jsdom has no layout scrolling.
-vi.mock("@tanstack/react-virtual", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@tanstack/react-virtual")>();
+vi.mock("../src/lib/solid-virtualizer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/solid-virtualizer")>();
   return {
     ...actual,
-    // SAFETY: The wrapper passes options unchanged to the real generic hook and only intercepts scrolling.
-    useVirtualizer: ((options: Parameters<typeof actual.useVirtualizer>[0]) => {
-      latestGetItemKey = options.getItemKey;
-      latestEstimateSize = options.estimateSize;
-      const virtualizer = actual.useVirtualizer(options);
-      return new Proxy(virtualizer, {
-        get: (target, property, receiver) =>
-          // oxlint-disable-next-line anti-slop/no-reflect-get -- Forward Proxy property access with the original receiver so getters preserve their semantics.
-          property === "scrollToIndex" ? scrollToIndex : Reflect.get(target, property, receiver),
+    // SAFETY: The wrapper passes options unchanged to the real generic primitive and only intercepts scrolling.
+    createVirtualizer: ((getOptions: Parameters<typeof actual.createVirtualizer>[0]) => {
+      const virtualizer = actual.createVirtualizer(() => {
+        const options = getOptions();
+        latestGetItemKey = options.getItemKey;
+        latestEstimateSize = options.estimateSize;
+        return options;
       });
-    }) as typeof actual.useVirtualizer,
+      return {
+        ...virtualizer,
+        scrollToIndex,
+      };
+    }) as typeof actual.createVirtualizer,
   };
 });
 
@@ -179,19 +184,18 @@ const renderLedger = (
   selectedItemId: string | undefined = undefined,
   onSelectItem = vi.fn(),
 ) => {
-  const renderView = (
-    nextRows: readonly AgentTrajectoryLedgerRow[],
-    nextSelected: string | undefined,
-  ) => (
+  const [currentRows, setCurrentRows] = createSignal(rows);
+  const [currentSelected, setCurrentSelected] = createSignal(selectedItemId);
+  const view = render(() => (
     <I18nProvider>
       <AgentTrajectoryLedger
-        rows={nextRows}
-        selectedItemId={nextSelected}
+        rows={currentRows()}
+        selectedItemId={currentSelected()}
         onSelectItem={onSelectItem}
       />
     </I18nProvider>
-  );
-  const view = render(renderView(rows, selectedItemId));
+  ));
+  flush();
 
   return {
     ...view,
@@ -199,7 +203,11 @@ const renderLedger = (
     rerenderLedger: (
       nextRows: readonly AgentTrajectoryLedgerRow[] = rows,
       nextSelected: string | undefined = selectedItemId,
-    ) => view.rerender(renderView(nextRows, nextSelected)),
+    ) => {
+      setCurrentRows(nextRows);
+      setCurrentSelected(nextSelected);
+      flush();
+    },
   };
 };
 

@@ -1,30 +1,21 @@
+import { Portal, type JSX } from "@solidjs/web";
 import {
-  cloneElement,
+  Show,
   createContext,
-  forwardRef,
-  isValidElement,
-  useCallback,
+  createEffect,
+  createSignal,
+  createUniqueId,
+  omit,
+  onSettled,
+  untrack,
   useContext,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ButtonHTMLAttributes,
-  type HTMLAttributes,
-  type PointerEvent,
-  type ReactElement,
-  type ReactNode,
-  type Ref,
-  type RefObject,
-} from "react";
-import { createPortal } from "react-dom";
+} from "solid-js";
+import { assignElementRef, callEventHandler, type DomEvent } from "../lib/solid-events";
 import { cn } from "../lib/utils";
 
 interface TooltipProviderConfig {
-  delay: number;
-  closeDelay: number;
+  readonly delay: number;
+  readonly closeDelay: number;
 }
 
 const TooltipProviderContext = createContext<TooltipProviderConfig>({
@@ -33,24 +24,28 @@ const TooltipProviderContext = createContext<TooltipProviderConfig>({
 });
 
 export interface TooltipProviderProps {
-  delay?: number;
-  closeDelay?: number;
-  children: ReactNode;
+  delay?: number | undefined;
+  closeDelay?: number | undefined;
+  children: JSX.Element;
 }
 
-export const TooltipProvider = ({
-  delay = 600,
-  closeDelay = 0,
-  children,
-}: TooltipProviderProps) => {
-  const value = useMemo(() => ({ delay, closeDelay }), [closeDelay, delay]);
-  return <TooltipProviderContext value={value}>{children}</TooltipProviderContext>;
+export const TooltipProvider = (props: TooltipProviderProps) => {
+  const value: TooltipProviderConfig = {
+    get delay() {
+      return props.delay ?? 600;
+    },
+    get closeDelay() {
+      return props.closeDelay ?? 0;
+    },
+  };
+  return <TooltipProviderContext value={value}>{props.children}</TooltipProviderContext>;
 };
 
 interface TooltipContextValue {
-  open: boolean;
-  contentId: string;
-  triggerRef: RefObject<HTMLElement | null>;
+  readonly open: boolean;
+  readonly contentId: string;
+  getTriggerEl: () => HTMLElement | null;
+  setTriggerEl: (el: HTMLElement | null) => void;
   openWithDelay: () => void;
   openImmediately: () => void;
   closeWithDelay: () => void;
@@ -60,80 +55,76 @@ interface TooltipContextValue {
 const TooltipContext = createContext<TooltipContextValue | null>(null);
 
 export interface TooltipProps {
-  defaultOpen?: boolean;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  children: ReactNode;
+  defaultOpen?: boolean | undefined;
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  children: JSX.Element;
 }
 
-export const Tooltip = ({
-  defaultOpen = false,
-  open: controlledOpen,
-  onOpenChange,
-  children,
-}: TooltipProps) => {
-  const { delay, closeDelay } = useContext(TooltipProviderContext);
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
-  const open = controlledOpen ?? uncontrolledOpen;
-  const contentId = useId();
-  const triggerRef = useRef<HTMLElement | null>(null);
-  const timerRef = useRef<number | null>(null);
-
-  const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  const setOpen = useCallback(
-    (next: boolean) => {
-      if (controlledOpen === undefined) {
-        setUncontrolledOpen(next);
-      }
-      onOpenChange?.(next);
-    },
-    [controlledOpen, onOpenChange],
+export const Tooltip = (props: TooltipProps) => {
+  const provider = useContext(TooltipProviderContext);
+  const [uncontrolledOpen, setUncontrolledOpen] = createSignal(
+    untrack(() => props.defaultOpen ?? false),
   );
+  const open = () => (props.open !== undefined ? props.open : uncontrolledOpen());
+  const contentId = createUniqueId();
+  let triggerEl: HTMLElement | null = null;
+  let timerId: number | null = null;
 
-  const openWithDelay = useCallback(() => {
+  const clearTimer = () => {
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const setOpen = (next: boolean) => {
+    if (props.open === undefined) {
+      setUncontrolledOpen(next);
+    }
+    props.onOpenChange?.(next);
+  };
+
+  const openWithDelay = () => {
     clearTimer();
+    const delay = provider.delay;
     if (delay <= 0) {
       setOpen(true);
       return;
     }
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
+    timerId = window.setTimeout(() => {
+      timerId = null;
       setOpen(true);
     }, delay);
-  }, [clearTimer, delay, setOpen]);
+  };
 
-  const openImmediately = useCallback(() => {
+  const openImmediately = () => {
     clearTimer();
     setOpen(true);
-  }, [clearTimer, setOpen]);
+  };
 
-  const closeWithDelay = useCallback(() => {
+  const closeWithDelay = () => {
     clearTimer();
+    const closeDelay = provider.closeDelay;
     if (closeDelay <= 0) {
       setOpen(false);
       return;
     }
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
+    timerId = window.setTimeout(() => {
+      timerId = null;
       setOpen(false);
     }, closeDelay);
-  }, [clearTimer, closeDelay, setOpen]);
+  };
 
-  const closeImmediately = useCallback(() => {
+  const closeImmediately = () => {
     clearTimer();
     setOpen(false);
-  }, [clearTimer, setOpen]);
+  };
 
-  useEffect(() => clearTimer, [clearTimer]);
+  onSettled(() => clearTimer);
 
-  useEffect(() => {
-    if (!open) {
+  createEffect(open, (isOpen) => {
+    if (!isOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -143,192 +134,187 @@ export const Tooltip = ({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [closeImmediately, open]);
+  });
 
-  const value = useMemo<TooltipContextValue>(
-    () => ({
-      open,
-      contentId,
-      triggerRef,
-      openWithDelay,
-      openImmediately,
-      closeWithDelay,
-      closeImmediately,
-    }),
-    [closeImmediately, closeWithDelay, contentId, open, openImmediately, openWithDelay],
-  );
-
-  return <TooltipContext value={value}>{children}</TooltipContext>;
-};
-
-type TriggerElementProps = HTMLAttributes<HTMLElement> & {
-  ref?: Ref<HTMLElement>;
-};
-
-const assignRef = <T,>(ref: Ref<T> | undefined, value: T | null) => {
-  if (typeof ref === "function") {
-    ref(value);
-  } else if (ref && "current" in ref) {
-    ref.current = value;
-  }
-};
-
-export interface TooltipTriggerProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  render?: ReactElement<TriggerElementProps>;
-}
-
-export const TooltipTrigger = ({ render, children, ...props }: TooltipTriggerProps) => {
-  const ctx = useContext(TooltipContext);
-
-  const triggerHandlers = {
-    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
-      if (event.pointerType === "mouse") {
-        ctx?.openWithDelay();
-      }
+  const value: TooltipContextValue = {
+    get open() {
+      return open();
     },
-    onPointerLeave: (event: PointerEvent<HTMLElement>) => {
-      if (event.pointerType === "mouse") {
-        ctx?.closeWithDelay();
-      }
+    contentId,
+    getTriggerEl: () => triggerEl,
+    setTriggerEl: (el) => {
+      triggerEl = el;
     },
-    onFocus: () => ctx?.openImmediately(),
-    onBlur: () => ctx?.closeImmediately(),
-    onPointerDown: () => ctx?.closeImmediately(),
+    openWithDelay,
+    openImmediately,
+    closeWithDelay,
+    closeImmediately,
   };
 
-  if (render && isValidElement<TriggerElementProps>(render)) {
-    const existingProps = render.props;
-    return cloneElement(render, {
-      ...props,
-      ...existingProps,
-      "aria-describedby": ctx?.open ? ctx.contentId : existingProps["aria-describedby"],
-      ref: (node: HTMLElement | null) => {
-        if (ctx) {
-          ctx.triggerRef.current = node;
-        }
-        assignRef(existingProps.ref, node);
-      },
-      onPointerEnter: (event) => {
-        existingProps.onPointerEnter?.(event);
-        triggerHandlers.onPointerEnter(event);
-      },
-      onPointerLeave: (event) => {
-        existingProps.onPointerLeave?.(event);
-        triggerHandlers.onPointerLeave(event);
-      },
-      onFocus: (event) => {
-        existingProps.onFocus?.(event);
-        triggerHandlers.onFocus();
-      },
-      onBlur: (event) => {
-        existingProps.onBlur?.(event);
-        triggerHandlers.onBlur();
-      },
-      onPointerDown: (event) => {
-        existingProps.onPointerDown?.(event);
-        triggerHandlers.onPointerDown();
-      },
-    });
-  }
+  return <TooltipContext value={value}>{props.children}</TooltipContext>;
+};
+
+export interface TooltipTriggerRenderProps {
+  ref: (el: HTMLElement) => void;
+  "aria-describedby": string | undefined;
+  onPointerEnter: (event: DomEvent<HTMLElement, PointerEvent>) => void;
+  onPointerLeave: (event: DomEvent<HTMLElement, PointerEvent>) => void;
+  onFocus: (event: DomEvent<HTMLElement, FocusEvent>) => void;
+  onBlur: (event: DomEvent<HTMLElement, FocusEvent>) => void;
+  onPointerDown: (event: DomEvent<HTMLElement, PointerEvent>) => void;
+}
+
+export interface TooltipTriggerProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
+  render?: ((triggerProps: TooltipTriggerRenderProps) => JSX.Element) | undefined;
+}
+
+export const TooltipTrigger = (props: TooltipTriggerProps) => {
+  const rest = omit(
+    props,
+    "render",
+    "children",
+    "onPointerEnter",
+    "onPointerLeave",
+    "onFocus",
+    "onBlur",
+    "onPointerDown",
+  );
+  const ctx = useContext(TooltipContext);
+
+  const handlePointerEnter = (event: DomEvent<HTMLElement, PointerEvent>) => {
+    if (event.pointerType === "mouse") {
+      ctx?.openWithDelay();
+    }
+  };
+  const handlePointerLeave = (event: DomEvent<HTMLElement, PointerEvent>) => {
+    if (event.pointerType === "mouse") {
+      ctx?.closeWithDelay();
+    }
+  };
+  const handleFocus = () => ctx?.openImmediately();
+  const handleBlur = () => ctx?.closeImmediately();
+  const handlePointerDown = () => ctx?.closeImmediately();
+
+  const renderProps: TooltipTriggerRenderProps = {
+    ref: (node) => {
+      ctx?.setTriggerEl(node);
+    },
+    get "aria-describedby"() {
+      return ctx?.open ? ctx.contentId : undefined;
+    },
+    onPointerEnter: handlePointerEnter,
+    onPointerLeave: handlePointerLeave,
+    onFocus: handleFocus,
+    onBlur: handleBlur,
+    onPointerDown: handlePointerDown,
+  };
 
   return (
-    <button
-      type="button"
-      ref={(node) => {
-        if (ctx) {
-          ctx.triggerRef.current = node;
-        }
-      }}
-      aria-describedby={ctx?.open ? ctx.contentId : undefined}
-      {...props}
-      onPointerEnter={(event) => {
-        props.onPointerEnter?.(event);
-        triggerHandlers.onPointerEnter(event);
-      }}
-      onPointerLeave={(event) => {
-        props.onPointerLeave?.(event);
-        triggerHandlers.onPointerLeave(event);
-      }}
-      onFocus={(event) => {
-        props.onFocus?.(event);
-        triggerHandlers.onFocus();
-      }}
-      onBlur={(event) => {
-        props.onBlur?.(event);
-        triggerHandlers.onBlur();
-      }}
-      onPointerDown={(event) => {
-        props.onPointerDown?.(event);
-        triggerHandlers.onPointerDown();
-      }}
+    <Show
+      when={props.render}
+      keyed
+      fallback={
+        <button
+          type="button"
+          ref={(node) => {
+            ctx?.setTriggerEl(node);
+          }}
+          aria-describedby={ctx?.open ? ctx.contentId : undefined}
+          onPointerEnter={(event) => {
+            callEventHandler(props.onPointerEnter, event);
+            handlePointerEnter(event);
+          }}
+          onPointerLeave={(event) => {
+            callEventHandler(props.onPointerLeave, event);
+            handlePointerLeave(event);
+          }}
+          onFocus={(event) => {
+            callEventHandler(props.onFocus, event);
+            handleFocus();
+          }}
+          onBlur={(event) => {
+            callEventHandler(props.onBlur, event);
+            handleBlur();
+          }}
+          onPointerDown={(event) => {
+            callEventHandler(props.onPointerDown, event);
+            handlePointerDown();
+          }}
+          {...rest}
+        >
+          {props.children}
+        </button>
+      }
     >
-      {children}
-    </button>
+      {(renderFn) => renderFn(renderProps)}
+    </Show>
   );
 };
 
-export interface TooltipContentProps extends HTMLAttributes<HTMLDivElement> {
-  sideOffset?: number;
+export interface TooltipContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
+  sideOffset?: number | undefined;
 }
 
-export const TooltipContent = forwardRef<HTMLDivElement, TooltipContentProps>(
-  ({ className, sideOffset = 6, style, ...props }, ref) => {
-    const ctx = useContext(TooltipContext);
-    const popupRef = useRef<HTMLDivElement | null>(null);
-    const [coords, setCoords] = useState<{ x: number; y: number }>({ x: 0, y: -sideOffset });
+export const TooltipContent = (props: TooltipContentProps) => {
+  const rest = omit(props, "class", "sideOffset", "style", "ref");
+  const ctx = useContext(TooltipContext);
+  const sideOffset = () => props.sideOffset ?? 6;
+  const [popupEl, setPopupEl] = createSignal<HTMLDivElement | null>(null);
+  const [coords, setCoords] = createSignal<{ x: number; y: number }>({
+    x: 0,
+    y: -untrack(sideOffset),
+  });
 
-    useLayoutEffect(() => {
-      if (!ctx?.open) {
+  createEffect(
+    () => ({ open: ctx?.open ?? false, popup: popupEl(), offset: sideOffset() }),
+    ({ open, popup, offset }) => {
+      if (!open) {
         return;
       }
-      const trigger = ctx.triggerRef.current;
-      const popup = popupRef.current;
+      const trigger = ctx?.getTriggerEl() ?? null;
       if (!trigger || !popup) {
-        setCoords({ x: 0, y: -sideOffset });
+        setCoords({ x: 0, y: -offset });
         return;
       }
       const triggerRect = trigger.getBoundingClientRect();
       const popupRect = popup.getBoundingClientRect();
       if (triggerRect.width === 0 && triggerRect.height === 0) {
-        setCoords({ x: 0, y: -sideOffset });
+        setCoords({ x: 0, y: -offset });
         return;
       }
       const rawX = triggerRect.left + (triggerRect.width - popupRect.width) / 2;
       const x = Math.round(
         Math.max(8, Math.min(rawX, Math.max(8, window.innerWidth - popupRect.width - 8))),
       );
-      const aboveY = triggerRect.top - popupRect.height - sideOffset;
-      const y = Math.round(aboveY >= 8 ? aboveY : triggerRect.bottom + sideOffset);
+      const aboveY = triggerRect.top - popupRect.height - offset;
+      const y = Math.round(aboveY >= 8 ? aboveY : triggerRect.bottom + offset);
       setCoords({ x, y });
-    }, [ctx?.open, ctx?.triggerRef, sideOffset]);
+    },
+  );
 
-    if (!ctx?.open || typeof document === "undefined") {
-      return null;
-    }
-
-    return createPortal(
-      <div
-        className="pointer-events-none fixed left-0 top-0 z-50"
-        style={{ transform: `translate(${coords.x}px, ${coords.y}px)` }}
-      >
+  return (
+    <Show when={ctx?.open && typeof document !== "undefined"}>
+      <Portal mount={document.body}>
         <div
-          ref={(node) => {
-            popupRef.current = node;
-            assignRef(ref, node);
-          }}
-          id={ctx.contentId}
-          role="tooltip"
-          className={cn(
-            "rounded-md border border-border-medium bg-surface-50 px-2 py-1 text-[12px] text-text-primary shadow-[var(--shadow-panel)]",
-            className,
-          )}
-          style={style}
-          {...props}
-        />
-      </div>,
-      document.body,
-    );
-  },
-);
-
-TooltipContent.displayName = "TooltipContent";
+          class="pointer-events-none fixed left-0 top-0 z-50"
+          style={{ transform: `translate(${coords().x}px, ${coords().y}px)` }}
+        >
+          <div
+            ref={(node) => {
+              setPopupEl(node);
+              assignElementRef(props.ref, node);
+            }}
+            id={ctx?.contentId}
+            role="tooltip"
+            class={cn(
+              "rounded-md border border-border-medium bg-surface-50 px-2 py-1 text-[12px] text-text-primary shadow-[var(--shadow-panel)]",
+              typeof props.class === "string" ? props.class : undefined,
+            )}
+            style={props.style}
+            {...rest}
+          />
+        </div>
+      </Portal>
+    </Show>
+  );
+};

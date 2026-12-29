@@ -1,35 +1,39 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { cleanup, renderHook } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useCopyToClipboard } from "../src/hooks/use-copy-to-clipboard";
 import { I18nProvider } from "../src/i18n/context";
 import { copyBytesLimit } from "../src/lib/record-export";
 
 const toastMocks = vi.hoisted(() => ({
+  dismiss: vi.fn(),
   error: vi.fn(),
   warning: vi.fn(),
 }));
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- Observe user notifications and export promises without coupling hook tests to toast rendering.
-vi.mock("sonner", () => ({ toast: toastMocks }));
+vi.mock("solid-sonner", () => ({ toast: toastMocks }));
 
 const originalClipboard = navigator.clipboard;
-
-const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>;
 
 const stubClipboard = (writeText: ReturnType<typeof vi.fn>) => {
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   return writeText;
 };
 
-const renderCopy = () =>
-  renderHook(
-    ({ sourceRevision }: { sourceRevision: number }) => useCopyToClipboard(sourceRevision),
-    {
-      wrapper,
-      initialProps: { sourceRevision: 0 },
+const renderCopy = () => {
+  const [sourceRevision, setSourceRevision] = createSignal(0);
+  const hook = renderHook(() => useCopyToClipboard(sourceRevision), {
+    wrapper: I18nProvider,
+  });
+  return {
+    ...hook,
+    setSourceRevision: (next: number) => {
+      setSourceRevision(next);
+      flush();
     },
-  );
+  };
+};
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -53,7 +57,7 @@ describe("useCopyToClipboard", () => {
     const writeText = stubClipboard(vi.fn().mockResolvedValue(undefined));
     const { result } = renderCopy();
 
-    await act(() => result.current(() => "payload"));
+    await result(() => "payload");
 
     expect(writeText).toHaveBeenCalledWith("payload");
     expect(toastMocks.error).not.toHaveBeenCalled();
@@ -63,7 +67,7 @@ describe("useCopyToClipboard", () => {
     stubClipboard(vi.fn().mockRejectedValue(new Error("denied")));
     const { result } = renderCopy();
 
-    await act(() => result.current(() => "payload"));
+    await result(() => "payload");
 
     expect(toastMocks.error).toHaveBeenCalledWith("Copy failed");
   });
@@ -71,11 +75,9 @@ describe("useCopyToClipboard", () => {
   it("reports serialization failures without writing or leaving an unhandled rejection", async () => {
     const writeText = stubClipboard(vi.fn());
     const { result } = renderCopy();
-    await act(() =>
-      result.current(() => {
-        throw new TypeError("Incomplete preview");
-      }),
-    );
+    await result(() => {
+      throw new TypeError("Incomplete preview");
+    });
     expect(writeText).not.toHaveBeenCalled();
     expect(toastMocks.error).toHaveBeenCalledWith("Copy failed");
   });
@@ -84,7 +86,7 @@ describe("useCopyToClipboard", () => {
     const writeText = stubClipboard(vi.fn().mockResolvedValue(undefined));
     const { result } = renderCopy();
 
-    await act(() => result.current(() => "x".repeat(copyBytesLimit + 1)));
+    await result(() => "x".repeat(copyBytesLimit + 1));
 
     expect(writeText).not.toHaveBeenCalled();
     expect(toastMocks.warning).toHaveBeenCalledWith(
@@ -96,7 +98,7 @@ describe("useCopyToClipboard", () => {
     const writeText = stubClipboard(vi.fn().mockResolvedValue(undefined));
     const { result } = renderCopy();
 
-    await act(() => result.current(() => null));
+    await result(() => null);
 
     expect(writeText).not.toHaveBeenCalled();
     expect(toastMocks.error).not.toHaveBeenCalled();
@@ -108,15 +110,13 @@ describe("useCopyToClipboard", () => {
     const { result } = renderCopy();
     let slowSignal: AbortSignal | undefined;
 
-    const slowCopy = result.current((signal) => {
+    const slowCopy = result((signal) => {
       slowSignal = signal;
       return slow.promise;
     });
-    await act(() => result.current(() => "fast"));
-    await act(async () => {
-      slow.resolve("slow");
-      await slowCopy;
-    });
+    await result(() => "fast");
+    slow.resolve("slow");
+    await slowCopy;
 
     expect(slowSignal?.aborted).toBe(true);
     expect(writeText.mock.calls.map(([text]) => text)).toEqual(["fast"]);
@@ -125,20 +125,16 @@ describe("useCopyToClipboard", () => {
   it("drops a copy whose source was replaced while it was producing text", async () => {
     const writeText = stubClipboard(vi.fn().mockResolvedValue(undefined));
     const pending = deferred<string>();
-    const { result, rerender } = renderCopy();
+    const { result, setSourceRevision } = renderCopy();
     let copySignal: AbortSignal | undefined;
 
-    // Started outside `act` so the rerender below can flush its effects while
-    // this copy is still awaiting its text.
-    const copy = result.current((signal) => {
+    const copy = result((signal) => {
       copySignal = signal;
       return pending.promise;
     });
-    rerender({ sourceRevision: 1 });
-    await act(async () => {
-      pending.resolve("from the previous source");
-      await copy;
-    });
+    setSourceRevision(1);
+    pending.resolve("from the previous source");
+    await copy;
 
     expect(copySignal?.aborted).toBe(true);
     expect(writeText).not.toHaveBeenCalled();
@@ -148,18 +144,16 @@ describe("useCopyToClipboard", () => {
   it("drops a copy that is still producing text when the owner unmounts", async () => {
     const writeText = stubClipboard(vi.fn().mockResolvedValue(undefined));
     const pending = deferred<string>();
-    const { result, unmount } = renderCopy();
+    const { result, cleanup: unmount } = renderCopy();
     let copySignal: AbortSignal | undefined;
 
-    const copy = result.current((signal) => {
+    const copy = result((signal) => {
       copySignal = signal;
       return pending.promise;
     });
     unmount();
-    await act(async () => {
-      pending.resolve("too late");
-      await copy;
-    });
+    pending.resolve("too late");
+    await copy;
 
     expect(copySignal?.aborted).toBe(true);
     expect(writeText).not.toHaveBeenCalled();

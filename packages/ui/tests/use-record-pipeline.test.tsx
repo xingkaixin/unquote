@@ -1,7 +1,8 @@
-import { renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@solidjs/testing-library";
 import type { JsonlRecord, ParseResult } from "@unquote/core";
 import { parseInput } from "@unquote/core";
-import { describe, expect, it } from "vitest";
+import { createSignal, flush } from "solid-js";
+import { afterEach, describe, expect, it } from "vitest";
 import { useRecordPipeline } from "../src/hooks/use-record-pipeline";
 import type { SearchMatch, SearchResultSet } from "../src/lib/record-search";
 import type { RecordAppend } from "../src/lib/record-sequence";
@@ -47,6 +48,8 @@ interface StreamedPipelineProps {
 }
 
 describe("useRecordPipeline", () => {
+  afterEach(() => cleanup());
+
   it("preserves core stats for the unfiltered record set", () => {
     const matches = [createMatch("record-1"), createMatch("record-2")];
     const { result: pipeline } = renderHook(() =>
@@ -58,10 +61,10 @@ describe("useRecordPipeline", () => {
       }),
     );
 
-    expect(pipeline.current.visibleRecords).toEqual(result.records);
-    expect(pipeline.current.visibleStats).toBe(result.stats);
-    expect(pipeline.current.visibleMatches).toEqual(matches);
-    expect(pipeline.current.matchCount).toBe(2);
+    expect(pipeline.visibleRecords).toEqual(result.records);
+    expect(pipeline.visibleStats).toBe(result.stats);
+    expect(pipeline.visibleMatches).toEqual(matches);
+    expect(pipeline.matchCount).toBe(2);
   });
 
   it("recalculates stats and matches from filtered records", () => {
@@ -75,10 +78,10 @@ describe("useRecordPipeline", () => {
       }),
     );
 
-    expect(pipeline.current.visibleRecords.map((record) => record.id)).toEqual(["record-2"]);
-    expect(pipeline.current.visibleStats).toEqual({ total: 1, success: 0, failed: 1 });
-    expect(pipeline.current.visibleMatches).toEqual([matches[1]]);
-    expect(pipeline.current.matchCount).toBe(1);
+    expect(pipeline.visibleRecords.map((record) => record.id)).toEqual(["record-2"]);
+    expect(pipeline.visibleStats).toEqual({ total: 1, success: 0, failed: 1 });
+    expect(pipeline.visibleMatches).toEqual([matches[1]]);
+    expect(pipeline.matchCount).toBe(1);
   });
 
   it("keeps idle search results nullable", () => {
@@ -91,9 +94,9 @@ describe("useRecordPipeline", () => {
       }),
     );
 
-    expect(pipeline.current.visibleRecords).toEqual([]);
-    expect(pipeline.current.visibleMatches).toBeNull();
-    expect(pipeline.current.matchCount).toBe(0);
+    expect(pipeline.visibleRecords).toEqual([]);
+    expect(pipeline.visibleMatches).toBeNull();
+    expect(pipeline.matchCount).toBe(0);
   });
 
   it.each(["all", "matches"] as const)(
@@ -120,33 +123,41 @@ describe("useRecordPipeline", () => {
           },
         });
       }
-      const { result: pipeline, rerender } = renderHook(
-        ({ searchResult, currentMatchIndex }) =>
-          useRecordPipeline({
-            sourceRevision: 0,
-            result: parsed,
-            searchResult,
-            currentMatchIndex,
-            recordFilter,
-          }),
-        { initialProps: { searchResult: initial, currentMatchIndex: 0 } },
+      const [searchResult, setSearchResult] = createSignal(initial);
+      const [currentMatchIndex, setCurrentMatchIndex] = createSignal(0);
+      const { result: pipeline } = renderHook(() =>
+        useRecordPipeline({
+          sourceRevision: 0,
+          result: parsed,
+          get searchResult() {
+            return searchResult();
+          },
+          get currentMatchIndex() {
+            return currentMatchIndex();
+          },
+          recordFilter,
+        }),
       );
-      const visibleRecords = pipeline.current.visibleRecords;
+      const visibleRecords = pipeline.visibleRecords;
       lineReads = 0;
 
-      rerender({ searchResult: distant, currentMatchIndex: 299 });
+      setSearchResult(distant);
+      setCurrentMatchIndex(299);
+      flush();
 
       expect(lineReads).toBe(0);
-      expect(pipeline.current.visibleRecords).toBe(visibleRecords);
-      expect(pipeline.current.activeSearchMatch?.recordId).toBe("record-300");
-      expect(pipeline.current.matchCount).toBe(300);
+      expect(pipeline.visibleRecords).toBe(visibleRecords);
+      expect(pipeline.activeSearchMatch?.recordId).toBe("record-300");
+      expect(pipeline.matchCount).toBe(300);
 
-      rerender({ searchResult: differentQuery, currentMatchIndex: 0 });
+      setSearchResult(differentQuery);
+      setCurrentMatchIndex(0);
+      flush();
 
-      expect(pipeline.current.activeSearchMatch?.recordId).toBe("record-300");
-      expect(pipeline.current.matchCount).toBe(1);
+      expect(pipeline.activeSearchMatch?.recordId).toBe("record-300");
+      expect(pipeline.matchCount).toBe(1);
       if (recordFilter === "matches") {
-        expect(pipeline.current.visibleRecords.map((record) => record.id)).toEqual(["record-300"]);
+        expect(pipeline.visibleRecords.map((record) => record.id)).toEqual(["record-300"]);
       }
     },
   );
@@ -155,71 +166,76 @@ describe("useRecordPipeline", () => {
     const r1 = rec("r1");
     const r2 = rec("r2");
     const initialResult = buildResult([r1, r2]);
-    const initialProps: StreamedPipelineProps = {
+    const [props, setProps] = createSignal<StreamedPipelineProps>({
       result: initialResult,
       recordAppend: null,
-    };
-    const { result: pipeline, rerender } = renderHook(
-      ({ result: streamed, recordAppend }: StreamedPipelineProps) =>
-        useRecordPipeline({
-          sourceRevision: 0,
-          result: streamed,
-          searchResult: null,
-          recordFilter: "all",
-          recordAppend,
-        }),
-      { initialProps },
+    });
+    const { result: pipeline } = renderHook(() =>
+      useRecordPipeline({
+        sourceRevision: 0,
+        get result() {
+          return props().result;
+        },
+        searchResult: null,
+        recordFilter: "all",
+        get recordAppend() {
+          return props().recordAppend;
+        },
+      }),
     );
 
-    const lookupBeforeAppend = pipeline.current.recordsById;
+    const lookupBeforeAppend = pipeline.recordsById;
 
     const r3 = rec("r3");
-    rerender({
+    setProps({
       result: buildResult([r1, r2, r3]),
       recordAppend: { previousRecords: initialResult.records },
     });
+    flush();
 
-    expect(pipeline.current.recordsById).not.toBe(lookupBeforeAppend);
+    expect(pipeline.recordsById).not.toBe(lookupBeforeAppend);
     expect(lookupBeforeAppend.size).toBe(2);
     expect(lookupBeforeAppend.get("r1")).toBe(r1);
     expect(lookupBeforeAppend.get("r2")).toBe(r2);
     expect(lookupBeforeAppend.get("r3")).toBeUndefined();
-    expect(pipeline.current.visibleRecordAppend).toEqual({
+    expect(pipeline.visibleRecordAppend).toEqual({
       previousRecords: initialResult.records,
     });
-    expect(pipeline.current.recordsById.size).toBe(3);
-    expect(pipeline.current.recordsById.get("r1")).toBe(r1);
-    expect(pipeline.current.recordsById.get("r2")).toBe(r2);
-    expect(pipeline.current.recordsById.get("r3")).toBe(r3);
+    expect(pipeline.recordsById.size).toBe(3);
+    expect(pipeline.recordsById.get("r1")).toBe(r1);
+    expect(pipeline.recordsById.get("r2")).toBe(r2);
+    expect(pipeline.recordsById.get("r3")).toBe(r3);
   });
 
   it("rebuilds recordsById without stale entries when the source changes", () => {
     const r1 = rec("r1");
     const r2 = rec("r2");
-    const { result: pipeline, rerender } = renderHook(
-      ({ result: streamed }: { result: ParseResult }) =>
-        useRecordPipeline({
-          sourceRevision: 0,
-          result: streamed,
-          searchResult: null,
-          recordFilter: "all",
-        }),
-      { initialProps: { result: buildResult([r1, r2]) } },
+    const [streamed, setStreamed] = createSignal<ParseResult>(buildResult([r1, r2]));
+    const { result: pipeline } = renderHook(() =>
+      useRecordPipeline({
+        sourceRevision: 0,
+        get result() {
+          return streamed();
+        },
+        searchResult: null,
+        recordFilter: "all",
+      }),
     );
 
-    const lookupBeforeSwitch = pipeline.current.recordsById;
+    const lookupBeforeSwitch = pipeline.recordsById;
 
     const r4 = rec("r4");
     const r5 = rec("r5");
-    rerender({ result: buildResult([r4, r5]) });
+    setStreamed(buildResult([r4, r5]));
+    flush();
 
-    expect(pipeline.current.recordsById).not.toBe(lookupBeforeSwitch);
+    expect(pipeline.recordsById).not.toBe(lookupBeforeSwitch);
     expect(lookupBeforeSwitch.get("r1")).toBe(r1);
     expect(lookupBeforeSwitch.get("r4")).toBeUndefined();
-    expect(pipeline.current.recordsById.has("r1")).toBe(false);
-    expect(pipeline.current.recordsById.has("r2")).toBe(false);
-    expect(pipeline.current.recordsById.size).toBe(2);
-    expect(pipeline.current.recordsById.get("r4")).toBe(r4);
-    expect(pipeline.current.recordsById.get("r5")).toBe(r5);
+    expect(pipeline.recordsById.has("r1")).toBe(false);
+    expect(pipeline.recordsById.has("r2")).toBe(false);
+    expect(pipeline.recordsById.size).toBe(2);
+    expect(pipeline.recordsById.get("r4")).toBe(r4);
+    expect(pipeline.recordsById.get("r5")).toBe(r5);
   });
 });

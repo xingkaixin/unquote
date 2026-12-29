@@ -1,9 +1,8 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
+import { render } from "@solidjs/web";
 import { I18nProvider, UnquoteApp, useTranslation } from "@unquote/ui";
 import { persistLocale } from "@unquote/ui/i18n";
-import { initializeThemePreference } from "@unquote/ui/theme-preference";
 import "@unquote/ui/styles.css";
+import { initializeThemePreference } from "@unquote/ui/theme-preference";
 import { changelogPaths } from "./changelog-routes";
 import { ImportWelcome, welcomeExample } from "./import-welcome";
 import { clearLegacySourceHash } from "./legacy-source-hash";
@@ -20,7 +19,7 @@ const { analyticsPage, ...i18nProps } = resolveHomeRuntime(
 );
 
 const WebApp = () => {
-  const { t, locale } = useTranslation();
+  const i18n = useTranslation();
   return (
     <UnquoteApp
       changelogUrls={changelogPaths}
@@ -29,14 +28,14 @@ const WebApp = () => {
       onAnalyticsEvent={(event) => trackAnalyticsEvent(event, analyticsPage)}
       renderWelcome={(controls, onSelectSample) => (
         <ImportWelcome
-          locale={locale}
-          t={t}
-          copy={welcomeCopy[locale]}
+          locale={i18n.locale}
+          t={i18n.t}
+          copy={welcomeCopy[i18n.locale]}
           onSelectLocale={persistLocale}
           onTryExample={() =>
             onSelectSample({
               id: "welcome",
-              label: welcomeCopy[locale].tryExample,
+              label: welcomeCopy[i18n.locale].tryExample,
               value: welcomeExample.input,
               expandedPathsByRecord: [{ recordId: "record-1", paths: ["$.body"] }],
             })
@@ -49,10 +48,16 @@ const WebApp = () => {
   );
 };
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
+const rootElement = document.getElementById("root")!;
+
+// Clear build-time static fallback markup before mounting the Solid app.
+rootElement.replaceChildren();
+
+render(
+  () => (
     <I18nProvider {...i18nProps}>
       <WebApp />
     </I18nProvider>
-  </React.StrictMode>,
+  ),
+  rootElement,
 );

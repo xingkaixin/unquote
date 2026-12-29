@@ -14,10 +14,10 @@
     "test": "vitest run -c vitest.config.ts"
   },
   "dependencies": {
+    "@solidjs/web": "catalog:",
     "@unquote/ui": "workspace:*",
-    "react": "catalog:",
-    "react-dom": "catalog:",
-    "sonner": "catalog:"
+    "solid-js": "catalog:",
+    "solid-sonner": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",

@@ -13,9 +13,9 @@
     "test": "vitest run -c vitest.config.ts"
   },
   "dependencies": {
+    "@solidjs/web": "catalog:",
     "@unquote/ui": "workspace:*",
-    "react": "catalog:",
-    "react-dom": "catalog:"
+    "solid-js": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",

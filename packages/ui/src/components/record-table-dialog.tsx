@@ -1,6 +1,4 @@
-import { FieldProfiles } from "./field-profiles";
-import { Dialog } from "./dialog";
-import { useEffect, useRef, useState } from "react";
+import { For, Show, createMemo, createSignal, onSettled, untrack } from "solid-js";
 import type { JsonlRecord } from "@unquote/core";
 import { useTranslation } from "../i18n/context";
 import type { PublishedSourceRevision } from "../lib/published-source";
@@ -8,6 +6,8 @@ import { downloadBlob } from "../lib/record-export";
 import { exportTableCsv, scanRecordTable } from "../lib/record-table";
 import type { TableColumn, TableOperator, TableResult } from "../lib/record-table";
 import { Button } from "./button";
+import { Dialog } from "./dialog";
+import { FieldProfiles } from "./field-profiles";
 
 interface RecordTableDialogProps {
   source: PublishedSourceRevision;
@@ -31,307 +31,338 @@ const operators: TableOperator[] = [
   "empty",
 ];
 
-export const RecordTableDialog = ({
-  source,
-  records,
-  selectedPath,
-  onOpenRecord,
-  onClose,
-}: RecordTableDialogProps) => {
+export const RecordTableDialog = (props: RecordTableDialogProps) => {
   const { t } = useTranslation();
-  const [columns, setColumns] = useState<TableColumn[]>([
-    { path: selectedPath ?? "$", operator: "any", value: "" },
+  const [columns, setColumns] = createSignal<TableColumn[]>([
+    { path: untrack(() => props.selectedPath) ?? "$", operator: "any", value: "" },
   ]);
-  const [result, setResult] = useState<TableResult | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [error, setError] = useState("");
-  const [page, setPage] = useState(0);
-  const operation = useRef<AbortController | null>(null);
-  useEffect(() => () => operation.current?.abort(), []);
+  const [result, setResult] = createSignal<TableResult | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const [progress, setProgress] = createSignal(0);
+  const [error, setError] = createSignal("");
+  const [page, setPage] = createSignal(0);
+  let operation: AbortController | null = null;
+
+  onSettled(() => () => {
+    operation?.abort();
+  });
 
   const invalidate = () => {
-    operation.current?.abort();
+    operation?.abort();
     setBusy(false);
     setResult(null);
     setError("");
     setPage(0);
   };
+
   const update = (index: number, patch: Partial<TableColumn>) => {
     invalidate();
     setColumns((current) =>
       current.map((column, i) => (i === index ? { ...column, ...patch } : column)),
     );
   };
+
   const execute = async (work: (signal: AbortSignal) => Promise<void>) => {
-    operation.current?.abort();
+    operation?.abort();
     const controller = new AbortController();
-    operation.current = controller;
+    operation = controller;
     setBusy(true);
     setError("");
     try {
       await work(controller.signal);
     } catch (cause) {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted) {
         setError(t(cause instanceof RangeError ? "table.limit" : "table.failed"));
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
   };
-  const scan = (nextColumns = columns) => {
+
+  const scan = (nextColumns = columns()) => {
     setResult(null);
     setProgress(0);
     setPage(0);
     return execute(async (signal) => {
-      const next = await scanRecordTable(source, records, nextColumns, signal, (count) => {
-        if (!signal.aborted) setProgress(count);
-      });
+      const next = await scanRecordTable(
+        props.source,
+        props.records,
+        nextColumns,
+        signal,
+        (count) => {
+          if (!signal.aborted) setProgress(count);
+        },
+      );
       signal.throwIfAborted();
       setResult(next);
     });
   };
+
   const exportCsv = () =>
     execute(async (signal) => {
-      if (!result) return;
-      const parts = await exportTableCsv(result, signal);
+      const currentResult = result();
+      if (!currentResult) return;
+      const parts = await exportTableCsv(currentResult, signal);
       signal.throwIfAborted();
       downloadBlob(parts, "unquote-table.csv", "text/csv;charset=utf-8");
     });
+
   return (
     <Dialog.Root
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) props.onClose();
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="uq-dialog-backdrop fixed inset-0 z-50 bg-[var(--overlay)]" />
-        <Dialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
-          <Dialog.Popup className="flex max-h-full w-full max-w-[1100px] flex-col overflow-hidden rounded-xl border border-border-medium bg-surface-100 text-text-primary shadow-[var(--shadow-panel)]">
-            <div className="flex items-center justify-between border-b border-border p-4">
-              <Dialog.Title className="text-sm font-semibold">{t("table.title")}</Dialog.Title>
+        <Dialog.Backdrop class="uq-dialog-backdrop fixed inset-0 z-50 bg-[var(--overlay)]" />
+        <Dialog.Viewport class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
+          <Dialog.Popup class="flex max-h-full w-full max-w-[1100px] flex-col overflow-hidden rounded-xl border border-border-medium bg-surface-100 text-text-primary shadow-[var(--shadow-panel)]">
+            <div class="flex items-center justify-between border-b border-border p-4">
+              <Dialog.Title class="text-sm font-semibold">{t("table.title")}</Dialog.Title>
               <Dialog.Close
-                render={
-                  <Button variant="outline" size="sm">
+                render={(closeProps) => (
+                  <Button {...closeProps} variant="outline" size="sm">
                     {t("import.back")}
                   </Button>
-                }
+                )}
               />
             </div>
-            <div className="space-y-4 overflow-y-auto p-4">
-              <Dialog.Description className="text-xs text-text-secondary">
+            <div class="space-y-4 overflow-y-auto p-4">
+              <Dialog.Description class="text-xs text-text-secondary">
                 {t("table.description")}
               </Dialog.Description>
-              <div className="space-y-2">
-                {columns.map((column, index) => (
-                  <fieldset key={index} className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
-                    <legend className="sr-only">{t("table.column", { count: index + 1 })}</legend>
-                    <label htmlFor={`table-path-${index}`} className="grid gap-1 text-xs">
-                      {t("table.path")}
-                      <input
-                        id={`table-path-${index}`}
-                        className={fieldClass}
-                        value={column.path}
-                        onChange={(event) => update(index, { path: event.target.value })}
-                      />
-                    </label>
-                    <label htmlFor={`table-op-${index}`} className="grid gap-1 text-xs">
-                      {t("table.condition")}
-                      <select
-                        id={`table-op-${index}`}
-                        className={fieldClass}
-                        value={column.operator}
-                        onChange={(event) =>
-                          // SAFETY: This select only emits values from the TableOperator options rendered immediately below.
-                          update(index, { operator: event.target.value as TableOperator })
-                        }
+              <div class="space-y-2">
+                <For each={columns()} keyed={false}>
+                  {(column, index) => (
+                    <fieldset class="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
+                      <legend class="sr-only">{t("table.column", { count: index + 1 })}</legend>
+                      <label for={`table-path-${index}`} class="grid gap-1 text-xs">
+                        {t("table.path")}
+                        <input
+                          id={`table-path-${index}`}
+                          class={fieldClass}
+                          value={column().path}
+                          onInput={(event) => update(index, { path: event.currentTarget.value })}
+                          onChange={(event) => update(index, { path: event.currentTarget.value })}
+                        />
+                      </label>
+                      <label for={`table-op-${index}`} class="grid gap-1 text-xs">
+                        {t("table.condition")}
+                        <select
+                          id={`table-op-${index}`}
+                          class={fieldClass}
+                          value={column().operator}
+                          onChange={(event) =>
+                            // SAFETY: This select only emits values from the TableOperator options rendered immediately below.
+                            update(index, { operator: event.currentTarget.value as TableOperator })
+                          }
+                        >
+                          <For each={operators}>
+                            {(op) => <option value={op}>{t(`table.${op}`)}</option>}
+                          </For>
+                        </select>
+                      </label>
+                      <label for={`table-value-${index}`} class="grid gap-1 text-xs">
+                        {t("table.value")}
+                        <input
+                          id={`table-value-${index}`}
+                          class={fieldClass}
+                          disabled={
+                            column().operator === "any" ||
+                            column().operator === "missing" ||
+                            column().operator === "empty"
+                          }
+                          value={column().value}
+                          onInput={(event) => update(index, { value: event.currentTarget.value })}
+                          onChange={(event) => update(index, { value: event.currentTarget.value })}
+                        />
+                      </label>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="self-end"
+                        disabled={columns().length === 1}
+                        onClick={() => {
+                          invalidate();
+                          setColumns((current) => current.filter((_, i) => i !== index));
+                        }}
                       >
-                        {operators.map((op) => (
-                          <option key={op} value={op}>
-                            {t(`table.${op}`)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label htmlFor={`table-value-${index}`} className="grid gap-1 text-xs">
-                      {t("table.value")}
-                      <input
-                        id={`table-value-${index}`}
-                        className={fieldClass}
-                        disabled={
-                          column.operator === "any" ||
-                          column.operator === "missing" ||
-                          column.operator === "empty"
-                        }
-                        value={column.value}
-                        onChange={(event) => update(index, { value: event.target.value })}
-                      />
-                    </label>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="self-end"
-                      disabled={columns.length === 1}
-                      onClick={() => {
-                        invalidate();
-                        setColumns(columns.filter((_, i) => i !== index));
-                      }}
-                    >
-                      {t("table.remove")}
-                    </Button>
-                  </fieldset>
-                ))}
+                        {t("table.remove")}
+                      </Button>
+                    </fieldset>
+                  )}
+                </For>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div class="flex flex-wrap gap-2">
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={columns.length >= 12}
+                  disabled={columns().length >= 12}
                   onClick={() => {
                     invalidate();
-                    setColumns([...columns, { path: "", operator: "any", value: "" }]);
+                    setColumns((current) => [...current, { path: "", operator: "any", value: "" }]);
                   }}
                 >
                   {t("table.add")}
                 </Button>
-                <Button size="sm" disabled={busy || !records.length} onClick={() => void scan()}>
+                <Button
+                  size="sm"
+                  disabled={busy() || !props.records.length}
+                  onClick={() => void scan()}
+                >
                   {t("table.scan")}
                 </Button>
-                {busy ? (
+                <Show when={busy()}>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      operation.current?.abort();
+                      operation?.abort();
                       setBusy(false);
                     }}
                   >
                     {t("table.cancel")}
                   </Button>
-                ) : null}
+                </Show>
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={busy || !result}
+                  disabled={busy() || !result()}
                   onClick={() => void exportCsv()}
                 >
                   {t("table.export")}
                 </Button>
               </div>
-              {busy ? (
-                <p role="status" className="text-xs">
-                  {t("table.progress", { count: progress, total: records.length })}
+              <Show when={busy()}>
+                <p role="status" class="text-xs">
+                  {t("table.progress", { count: progress(), total: props.records.length })}
                 </p>
-              ) : null}
-              {error ? (
-                <p role="alert" className="text-xs text-error">
-                  {error}
-                </p>
-              ) : null}
-              {result ? (
-                <section className="space-y-3">
-                  <p role="status" className="text-xs">
-                    {t("table.summary", {
-                      count: result.rows.length,
-                      total: result.scanned,
-                      failed: result.failed,
-                    })}
+              </Show>
+              <Show when={error()}>
+                {(err) => (
+                  <p role="alert" class="text-xs text-error">
+                    {err()}
                   </p>
-                  <FieldProfiles
-                    columns={result.columns}
-                    profiles={result.profiles}
-                    onSelect={(index, kind) => {
-                      const nextColumns = result.columns.map((column, i): TableColumn => ({
-                        ...column,
-                        operator:
-                          i !== index
-                            ? "any"
-                            : kind === "missing"
-                              ? "missing"
-                              : kind === "empty"
-                                ? "empty"
-                                : "kind",
-                        value: i === index ? kind : "",
-                      }));
-                      setColumns(nextColumns);
-                      void scan(nextColumns);
-                    }}
-                  />
-                  <p className="text-xs text-text-tertiary">{t("table.csvHint")}</p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left font-mono text-xs">
-                      <caption className="sr-only">{t("table.title")}</caption>
-                      <thead>
-                        <tr>
-                          <th scope="col" className="border-b border-border p-2">
-                            {t("table.line")}
-                          </th>
-                          {result.columns.map((column, index) => (
-                            <th key={index} scope="col" className="border-b border-border p-2">
-                              {column.path}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {result.rows.slice(page * 50, page * 50 + 50).map((row) => (
-                          <tr key={row.recordId}>
-                            <th scope="row" className="border-b border-border p-2">
-                              <button
-                                type="button"
-                                className="text-accent underline focus-visible:outline-2 focus-visible:outline-accent"
-                                onClick={() => {
-                                  onOpenRecord(row.recordId);
-                                  onClose();
-                                }}
-                              >
-                                {row.lineNumber}
-                              </button>
-                            </th>
-                            {row.cells.map((cell, index) => (
-                              <td
-                                key={index}
-                                className="max-w-80 border-b border-border p-2 align-top"
-                              >
-                                <span className="block whitespace-pre-wrap break-all">
-                                  {cell.kind === "missing"
-                                    ? t("table.missing")
-                                    : cell.text.length > 250
-                                      ? cell.text.slice(0, 250) + "…"
-                                      : cell.text}
-                                </span>
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  {result.rows.length > 50 ? (
-                    <div className="flex items-center gap-3 text-xs">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={page === 0}
-                        onClick={() => setPage(page - 1)}
-                      >
-                        {t("table.previous")}
-                      </Button>
-                      <span>
-                        {page + 1} / {Math.ceil(result.rows.length / 50)}
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={(page + 1) * 50 >= result.rows.length}
-                        onClick={() => setPage(page + 1)}
-                      >
-                        {t("table.next")}
-                      </Button>
-                    </div>
-                  ) : null}
-                </section>
-              ) : null}
+                )}
+              </Show>
+              <Show when={result()}>
+                {(tableResult) => {
+                  const pagedRows = createMemo(() =>
+                    tableResult().rows.slice(page() * 50, page() * 50 + 50),
+                  );
+
+                  return (
+                    <section class="space-y-3">
+                      <p role="status" class="text-xs">
+                        {t("table.summary", {
+                          count: tableResult().rows.length,
+                          total: tableResult().scanned,
+                          failed: tableResult().failed,
+                        })}
+                      </p>
+                      <FieldProfiles
+                        columns={tableResult().columns}
+                        profiles={tableResult().profiles}
+                        onSelect={(index, kind) => {
+                          const nextColumns = tableResult().columns.map(
+                            (column, i): TableColumn => ({
+                              ...column,
+                              operator:
+                                i !== index
+                                  ? "any"
+                                  : kind === "missing"
+                                    ? "missing"
+                                    : kind === "empty"
+                                      ? "empty"
+                                      : "kind",
+                              value: i === index ? kind : "",
+                            }),
+                          );
+                          setColumns(nextColumns);
+                          void scan(nextColumns);
+                        }}
+                      />
+                      <p class="text-xs text-text-tertiary">{t("table.csvHint")}</p>
+                      <div class="overflow-x-auto">
+                        <table class="w-full border-collapse text-left font-mono text-xs">
+                          <caption class="sr-only">{t("table.title")}</caption>
+                          <thead>
+                            <tr>
+                              <th scope="col" class="border-b border-border p-2">
+                                {t("table.line")}
+                              </th>
+                              <For each={tableResult().columns}>
+                                {(column) => (
+                                  <th scope="col" class="border-b border-border p-2">
+                                    {column.path}
+                                  </th>
+                                )}
+                              </For>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <For each={pagedRows()}>
+                              {(row) => (
+                                <tr>
+                                  <th scope="row" class="border-b border-border p-2">
+                                    <button
+                                      type="button"
+                                      class="text-accent underline focus-visible:outline-2 focus-visible:outline-accent"
+                                      onClick={() => {
+                                        props.onOpenRecord(row.recordId);
+                                        props.onClose();
+                                      }}
+                                    >
+                                      {row.lineNumber}
+                                    </button>
+                                  </th>
+                                  <For each={row.cells}>
+                                    {(cell) => (
+                                      <td class="max-w-80 border-b border-border p-2 align-top">
+                                        <span class="block whitespace-pre-wrap break-all">
+                                          {cell.kind === "missing"
+                                            ? t("table.missing")
+                                            : cell.text.length > 250
+                                              ? cell.text.slice(0, 250) + "…"
+                                              : cell.text}
+                                        </span>
+                                      </td>
+                                    )}
+                                  </For>
+                                </tr>
+                              )}
+                            </For>
+                          </tbody>
+                        </table>
+                      </div>
+                      <Show when={tableResult().rows.length > 50}>
+                        <div class="flex items-center gap-3 text-xs">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={page() === 0}
+                            onClick={() => setPage((current) => current - 1)}
+                          >
+                            {t("table.previous")}
+                          </Button>
+                          <span>
+                            {page() + 1} / {Math.ceil(tableResult().rows.length / 50)}
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={(page() + 1) * 50 >= tableResult().rows.length}
+                            onClick={() => setPage((current) => current + 1)}
+                          >
+                            {t("table.next")}
+                          </Button>
+                        </div>
+                      </Show>
+                    </section>
+                  );
+                }}
+              </Show>
             </div>
           </Dialog.Popup>
         </Dialog.Viewport>

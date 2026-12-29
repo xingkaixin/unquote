@@ -1,40 +1,40 @@
 import type { JsonlRecord, ParseResult } from "@unquote/core";
 import { isParsed } from "@unquote/core";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { createMemo } from "solid-js";
 import type { FileOverview } from "../lib/file-overview";
+import type { QueryInteractionState } from "../lib/query-interaction";
 import { createRecordDerivationState, updateRecordDerivations } from "../lib/record-derivation";
 import type { RecordInsights, RecordLookup } from "../lib/record-derivation";
 import { filterRecords } from "../lib/record-filter";
 import type { SearchMatch, SearchResultSet } from "../lib/record-search";
 import type { RecordAppend } from "../lib/record-sequence";
-import type { QueryInteractionState } from "../lib/query-interaction";
 import { createSearchResultVisibility, projectSearchResult } from "../lib/search-result";
 import type { SourceRevision } from "../lib/source-revision";
 
 export interface RecordPipelineParams {
-  sourceRevision: SourceRevision;
-  result: ParseResult;
+  readonly sourceRevision: SourceRevision;
+  readonly result: ParseResult;
   // The bounded result set covers both in-memory and whole-file search, and is
   // null while search is idle, pending, or errored.
-  searchResult: SearchResultSet | null;
-  currentMatchIndex?: number;
-  recordFilter: QueryInteractionState["recordFilter"];
-  recordAppend?: RecordAppend | null;
+  readonly searchResult: SearchResultSet | null;
+  readonly currentMatchIndex?: number | undefined;
+  readonly recordFilter: QueryInteractionState["recordFilter"];
+  readonly recordAppend?: RecordAppend | null | undefined;
 }
 
 export interface RecordPipeline {
-  sourceRevision: SourceRevision;
-  activeSearchMatch: SearchMatch | null;
-  currentMatchIndex: number;
-  recordInsights: RecordInsights;
-  recordsById: RecordLookup;
-  visibleRecords: JsonlRecord[];
-  visibleRecordAppend: RecordAppend | null;
-  visibleStats: { total: number; success: number; failed: number };
-  fileOverview: FileOverview;
-  visibleMatches: SearchMatch[] | null;
-  matchCount: number;
-  requestedSearchWindowIndexes: Float64Array;
+  readonly sourceRevision: SourceRevision;
+  readonly activeSearchMatch: SearchMatch | null;
+  readonly currentMatchIndex: number;
+  readonly recordInsights: RecordInsights;
+  readonly recordsById: RecordLookup;
+  readonly visibleRecords: JsonlRecord[];
+  readonly visibleRecordAppend: RecordAppend | null;
+  readonly visibleStats: { total: number; success: number; failed: number };
+  readonly fileOverview: FileOverview;
+  readonly visibleMatches: SearchMatch[] | null;
+  readonly matchCount: number;
+  readonly requestedSearchWindowIndexes: Float64Array;
 }
 
 const getRecordStats = (records: JsonlRecord[]) => {
@@ -52,59 +52,76 @@ const getRecordStats = (records: JsonlRecord[]) => {
  * its stats, and the file overview. Data flows one way: parse → pipeline →
  * interaction callbacks.
  */
-export const useRecordPipeline = ({
-  sourceRevision,
-  result,
-  searchResult,
-  currentMatchIndex = 0,
-  recordFilter,
-  recordAppend = null,
-}: RecordPipelineParams): RecordPipeline => {
-  const derivationStateRef = useRef(createRecordDerivationState());
+export const useRecordPipeline = (params: RecordPipelineParams): RecordPipeline => {
+  let derivationState = createRecordDerivationState();
 
   // Insights and the file overview share one traversal per record, so they are
   // derived together rather than as two independent memos.
-  const derivations = useMemo(() => {
-    return updateRecordDerivations(result.records, derivationStateRef.current, recordAppend);
-  }, [recordAppend, result.records]);
-  const recordInsights = derivations.insights;
-  const fileOverview = derivations.overview;
-  const recordsById = derivations.recordsById;
+  const derivations = createMemo(() => {
+    const next = updateRecordDerivations(
+      params.result.records,
+      derivationState,
+      params.recordAppend ?? null,
+    );
+    derivationState = next.state;
+    return next;
+  });
 
-  useLayoutEffect(() => {
-    derivationStateRef.current = derivations.state;
-  }, [derivations.state]);
-  const matchLineNumbers = searchResult?.matchLineNumbers ?? null;
-  const visibleRecords = useMemo(
-    () => filterRecords(result.records, recordFilter, matchLineNumbers, recordInsights),
-    [recordFilter, recordInsights, result.records, matchLineNumbers],
+  const matchLineNumbers = createMemo(() => params.searchResult?.matchLineNumbers ?? null);
+  const visibleRecords = createMemo(() =>
+    filterRecords(
+      params.result.records,
+      params.recordFilter,
+      matchLineNumbers(),
+      derivations().insights,
+    ),
   );
-  const visibleStats = useMemo(
-    () => (recordFilter === "all" ? result.stats : getRecordStats(visibleRecords)),
-    [recordFilter, result.stats, visibleRecords],
+  const visibleStats = createMemo(() =>
+    params.recordFilter === "all" ? params.result.stats : getRecordStats(visibleRecords()),
   );
-  const searchVisibility = useMemo(
-    () => createSearchResultVisibility(matchLineNumbers, visibleRecords),
-    [matchLineNumbers, visibleRecords],
+  const searchVisibility = createMemo(() =>
+    createSearchResultVisibility(matchLineNumbers(), visibleRecords()),
   );
-  const searchProjection = useMemo(
-    () => projectSearchResult(searchResult, searchVisibility, currentMatchIndex),
-    [currentMatchIndex, searchResult, searchVisibility],
+  const searchProjection = createMemo(() =>
+    projectSearchResult(params.searchResult, searchVisibility(), params.currentMatchIndex ?? 0),
   );
-  const visibleRecordAppend = recordFilter === "all" ? recordAppend : null;
 
   return {
-    sourceRevision,
-    activeSearchMatch: searchProjection.activeMatch,
-    currentMatchIndex: searchProjection.currentMatchIndex,
-    recordInsights,
-    recordsById,
-    visibleRecords,
-    visibleRecordAppend,
-    visibleStats,
-    fileOverview,
-    visibleMatches: searchProjection.windowMatches,
-    matchCount: searchProjection.matchCount,
-    requestedSearchWindowIndexes: searchProjection.requestedWindowIndexes,
+    get sourceRevision() {
+      return params.sourceRevision;
+    },
+    get activeSearchMatch() {
+      return searchProjection().activeMatch;
+    },
+    get currentMatchIndex() {
+      return searchProjection().currentMatchIndex;
+    },
+    get recordInsights() {
+      return derivations().insights;
+    },
+    get recordsById() {
+      return derivations().recordsById;
+    },
+    get visibleRecords() {
+      return visibleRecords();
+    },
+    get visibleRecordAppend() {
+      return params.recordFilter === "all" ? (params.recordAppend ?? null) : null;
+    },
+    get visibleStats() {
+      return visibleStats();
+    },
+    get fileOverview() {
+      return derivations().overview;
+    },
+    get visibleMatches() {
+      return searchProjection().windowMatches;
+    },
+    get matchCount() {
+      return searchProjection().matchCount;
+    },
+    get requestedSearchWindowIndexes() {
+      return searchProjection().requestedWindowIndexes;
+    },
   };
 };

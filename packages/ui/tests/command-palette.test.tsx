@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { flush, type ComponentProps } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "../src/components/command-palette";
 import { I18nProvider } from "../src/i18n/context";
@@ -16,7 +16,7 @@ const renderPalette = (overrides: Partial<ComponentProps<typeof CommandPalette>>
     onJqChange: vi.fn(),
     onFilterChange: vi.fn(),
   };
-  render(
+  render(() => (
     <I18nProvider>
       <CommandPalette
         open
@@ -33,8 +33,9 @@ const renderPalette = (overrides: Partial<ComponentProps<typeof CommandPalette>>
         {...callbacks}
         {...overrides}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
+  flush();
   return callbacks;
 };
 
@@ -83,15 +84,19 @@ describe("CommandPalette", () => {
     const input = screen.getByRole("combobox", { name: "Search or jump" });
 
     fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
     expect(input).toHaveAttribute("aria-activedescendant", "command-action-filter-events");
     fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
     expect(input).toHaveAttribute("aria-activedescendant", "command-action-filter-all");
 
     await user.type(commandFilter, "errors");
     const errorOption = screen.getByRole("option", { name: "Errors" });
     fireEvent.pointerEnter(errorOption, { pointerType: "mouse" });
+    flush();
     expect(errorOption).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
 
     expect(callbacks.onFilterChange).toHaveBeenCalledWith("errors");
     expect(callbacks.onClose).toHaveBeenCalled();
@@ -106,16 +111,21 @@ describe("CommandPalette", () => {
     await user.type(commandFilter, "no such command");
     expect(screen.queryAllByRole("option")).toHaveLength(0);
     fireEvent.keyDown(commandFilter, { key: "Enter" });
+    flush();
     expect(callbacks.onSearch).not.toHaveBeenCalled();
     expect(callbacks.onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
     fireEvent.keyDown(input, { key: "ArrowUp" });
+    flush();
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
 
     expect(callbacks.onFilterChange).not.toHaveBeenCalled();
     expect(callbacks.onClose).toHaveBeenCalledTimes(1);
     const closeCallsAfterEnter = callbacks.onClose.mock.calls.length;
     fireEvent.keyDown(input, { key: "Escape" });
+    flush();
     expect(callbacks.onClose.mock.calls.length).toBeGreaterThan(closeCallsAfterEnter);
   });
 
@@ -156,8 +166,11 @@ describe("CommandPalette", () => {
     const input = screen.getByRole("combobox", { name: "Search or jump" });
 
     fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
     fireEvent.keyDown(input, { key: "ArrowDown" });
+    flush();
     fireEvent.keyDown(input, { key: "Enter" });
+    flush();
 
     expect(callbacks.onFilterChange).toHaveBeenCalledWith("errors");
     expect(callbacks.onSearch).not.toHaveBeenCalled();

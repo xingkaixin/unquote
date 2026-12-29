@@ -1,6 +1,6 @@
 import { parseInput } from "@unquote/core";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { useMemo } from "react";
+import { cleanup, render, screen } from "@solidjs/testing-library";
+import { createEffect, createMemo, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useParser } from "../src/hooks/use-parser";
 import { useRecordPipeline } from "../src/hooks/use-record-pipeline";
@@ -68,68 +68,97 @@ let commits: CommitSnapshot[] = [];
 interface ProbeProps {
   sourceRevision: number;
   text: string;
-  forcedFormat?: "json" | "jsonl";
-  sourceFile?: File | null;
-  query?: string;
+  forcedFormat?: "json" | "jsonl" | undefined;
+  sourceFile?: File | null | undefined;
+  query?: string | undefined;
 }
 
-const RevisionProbe = ({
-  sourceRevision,
-  text,
-  forcedFormat = "json",
-  sourceFile = null,
-  query = "needle",
-}: ProbeProps) => {
-  const source = useMemo(
-    () =>
-      sourceFile
-        ? createStreamingFileSourceRevision(
-            sourceRevision,
-            createLocalFileAccess(sourceFile),
-            "jsonl",
-          )
-        : createTextSourceRevision(sourceRevision, text, forcedFormat),
-    [forcedFormat, sourceFile, sourceRevision, text],
+const RevisionProbe = (props: ProbeProps) => {
+  const source = createMemo(() =>
+    props.sourceFile
+      ? createStreamingFileSourceRevision(
+          props.sourceRevision,
+          createLocalFileAccess(props.sourceFile),
+          "jsonl",
+        )
+      : createTextSourceRevision(props.sourceRevision, props.text, props.forcedFormat ?? "json"),
   );
-  const parser = useParser({ source });
+  const parser = useParser({
+    get source() {
+      return source();
+    },
+  });
   const search = useSearchWorker({
-    source,
-    query,
+    get source() {
+      return source();
+    },
+    get query() {
+      return props.query ?? "needle";
+    },
     options,
   });
-  const aligned = shareSourceRevision(sourceRevision, parser, search);
+  const aligned = createMemo(() => shareSourceRevision(props.sourceRevision, parser, search));
   const pipeline = useRecordPipeline({
-    sourceRevision,
-    result: parser.result,
-    searchResult: aligned ? search.result : null,
+    get sourceRevision() {
+      return props.sourceRevision;
+    },
+    get result() {
+      return parser.result;
+    },
+    get searchResult() {
+      return aligned() ? search.result : null;
+    },
     recordFilter: "all",
   });
-  const records = pipeline.visibleRecords.map((record) => record.summary).join(",");
-  commits.push({
-    sourceRevision,
-    parserRevision: parser.sourceRevision,
-    searchRevision: search.sourceRevision,
-    records,
-    matches: pipeline.matchCount,
-  });
+  const records = createMemo(() =>
+    pipeline.visibleRecords.map((record) => record.summary).join(","),
+  );
+
+  createEffect(
+    () => ({
+      sourceRevision: props.sourceRevision,
+      parserRevision: parser.sourceRevision,
+      searchRevision: search.sourceRevision,
+      records: records(),
+      matches: pipeline.matchCount,
+    }),
+    (entry) => {
+      commits.push(entry);
+    },
+  );
 
   return (
     <div>
-      <div data-testid="records">{records}</div>
+      <div data-testid="records">{records()}</div>
       <div data-testid="matches">{pipeline.matchCount}</div>
     </div>
   );
 };
 
-const Probe = (props: ProbeProps) => (
-  <I18nProvider>
-    <RevisionProbe {...props} />
-  </I18nProvider>
-);
+const renderProbe = (initialProps: ProbeProps) => {
+  const [props, setProps] = createSignal(initialProps);
+  const rendered = render(() => (
+    <I18nProvider>
+      <RevisionProbe
+        sourceRevision={props().sourceRevision}
+        text={props().text}
+        forcedFormat={props().forcedFormat}
+        sourceFile={props().sourceFile}
+        query={props().query}
+      />
+    </I18nProvider>
+  ));
+  flush();
+  const rerender = (nextProps: ProbeProps) => {
+    setProps(nextProps);
+    flush();
+  };
+  return { ...rendered, rerender };
+};
 
 const renderAfterMount = (props: ProbeProps) => {
-  const rendered = render(<Probe sourceRevision={0} text="" query="" />);
-  rendered.rerender(<Probe {...props} />);
+  const rendered = renderProbe({ sourceRevision: 0, text: "", query: "" });
+  rendered.rerender(props);
   return rendered;
 };
 
@@ -168,33 +197,43 @@ describe("Source Revision", () => {
     const second = '{"value":"new needle"}';
     const third = '{"value":"latest needle"}';
     const { rerender } = renderAfterMount({ sourceRevision: 1, text: first });
-    await act(() => vi.advanceTimersByTimeAsync(121));
+    await vi.advanceTimersByTimeAsync(121);
+    flush();
 
     const parserWorker = ControlledWorker.parserWorkers[0]!;
     const firstSearchWorker = ControlledWorker.searchWorkers[0]!;
-    act(() => completeParser(parserWorker, 1, first));
-    act(() => firstSearchWorker.respond({ type: "result", requestId: 2, result: searchResult() }));
+    completeParser(parserWorker, 1, first);
+    flush();
+    firstSearchWorker.respond({ type: "result", requestId: 2, result: searchResult() });
+    flush();
     expect(screen.getByTestId("records")).toHaveTextContent("value:old needle");
     expect(screen.getByTestId("matches")).toHaveTextContent("1");
 
-    rerender(<Probe sourceRevision={2} text={second} />);
-    await act(() => vi.advanceTimersByTimeAsync(121));
+    rerender({ sourceRevision: 2, text: second });
+    await vi.advanceTimersByTimeAsync(121);
+    flush();
     const secondSearchWorker = ControlledWorker.searchWorkers.at(-1)!;
-    act(() => secondSearchWorker.respond({ type: "result", requestId: 3, result: searchResult() }));
-    act(() => completeParser(parserWorker, 1, first));
+    secondSearchWorker.respond({ type: "result", requestId: 3, result: searchResult() });
+    flush();
+    completeParser(parserWorker, 1, first);
+    flush();
     expect(screen.getByTestId("records")).toHaveTextContent("");
     expect(screen.getByTestId("matches")).toHaveTextContent("0");
-    act(() => completeParser(parserWorker, 2, second));
+    completeParser(parserWorker, 2, second);
+    flush();
     expect(screen.getByTestId("records")).toHaveTextContent("value:new needle");
     expect(screen.getByTestId("matches")).toHaveTextContent("1");
 
-    rerender(<Probe sourceRevision={3} text={third} />);
-    await act(() => vi.advanceTimersByTimeAsync(121));
+    rerender({ sourceRevision: 3, text: third });
+    await vi.advanceTimersByTimeAsync(121);
+    flush();
     const thirdSearchWorker = ControlledWorker.searchWorkers.at(-1)!;
-    act(() => completeParser(parserWorker, 3, third));
+    completeParser(parserWorker, 3, third);
+    flush();
     expect(screen.getByTestId("records")).toHaveTextContent("value:latest needle");
     expect(screen.getByTestId("matches")).toHaveTextContent("0");
-    act(() => thirdSearchWorker.respond({ type: "result", requestId: 4, result: searchResult() }));
+    thirdSearchWorker.respond({ type: "result", requestId: 4, result: searchResult() });
+    flush();
     expect(screen.getByTestId("matches")).toHaveTextContent("1");
 
     expect(
@@ -214,24 +253,25 @@ describe("Source Revision", () => {
   it("invalidates committed derivations for mode and text-to-file revisions", async () => {
     const text = '{"value":"needle"}';
     const { rerender } = renderAfterMount({ sourceRevision: 1, text });
-    await act(() => vi.advanceTimersByTimeAsync(121));
+    await vi.advanceTimersByTimeAsync(121);
+    flush();
     const parserWorker = ControlledWorker.parserWorkers[0]!;
-    act(() => completeParser(parserWorker, 1, text));
-    act(() =>
-      ControlledWorker.searchWorkers[0]!.respond({
-        type: "result",
-        requestId: 2,
-        result: searchResult(),
-      }),
-    );
+    completeParser(parserWorker, 1, text);
+    flush();
+    ControlledWorker.searchWorkers[0]!.respond({
+      type: "result",
+      requestId: 2,
+      result: searchResult(),
+    });
+    flush();
     expect(screen.getByTestId("matches")).toHaveTextContent("1");
 
-    rerender(<Probe sourceRevision={2} text={text} forcedFormat="jsonl" />);
+    rerender({ sourceRevision: 2, text, forcedFormat: "jsonl" });
     expect(screen.getByTestId("records")).toHaveTextContent("");
     expect(screen.getByTestId("matches")).toHaveTextContent("0");
 
     const file = new File(['{"value":"file needle"}\n'], "source.jsonl");
-    rerender(<Probe sourceRevision={3} text="" forcedFormat="jsonl" sourceFile={file} />);
+    rerender({ sourceRevision: 3, text: "", forcedFormat: "jsonl", sourceFile: file });
     expect(screen.getByTestId("records")).toHaveTextContent("");
     expect(screen.getByTestId("matches")).toHaveTextContent("0");
   });

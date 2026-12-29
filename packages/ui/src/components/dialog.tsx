@@ -1,33 +1,25 @@
+import { Portal, type JSX } from "@solidjs/web";
 import {
-  cloneElement,
+  Show,
   createContext,
-  useCallback,
+  createEffect,
+  createSignal,
+  createUniqueId,
+  omit,
+  onSettled,
+  untrack,
   useContext,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import type {
-  HTMLAttributes,
-  KeyboardEvent,
-  MouseEvent,
-  ReactElement,
-  ReactNode,
-  RefObject,
-} from "react";
-import { createPortal } from "react-dom";
+} from "solid-js";
+import { assignElementRef, callEventHandler, type DomEvent } from "../lib/solid-events";
 
 interface DialogContextValue {
-  open: boolean;
-  onOpenChange: ((open: boolean) => void) | undefined;
-  titleId: string;
-  descriptionId: string;
-  hasDescription: boolean;
+  readonly open: boolean;
+  readonly onOpenChange: ((open: boolean) => void) | undefined;
+  readonly titleId: string;
+  readonly descriptionId: string;
+  readonly hasDescription: boolean;
   registerDescription: () => () => void;
-  starting: boolean;
+  readonly starting: boolean;
 }
 
 const DialogContext = createContext<DialogContextValue | null>(null);
@@ -49,47 +41,55 @@ const getFocusableElements = (container: HTMLElement) =>
   );
 
 interface DialogRootProps {
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  children?: ReactNode;
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  children?: JSX.Element;
 }
 
-const DialogRoot = ({ open = false, onOpenChange, children }: DialogRootProps) => {
-  const titleId = useId();
-  const descriptionId = useId();
-  const [descriptionCount, setDescriptionCount] = useState(0);
-  const [starting, setStarting] = useState(open);
+const DialogRoot = (props: DialogRootProps) => {
+  const titleId = createUniqueId();
+  const descriptionId = createUniqueId();
+  const [descriptionCount, setDescriptionCount] = createSignal(0);
+  const [starting, setStarting] = createSignal(untrack(() => props.open ?? false));
 
-  useEffect(() => {
-    if (!open) {
+  createEffect(
+    () => props.open ?? false,
+    (isOpen) => {
+      if (!isOpen) {
+        setStarting(true);
+        return;
+      }
+
       setStarting(true);
-      return;
-    }
-
-    setStarting(true);
-    const frame = requestAnimationFrame(() => setStarting(false));
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
-
-  const registerDescription = useCallback(() => {
-    setDescriptionCount((count) => count + 1);
-    return () => setDescriptionCount((count) => Math.max(0, count - 1));
-  }, []);
-
-  const contextValue = useMemo<DialogContextValue>(
-    () => ({
-      open,
-      onOpenChange,
-      titleId,
-      descriptionId,
-      hasDescription: descriptionCount > 0,
-      registerDescription,
-      starting,
-    }),
-    [descriptionCount, descriptionId, onOpenChange, open, registerDescription, starting, titleId],
+      const frame = requestAnimationFrame(() => setStarting(false));
+      return () => cancelAnimationFrame(frame);
+    },
   );
 
-  return <DialogContext.Provider value={contextValue}>{children}</DialogContext.Provider>;
+  const registerDescription = () => {
+    setDescriptionCount((count) => count + 1);
+    return () => setDescriptionCount((count) => Math.max(0, count - 1));
+  };
+
+  const contextValue: DialogContextValue = {
+    get open() {
+      return props.open ?? false;
+    },
+    get onOpenChange() {
+      return props.onOpenChange;
+    },
+    titleId,
+    descriptionId,
+    get hasDescription() {
+      return descriptionCount() > 0;
+    },
+    registerDescription,
+    get starting() {
+      return starting();
+    },
+  };
+
+  return <DialogContext value={contextValue}>{props.children}</DialogContext>;
 };
 
 const inertCountByElement = new WeakMap<HTMLElement, number>();
@@ -125,146 +125,148 @@ const acquireBackgroundInert = (portalElement: HTMLElement) => {
 };
 
 interface DialogPortalProps {
-  children?: ReactNode;
+  children?: JSX.Element;
 }
 
-const DialogPortal = ({ children }: DialogPortalProps) => {
-  const { open } = useDialogContext();
-  const portalRef = useRef<HTMLDivElement>(null);
+const DialogPortal = (props: DialogPortalProps) => {
+  const ctx = useDialogContext();
+  const [portalEl, setPortalEl] = createSignal<HTMLDivElement | null>(null);
 
-  useLayoutEffect(() => {
-    if (!open || !portalRef.current) {
-      return;
-    }
+  createEffect(
+    () => ({ open: ctx.open, portal: portalEl() }),
+    ({ open, portal }) => {
+      if (!open || !portal) {
+        return;
+      }
+      return acquireBackgroundInert(portal);
+    },
+  );
 
-    return acquireBackgroundInert(portalRef.current);
-  }, [open]);
-
-  if (!open || typeof document === "undefined") {
-    return null;
-  }
-
-  return createPortal(
-    <div ref={portalRef} data-dialog-portal="">
-      {children}
-    </div>,
-    document.body,
+  return (
+    <Show when={ctx.open && typeof document !== "undefined"}>
+      <Portal mount={document.body}>
+        <div ref={(el) => setPortalEl(el)} data-dialog-portal="">
+          {props.children}
+        </div>
+      </Portal>
+    </Show>
   );
 };
 
-interface DialogBackdropProps extends HTMLAttributes<HTMLDivElement> {}
+interface DialogBackdropProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 
-const DialogBackdrop = ({ onClick, onMouseDown, ...props }: DialogBackdropProps) => {
-  const { onOpenChange, starting } = useDialogContext();
+const DialogBackdrop = (props: DialogBackdropProps) => {
+  const rest = omit(props, "onClick", "onMouseDown");
+  const ctx = useDialogContext();
   return (
     <div
       aria-hidden="true"
-      data-starting-style={starting ? "" : undefined}
+      data-starting-style={ctx.starting ? "" : undefined}
       onMouseDown={(event) => {
-        onMouseDown?.(event);
+        callEventHandler(props.onMouseDown, event);
         if (!event.defaultPrevented) {
           // Keep focus inside the dialog if a non-dismissible modal stays open.
           event.preventDefault();
         }
       }}
       onClick={(event) => {
-        onClick?.(event);
+        callEventHandler(props.onClick, event);
         if (!event.defaultPrevented) {
-          onOpenChange?.(false);
+          ctx.onOpenChange?.(false);
         }
       }}
-      {...props}
+      {...rest}
     />
   );
 };
 
-interface DialogViewportProps extends HTMLAttributes<HTMLDivElement> {}
+interface DialogViewportProps extends JSX.HTMLAttributes<HTMLDivElement> {}
 
-const DialogViewport = ({ onClick, onMouseDown, ...props }: DialogViewportProps) => {
-  const { onOpenChange } = useDialogContext();
+const DialogViewport = (props: DialogViewportProps) => {
+  const rest = omit(props, "onClick", "onMouseDown");
+  const ctx = useDialogContext();
   return (
     <div
       onMouseDown={(event) => {
-        onMouseDown?.(event);
+        callEventHandler(props.onMouseDown, event);
         if (!event.defaultPrevented && event.target === event.currentTarget) {
           event.preventDefault();
         }
       }}
       onClick={(event) => {
-        onClick?.(event);
+        callEventHandler(props.onClick, event);
         if (!event.defaultPrevented && event.target === event.currentTarget) {
-          onOpenChange?.(false);
+          ctx.onOpenChange?.(false);
         }
       }}
-      {...props}
+      {...rest}
     />
   );
 };
 
-interface DialogPopupProps extends HTMLAttributes<HTMLDivElement> {
-  initialFocus?: RefObject<HTMLElement | null>;
+interface DialogPopupProps extends JSX.HTMLAttributes<HTMLDivElement> {
+  initialFocus?: (() => HTMLElement | null) | undefined;
 }
 
-const DialogPopup = ({ initialFocus, onKeyDown, ...props }: DialogPopupProps) => {
-  const { open, onOpenChange, titleId, descriptionId, hasDescription, starting } =
-    useDialogContext();
-  const popupRef = useRef<HTMLDivElement>(null);
-  const onOpenChangeRef = useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
+const DialogPopup = (props: DialogPopupProps) => {
+  const rest = omit(props, "initialFocus", "onKeyDown", "ref");
+  const ctx = useDialogContext();
+  const [popupEl, setPopupEl] = createSignal<HTMLDivElement | null>(null);
 
-  useLayoutEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    const popup = popupRef.current;
-    if (!popup) {
-      return;
-    }
-
-    const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const focusTarget = initialFocus?.current ?? getFocusableElements(popup)[0] ?? popup;
-    if (!popup.contains(document.activeElement)) {
-      focusTarget.focus({ preventScroll: true });
-    }
-
-    return () => {
-      if (
-        previousFocus &&
-        previousFocus.isConnected &&
-        (document.activeElement === document.body || popup.contains(document.activeElement))
-      ) {
-        previousFocus.focus({ preventScroll: true });
-      }
-    };
-  }, [initialFocus, open]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    const handleDocumentKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.key !== "Escape") {
+  createEffect(
+    () => ({ open: ctx.open, popup: popupEl(), initialFocus: props.initialFocus }),
+    ({ open, popup, initialFocus }) => {
+      if (!open || !popup) {
         return;
       }
 
-      event.preventDefault();
-      onOpenChangeRef.current?.(false);
-    };
+      const previousFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const focusTarget = initialFocus?.() ?? getFocusableElements(popup)[0] ?? popup;
+      if (!popup.contains(document.activeElement)) {
+        focusTarget.focus({ preventScroll: true });
+      }
 
-    document.addEventListener("keydown", handleDocumentKeyDown);
-    return () => document.removeEventListener("keydown", handleDocumentKeyDown);
-  }, [open]);
+      return () => {
+        if (
+          previousFocus &&
+          previousFocus.isConnected &&
+          (document.activeElement === document.body || popup.contains(document.activeElement))
+        ) {
+          previousFocus.focus({ preventScroll: true });
+        }
+      };
+    },
+  );
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    onKeyDown?.(event);
+  createEffect(
+    () => ctx.open,
+    (open) => {
+      if (!open) {
+        return;
+      }
+
+      const handleDocumentKeyDown = (event: KeyboardEvent) => {
+        if (event.defaultPrevented || event.key !== "Escape") {
+          return;
+        }
+
+        event.preventDefault();
+        ctx.onOpenChange?.(false);
+      };
+
+      document.addEventListener("keydown", handleDocumentKeyDown);
+      return () => document.removeEventListener("keydown", handleDocumentKeyDown);
+    },
+  );
+
+  const handleKeyDown = (event: DomEvent<HTMLDivElement, KeyboardEvent>) => {
+    callEventHandler(props.onKeyDown, event);
     if (event.defaultPrevented || event.key !== "Tab") {
       return;
     }
 
-    const popup = popupRef.current;
+    const popup = popupEl();
     if (!popup) {
       return;
     }
@@ -292,62 +294,70 @@ const DialogPopup = ({ initialFocus, onKeyDown, ...props }: DialogPopupProps) =>
 
   return (
     <div
-      ref={popupRef}
+      ref={(node) => {
+        setPopupEl(node);
+        assignElementRef(props.ref, node);
+      }}
       role="dialog"
       aria-modal="true"
-      aria-labelledby={titleId}
-      aria-describedby={hasDescription ? descriptionId : undefined}
-      tabIndex={-1}
-      data-starting-style={starting ? "" : undefined}
+      aria-labelledby={ctx.titleId}
+      aria-describedby={ctx.hasDescription ? ctx.descriptionId : undefined}
+      tabindex={-1}
+      data-starting-style={ctx.starting ? "" : undefined}
       onKeyDown={handleKeyDown}
-      {...props}
+      {...rest}
     />
   );
 };
 
-interface DialogTitleProps extends HTMLAttributes<HTMLHeadingElement> {}
+interface DialogTitleProps extends JSX.HTMLAttributes<HTMLHeadingElement> {}
 
 const DialogTitle = (props: DialogTitleProps) => {
-  const { titleId } = useDialogContext();
-  return <h2 id={titleId} {...props} />;
+  const ctx = useDialogContext();
+  return <h2 id={ctx.titleId} {...props} />;
 };
 
-interface DialogDescriptionProps extends HTMLAttributes<HTMLParagraphElement> {}
+interface DialogDescriptionProps extends JSX.HTMLAttributes<HTMLParagraphElement> {}
 
 const DialogDescription = (props: DialogDescriptionProps) => {
-  const { descriptionId, registerDescription } = useDialogContext();
-  useLayoutEffect(() => registerDescription(), [registerDescription]);
-  return <p id={descriptionId} {...props} />;
+  const ctx = useDialogContext();
+  onSettled(() => ctx.registerDescription());
+  return <p id={ctx.descriptionId} {...props} />;
 };
 
-interface CloseRenderProps {
-  onClick?: ((event: MouseEvent<HTMLElement>) => void) | undefined;
+export interface DialogCloseRenderProps {
+  onClick: (event: DomEvent<HTMLElement, MouseEvent>) => void;
 }
 
 interface DialogCloseProps {
-  render?: ReactElement<CloseRenderProps>;
-  children?: ReactNode;
-  className?: string;
+  render?: ((closeProps: DialogCloseRenderProps) => JSX.Element) | undefined;
+  children?: JSX.Element;
+  class?: string | undefined;
 }
 
-const DialogClose = ({ render, children, className }: DialogCloseProps) => {
-  const { onOpenChange } = useDialogContext();
+const DialogClose = (props: DialogCloseProps) => {
+  const ctx = useDialogContext();
 
-  if (render) {
-    return cloneElement(render, {
-      onClick: (event: MouseEvent<HTMLElement>) => {
-        render.props.onClick?.(event);
-        if (!event.defaultPrevented) {
-          onOpenChange?.(false);
-        }
-      },
-    });
-  }
+  const closeProps: DialogCloseRenderProps = {
+    onClick: (event) => {
+      if (!event.defaultPrevented) {
+        ctx.onOpenChange?.(false);
+      }
+    },
+  };
 
   return (
-    <button type="button" className={className} onClick={() => onOpenChange?.(false)}>
-      {children}
-    </button>
+    <Show
+      when={props.render}
+      keyed
+      fallback={
+        <button type="button" class={props.class} onClick={() => ctx.onOpenChange?.(false)}>
+          {props.children}
+        </button>
+      }
+    >
+      {(renderFn) => renderFn(closeProps)}
+    </Show>
   );
 };
 

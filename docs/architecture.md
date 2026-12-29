@@ -14,8 +14,8 @@ apps/web ───────┐
 apps/extension ─┘
 ```
 
-- `packages/core`：无框架的 TypeScript 解析库。不依赖 React、DOM 或任何 UI 行为。
-- `packages/ui`：共享的 React 应用 `UnquoteApp`、领域 hook、Worker 和设计系统。它不感知分发
+- `packages/core`：无框架的 TypeScript 解析库。不依赖 Solid、DOM 或任何 UI 行为。
+- `packages/ui`：共享的 Solid 2 应用 `UnquoteApp`、领域 hook、Worker 和设计系统。它不感知分发
   渠道；渠道差异只通过 `UnquoteAppProps` 传入（初始输入、欢迎页、商店链接、更新日志链接）。
 - `apps/*`：分发渠道，只负责入口和平台能力。依赖方向保持单向，平台细节不进入 `packages`。
 

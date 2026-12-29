@@ -1,29 +1,34 @@
 import { parseInput } from "@unquote/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import type { Key } from "@tanstack/virtual-core";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SearchMatch } from "../src/lib/record-search";
 import type { ScrollIntent } from "../src/lib/scroll-intent";
+import type { SolidVirtualizerOptions } from "../src/lib/solid-virtualizer";
 
 // The virtualized branch scrolls by display-row index rather than by element
-// id, so the index lookup is only observable through scrollToIndex. Proxy the
-// virtualizer instead of spreading it: its methods are instance properties and
-// a spread would silently drop the ones the component still needs.
+// id, so the index lookup is only observable through scrollToIndex.
 const scrollToIndex = vi.fn();
 
 // oxlint-disable-next-line anti-slop/no-module-mocking -- Keep the real virtualizer and intercept scrollToIndex because jsdom has no layout scrolling.
-vi.mock("@tanstack/react-virtual", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@tanstack/react-virtual")>();
+vi.mock("../src/lib/solid-virtualizer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/solid-virtualizer")>();
   return {
     ...actual,
-    // SAFETY: The wrapper passes options unchanged to the real generic hook and only intercepts scrolling.
-    useVirtualizer: ((options: Parameters<typeof actual.useVirtualizer>[0]) => {
-      const virtualizer = actual.useVirtualizer(options);
-      return new Proxy(virtualizer, {
-        get: (target, property, receiver) =>
-          // oxlint-disable-next-line anti-slop/no-reflect-get -- Forward Proxy property access with the original receiver so getters preserve their semantics.
-          property === "scrollToIndex" ? scrollToIndex : Reflect.get(target, property, receiver),
-      });
-    }) as typeof actual.useVirtualizer,
+    createVirtualizer: <
+      TScrollElement extends Element,
+      TItemElement extends Element,
+      TKey extends Key = Key,
+    >(
+      getOptions: () => SolidVirtualizerOptions<TScrollElement, TItemElement, TKey>,
+    ) => {
+      const virtualizer = actual.createVirtualizer(getOptions);
+      return {
+        ...virtualizer,
+        scrollToIndex,
+      };
+    },
   };
 });
 
@@ -56,11 +61,12 @@ const renderWideTree = (options: WideTreeOptions = {}) => {
     ),
   );
   const record = parseInput(source).records[0]!;
-  const treeView = (expandedStringifiedPaths: ReadonlySet<string>) => (
+  const [expandedPaths, setExpandedPathsSignal] = createSignal<ReadonlySet<string>>(new Set());
+  render(() => (
     <I18nProvider>
       <JsonTree
         record={record}
-        expandedStringifiedPaths={expandedStringifiedPaths}
+        expandedStringifiedPaths={expandedPaths()}
         searchMatches={options.searchMatches ?? []}
         activeMatchPath={options.activeMatchPath ?? null}
         scrollIntent={options.scrollIntent ?? null}
@@ -75,12 +81,14 @@ const renderWideTree = (options: WideTreeOptions = {}) => {
         }}
       />
     </I18nProvider>
-  );
-  const { rerender } = render(treeView(new Set()));
+  ));
 
   return {
     tree: screen.getByRole("tree"),
-    setExpandedPaths: (paths: ReadonlySet<string>) => rerender(treeView(paths)),
+    setExpandedPaths: (paths: ReadonlySet<string>) => {
+      setExpandedPathsSignal(paths);
+      flush();
+    },
   };
 };
 
@@ -118,6 +126,7 @@ describe("JsonTree virtualized keyboard navigation", () => {
     // row. Interactive rows drop the close row, so ArrowDown from the root
     // lands on `$.k0` at display index 1.
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
 
     expect(tree).toHaveAttribute("aria-activedescendant", `${recordId}:$.k0`);
     expect(scrollToIndex).toHaveBeenLastCalledWith(1, { align: "auto" });
@@ -151,11 +160,13 @@ describe("JsonTree virtualized keyboard navigation", () => {
     const { tree } = renderWideTree();
 
     fireEvent.keyDown(tree, { key: "End" });
+    flush();
 
     expect(tree).not.toHaveAttribute("aria-activedescendant");
     expect(scrollToIndex).toHaveBeenLastCalledWith(rowCount, { align: "auto" });
 
     fireEvent.keyDown(tree, { key: "Home" });
+    flush();
 
     expect(tree).toHaveAttribute("aria-activedescendant", `${recordId}:$`);
     expect(scrollToIndex).toHaveBeenLastCalledWith(0, { align: "auto" });
@@ -231,6 +242,7 @@ describe("JsonTree virtualized keyboard navigation", () => {
 
     expect(document.getElementById(`${recordId}:${nestedPath}`)).not.toBeInTheDocument();
     fireEvent.keyDown(tree, { key: "End" });
+    flush();
     expect(scrollToIndex).toHaveBeenLastCalledWith(rowCount, { align: "auto" });
   });
 });

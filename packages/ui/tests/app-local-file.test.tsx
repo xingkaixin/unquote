@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import { toast } from "sonner";
+import { flush } from "solid-js";
+import { toast } from "solid-sonner";
 import { describe, expect, it, vi } from "vitest";
 import { UnquoteApp } from "../src/app";
 import { I18nProvider } from "../src/i18n/context";
@@ -15,11 +16,11 @@ import {
 describe("UnquoteApp", () => {
   describe("local files", () => {
     it("shows file drag feedback on the source input", () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       fireEvent.dragEnter(
         screen.getAllByPlaceholderText("Paste JSON, JSONL, or SSE, or drop a file here.")[0]!,
@@ -31,16 +32,17 @@ describe("UnquoteApp", () => {
           },
         },
       );
+      flush();
 
       expect(screen.getByText("Release to parse")).toBeInTheDocument();
     });
 
     it("reads files pasted into the source input", async () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const sourceInput = screen.getAllByPlaceholderText(
         "Paste JSON, JSONL, or SSE, or drop a file here.",
@@ -62,11 +64,11 @@ describe("UnquoteApp", () => {
     });
 
     it("preserves filename text when clipboard read is unavailable", () => {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const sourceInput = screen.getAllByPlaceholderText(
         "Paste JSON, JSONL, or SSE, or drop a file here.",
@@ -89,11 +91,11 @@ describe("UnquoteApp", () => {
         configurable: true,
         value: { read, writeText: vi.fn() },
       });
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const sourceInput = screen.getAllByPlaceholderText(
         "Paste JSON, JSONL, or SSE, or drop a file here.",
@@ -117,11 +119,11 @@ describe("UnquoteApp", () => {
         configurable: true,
         value: { read, writeText: vi.fn() },
       });
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const sourceInput = screen.getAllByPlaceholderText(
         "Paste JSON, JSONL, or SSE, or drop a file here.",
@@ -142,11 +144,11 @@ describe("UnquoteApp", () => {
     it("keeps the previous source published while a dropped file is being read", async () => {
       const user = userEvent.setup();
       const controlled = createControlledStreamFile('{"new":true}', "payload.json");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"old":true}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("old").length).toBeGreaterThan(0));
 
       await pasteFileIntoImport(user, controlled.file);
@@ -156,9 +158,8 @@ describe("UnquoteApp", () => {
       await waitFor(() => expect(controlled.stream).toHaveBeenCalledTimes(1));
       expect(screen.getAllByText("old").length).toBeGreaterThan(0);
 
-      await act(async () => {
-        controlled.complete();
-      });
+      controlled.complete();
+      flush();
       await waitFor(() => expect(screen.getAllByText("new").length).toBeGreaterThan(0));
       await waitFor(() => expect(screen.getAllByText(/payload\.json/).length).toBeGreaterThan(0));
     });
@@ -166,11 +167,11 @@ describe("UnquoteApp", () => {
     it("surfaces an error toast and restores the prior Source when a file read fails", async () => {
       const user = userEvent.setup();
       const failure = createFailingStreamFile(new Error("boom"), "payload.json");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"old":true}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       await waitFor(() => expect(screen.getAllByText("old").length).toBeGreaterThan(0));
 
       await pasteFileIntoImport(user, failure.file);
@@ -187,11 +188,11 @@ describe("UnquoteApp", () => {
       const toastError = vi.spyOn(toast, "error");
       const stale = createControlledStreamFile("a", "a.json");
       const current = createControlledStreamFile('{"current":true}', "b.json");
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={'{"old":true}'} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       await pasteFileIntoImport(user, stale.file);
       await pasteFileIntoImport(user, current.file);
@@ -200,9 +201,12 @@ describe("UnquoteApp", () => {
         expect(current.stream).toHaveBeenCalledTimes(1);
       });
 
-      await act(async () => current.complete());
+      current.complete();
+      flush();
       await waitFor(() => expect(screen.getAllByText("current").length).toBeGreaterThan(0));
-      await act(async () => stale.fail(new Error("stale failure")));
+      stale.fail(new Error("stale failure"));
+      flush();
+      await Promise.resolve();
 
       expect(screen.getAllByText("current").length).toBeGreaterThan(0);
       expect(toastError).not.toHaveBeenCalled();
@@ -210,11 +214,11 @@ describe("UnquoteApp", () => {
     });
 
     it("ends streamed file parsing and reports a worker read failure once", async () => {
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       const sourceInput = screen.getAllByPlaceholderText(
         "Paste JSON, JSONL, or SSE, or drop a file here.",
       )[0]!;
@@ -238,11 +242,11 @@ describe("UnquoteApp", () => {
 
     it("searches full string content in streamed JSONL files", async () => {
       const user = userEvent.setup();
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const sourceInput = screen.getAllByPlaceholderText(
         "Paste JSON, JSONL, or SSE, or drop a file here.",
@@ -300,11 +304,11 @@ describe("UnquoteApp", () => {
 
     it("switches a large file between streamed JSONL and loaded JSON semantics", async () => {
       const user = userEvent.setup();
-      const { container } = render(
+      const { container } = render(() => (
         <I18nProvider>
           <UnquoteApp />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
       const line = `${JSON.stringify({ value: 1 })}\n`;
       const file = new File([line.repeat(Math.ceil(1_000_001 / line.length))], "large.jsonl");
 

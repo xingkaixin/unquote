@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Show, createMemo, createSignal } from "solid-js";
 import type { JsonlRecord } from "@unquote/core";
 import { useTranslation } from "../i18n/context";
 import {
@@ -28,27 +28,19 @@ interface AgentSessionViewProps {
   session: AgentSession;
   model: AgentSessionModel;
   isDesktop: boolean;
-  isCompact?: boolean;
+  isCompact?: boolean | undefined;
   detailSelection: AgentDetailSelection | null;
   reportSource: AgentReportSource | undefined;
   onDetailSelectionChange: (selection: AgentDetailSelection) => void;
   onOpenRecord: (recordId: string) => void;
 }
 
-export const AgentSessionView = ({
-  session,
-  model,
-  isDesktop,
-  isCompact = false,
-  detailSelection,
-  reportSource,
-  onDetailSelectionChange,
-  onOpenRecord,
-}: AgentSessionViewProps) => {
-  const { t } = useTranslation();
-  const detail = model.resolveDetail(detailSelection);
-  const [selectedTurns, setSelectedTurns] = useState<ReadonlySet<number>>(() => new Set());
-  const [reportOpen, setReportOpen] = useState(false);
+export const AgentSessionView = (props: AgentSessionViewProps) => {
+  const i18n = useTranslation();
+  const detail = createMemo(() => props.model.resolveDetail(props.detailSelection));
+  const [selectedTurns, setSelectedTurns] = createSignal<ReadonlySet<number>>(new Set());
+  const [reportOpen, setReportOpen] = createSignal(false);
+  const sortedTurns = createMemo(() => [...selectedTurns()].sort((a, b) => a - b));
 
   const toggleTurn = (turn: number) =>
     setSelectedTurns((current) => {
@@ -59,57 +51,68 @@ export const AgentSessionView = ({
 
   const selectDetail = (selection: AgentDetailSelection | null) => {
     if (selection) {
-      onDetailSelectionChange(selection);
+      props.onDetailSelectionChange(selection);
     }
   };
 
   return (
-    <div className="uq-agent-shell flex min-h-0 flex-1 flex-col">
+    <div class="uq-agent-shell flex min-h-0 flex-1 flex-col">
       <WorkspaceColumns
-        isDesktop={isDesktop}
-        isCompact={isCompact}
-        bottomBarInset={isCompact}
+        isDesktop={props.isDesktop}
+        isCompact={props.isCompact ?? false}
+        bottomBarInset={props.isCompact ?? false}
         leftWidth={250}
-        leftLabel={t("agent.timeline")}
+        leftLabel={i18n.t("agent.timeline")}
         rightWidth={276}
         leftMobileHeight="30vh"
-        rightLabel={t("agent.overview")}
+        rightLabel={i18n.t("agent.overview")}
         left={
           <AgentTimelinePane
-            events={model.events}
-            highlightedRecordId={detail?.recordId}
-            onSelectEvent={(eventId) => selectDetail(model.selectEvent(eventId))}
+            events={props.model.events}
+            highlightedRecordId={detail()?.recordId}
+            onSelectEvent={(eventId) => selectDetail(props.model.selectEvent(eventId))}
           />
         }
         center={
           <AgentConversationPane
-            entries={model.conversation}
-            model={model}
-            selectedConversationId={detail?.conversationItem?.id}
-            detailSelection={detailSelection}
-            selectedTurns={selectedTurns}
-            onSelectItem={(itemId) => selectDetail(model.selectConversation(itemId))}
-            onOpenRecord={onOpenRecord}
+            entries={props.model.conversation}
+            model={props.model}
+            selectedConversationId={detail()?.conversationItem?.id}
+            detailSelection={props.detailSelection}
+            selectedTurns={selectedTurns()}
+            onSelectItem={(itemId) => selectDetail(props.model.selectConversation(itemId))}
+            onOpenRecord={(recordId) => props.onOpenRecord(recordId)}
             onToggleTurn={toggleTurn}
             onClearTurns={() => setSelectedTurns(new Set())}
-            onExportTurns={reportSource ? () => setReportOpen(true) : undefined}
+            onExportTurns={props.reportSource ? () => setReportOpen(true) : undefined}
           />
         }
-        right={<AgentFactsPane session={session} model={model} onOpenRecord={onOpenRecord} />}
-      />
-      {reportOpen && reportSource ? (
-        <DeferredLoadBoundary resetKey="turn-report">
-          <TurnReportDialog
-            key={reportSource.source.sourceRevision}
-            source={reportSource.source}
-            records={reportSource.records}
-            format={session.fileType}
-            model={model}
-            turns={[...selectedTurns].sort((a, b) => a - b)}
-            onClose={() => setReportOpen(false)}
+        right={
+          <AgentFactsPane
+            session={props.session}
+            model={props.model}
+            onOpenRecord={(recordId) => props.onOpenRecord(recordId)}
           />
-        </DeferredLoadBoundary>
-      ) : null}
+        }
+      />
+      <Show when={reportOpen() ? props.reportSource : undefined}>
+        {(activeReportSource) => (
+          <DeferredLoadBoundary resetKey="turn-report">
+            <Show when={String(activeReportSource().source.sourceRevision)} keyed>
+              {(_revision) => (
+                <TurnReportDialog
+                  source={activeReportSource().source}
+                  records={activeReportSource().records}
+                  format={props.session.fileType}
+                  model={props.model}
+                  turns={sortedTurns()}
+                  onClose={() => setReportOpen(false)}
+                />
+              )}
+            </Show>
+          </DeferredLoadBoundary>
+        )}
+      </Show>
     </div>
   );
 };

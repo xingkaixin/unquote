@@ -1,9 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SourceImportPanel } from "../src/components/source-import-panel";
 import { I18nProvider } from "../src/i18n/context";
+
+type SourceImportPanelProps = Parameters<typeof SourceImportPanel>[0];
 
 const originalClipboard = navigator.clipboard;
 
@@ -23,8 +25,8 @@ const sample = {
   expandedPathsByRecord: [],
 };
 
-const renderPanel = (overrides: Partial<ComponentProps<typeof SourceImportPanel>> = {}) => {
-  const props: ComponentProps<typeof SourceImportPanel> = {
+const renderPanel = (overrides: Partial<SourceImportPanelProps> = {}) => {
+  const props: SourceImportPanelProps = {
     initialDraft: "",
     initialFile: null,
     initialMode: "auto",
@@ -34,11 +36,11 @@ const renderPanel = (overrides: Partial<ComponentProps<typeof SourceImportPanel>
     textareaClassName: "h-[180px]",
     ...overrides,
   };
-  const rendered = render(
+  const rendered = render(() => (
     <I18nProvider>
       <SourceImportPanel {...props} />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   return { ...rendered, props };
 };
 
@@ -63,6 +65,12 @@ const deferred = <T,>() => {
     resolve = next;
   });
   return { promise, resolve };
+};
+
+const resolvePending = async <T,>(handle: ReturnType<typeof deferred<T>>, value: T) => {
+  handle.resolve(value);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flush();
 };
 
 const clipboardItem = (source: string) => ({
@@ -97,6 +105,7 @@ describe("SourceImportPanel draft commit", () => {
     expect(screen.getByRole("button", { name: "Parse" })).toBeDisabled();
 
     fireEvent.change(textarea, { target: { value: '{"ok":true}' } });
+    flush();
     expect(props.onCommit).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Parse" }));
@@ -128,15 +137,19 @@ describe("SourceImportPanel draft commit", () => {
     expect(screen.getByText("Waiting for input")).toBeInTheDocument();
 
     fireEvent.change(textarea, { target: { value: '{"ok":true}' } });
+    flush();
     expect(screen.getByText("Detected JSON")).toBeInTheDocument();
 
     fireEvent.change(textarea, { target: { value: '{"a":1}\n{"b":2}' } });
+    flush();
     expect(screen.getByText("Detected JSONL · 2 lines")).toBeInTheDocument();
 
     fireEvent.change(textarea, { target: { value: "data: {}\n\ndata: [DONE]\n" } });
+    flush();
     expect(screen.getByText("Detected SSE stream")).toBeInTheDocument();
 
     fireEvent.change(textarea, { target: { value: "not json" } });
+    flush();
     expect(screen.getByText("Cannot parse — check the format")).toBeInTheDocument();
   });
 
@@ -149,6 +162,7 @@ describe("SourceImportPanel draft commit", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Source input" }), {
       target: { value: draft },
     });
+    flush();
 
     const fullDraftTrimCalls = trim.mock.instances.filter(
       (instance) => String(instance).length === draft.length,
@@ -179,6 +193,7 @@ describe("SourceImportPanel draft commit", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Source input" }), {
       target: { value: '{"ok":true}' },
     });
+    flush();
     await user.click(screen.getByRole("button", { name: "Parse" }));
     expect(props.onCommit).toHaveBeenCalledWith({
       kind: "text",
@@ -196,6 +211,7 @@ describe("SourceImportPanel draft commit", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Source input" }), {
       target: { value: "data: 1\n" },
     });
+    flush();
     await user.click(screen.getByRole("button", { name: "Parse" }));
 
     expect(props.onCommit).toHaveBeenCalledWith({ kind: "text", text: "data: 1\n", mode: "sse" });
@@ -258,18 +274,22 @@ describe("SourceImportPanel file interactions", () => {
 
     fireEvent.dragEnter(target, { dataTransfer: itemTransfer });
     fireEvent.dragEnter(target, { dataTransfer: itemTransfer });
+    flush();
     expect(screen.getByText("Release to parse")).toBeInTheDocument();
 
     fireEvent.dragOver(target, { dataTransfer: itemTransfer });
     expect(itemTransfer.dropEffect).toBe("copy");
 
     fireEvent.dragLeave(target, { dataTransfer: itemTransfer });
+    flush();
     expect(screen.getByText("Release to parse")).toBeInTheDocument();
     fireEvent.dragLeave(target, { dataTransfer: itemTransfer });
+    flush();
     expect(screen.queryByText("Release to parse")).not.toBeInTheDocument();
 
     fireEvent.dragEnter(target, { dataTransfer: itemTransfer });
     fireEvent.drop(target, { dataTransfer: itemTransfer });
+    flush();
     expect(props.onCommit).toHaveBeenLastCalledWith({
       kind: "file",
       file: itemFile,
@@ -347,7 +367,7 @@ describe("SourceImportPanel file interactions", () => {
 
     pasteFileName("pending.json");
     unmount();
-    await act(async () => pending.resolve([clipboardItem('{"late":true}')]));
+    await resolvePending(pending, [clipboardItem('{"late":true}')]);
 
     expect(props.onCommit).not.toHaveBeenCalled();
   });
@@ -361,14 +381,14 @@ describe("SourceImportPanel file interactions", () => {
 
     pasteFileName("first.json");
     pasteFileName("second.json");
-    await act(async () => second.resolve([clipboardItem('{"second":true}')]));
+    await resolvePending(second, [clipboardItem('{"second":true}')]);
     await waitFor(() => expect(props.onCommit).toHaveBeenCalledOnce());
     expect(vi.mocked(props.onCommit).mock.calls[0]?.[0]).toMatchObject({
       kind: "file",
       file: { name: "second.json" },
     });
 
-    await act(async () => first.resolve([clipboardItem('{"first":true}')]));
+    await resolvePending(first, [clipboardItem('{"first":true}')]);
     expect(props.onCommit).toHaveBeenCalledOnce();
   });
 
@@ -381,7 +401,7 @@ describe("SourceImportPanel file interactions", () => {
     const selectedFile = new File(["{}"], "selected.json", { type: "application/json" });
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     fireEvent.change(fileInput, { target: { files: [selectedFile] } });
-    await act(async () => pending.resolve([clipboardItem('{"late":true}')]));
+    await resolvePending(pending, [clipboardItem('{"late":true}')]);
 
     expect(props.onCommit).toHaveBeenCalledOnce();
     expect(props.onCommit).toHaveBeenCalledWith({
@@ -398,8 +418,9 @@ describe("SourceImportPanel file interactions", () => {
 
     pasteFileName("pending.json");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: '{"draft":true}' } });
+    flush();
     fireEvent.click(screen.getByRole("button", { name: "Parse" }));
-    await act(async () => pending.resolve([clipboardItem('{"late":true}')]));
+    await resolvePending(pending, [clipboardItem('{"late":true}')]);
 
     expect(props.onCommit).toHaveBeenCalledOnce();
     expect(props.onCommit).toHaveBeenCalledWith({
@@ -421,11 +442,11 @@ describe("SourceImportPanel file interactions", () => {
 
     pasteFileName("sample.json");
     fireEvent.click(screen.getByRole("button", { name: "Escaped API response" }));
-    await act(async () => samplePending.resolve([clipboardItem('{"late":true}')]));
+    await resolvePending(samplePending, [clipboardItem('{"late":true}')]);
 
     pasteFileName("mode.json");
     fireEvent.click(screen.getByRole("button", { name: "JSONL" }));
-    await act(async () => modePending.resolve([clipboardItem('{"late":true}')]));
+    await resolvePending(modePending, [clipboardItem('{"late":true}')]);
 
     expect(props.onSampleSelect).toHaveBeenCalledWith(sample);
     expect(props.onCommit).not.toHaveBeenCalled();

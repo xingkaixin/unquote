@@ -1,24 +1,23 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
-import { WorkspaceColumns } from "../src/components/workspace-columns";
+import { WorkspaceColumns, type WorkspaceColumnsProps } from "../src/components/workspace-columns";
 
 afterEach(cleanup);
 
-const renderColumns = (overrides: Partial<ComponentProps<typeof WorkspaceColumns>> = {}) => {
-  const props: ComponentProps<typeof WorkspaceColumns> = {
-    isDesktop: true,
-    leftWidth: 340,
-    rightWidth: 310,
-    leftMobileHeight: "30vh",
-    rightLabel: "Selected node",
-    left: <p>rail</p>,
-    center: <p>tree</p>,
-    right: <p>inspector</p>,
-    ...overrides,
-  };
-  return render(<WorkspaceColumns {...props} />);
-};
+const renderColumns = (overrides: Partial<WorkspaceColumnsProps> = {}) =>
+  render(() => (
+    <WorkspaceColumns
+      isDesktop={true}
+      leftWidth={340}
+      rightWidth={310}
+      leftMobileHeight="30vh"
+      rightLabel="Selected node"
+      left={<p>rail</p>}
+      center={<p>tree</p>}
+      right={<p>inspector</p>}
+      {...overrides}
+    />
+  ));
 
 const paneOf = (text: string) => screen.getByText(text).parentElement!;
 

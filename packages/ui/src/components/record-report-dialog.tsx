@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { createSignal, untrack } from "solid-js";
 import type { JsonlRecord } from "@unquote/core";
 import { useTranslation } from "../i18n/context";
 import type { PublishedSourceRevision } from "../lib/published-source";
-import { buildRecordReport } from "../lib/record-report";
 import { downloadBlob } from "../lib/record-export";
+import { buildRecordReport } from "../lib/record-report";
 import { Button } from "./button";
 import { ReportDialog, reportFieldClass } from "./report-dialog";
 
@@ -14,40 +14,41 @@ interface RecordReportDialogProps {
   onClose: () => void;
 }
 
-export const RecordReportDialog = ({
-  source,
-  records,
-  activeLine,
-  onClose,
-}: RecordReportDialogProps) => {
+export const RecordReportDialog = (props: RecordReportDialogProps) => {
   const { t } = useTranslation();
-  const [selection, setSelection] = useState(String(activeLine));
+  const [selection, setSelection] = createSignal(String(untrack(() => props.activeLine)));
+
   return (
     <ReportDialog
       title={t("report.title")}
       description={t("report.description")}
       markdownFileName="unquote-report.md"
       failedMessage="report.failed"
-      canBuild={Boolean(selection.trim())}
-      selection={(invalidate) => (
-        <>
-          <label htmlFor="report-lines" className="block text-xs">
-            {t("report.lines")}
-          </label>
-          <input
-            id="report-lines"
-            className={reportFieldClass}
-            value={selection}
-            placeholder="1, 3-5"
-            onChange={(event) => {
-              invalidate();
-              setSelection(event.target.value);
-            }}
-          />
-        </>
-      )}
+      canBuild={Boolean(selection().trim())}
+      selection={(invalidate) => {
+        const updateSelection = (value: string) => {
+          invalidate();
+          setSelection(value);
+        };
+
+        return (
+          <>
+            <label for="report-lines" class="block text-xs">
+              {t("report.lines")}
+            </label>
+            <input
+              id="report-lines"
+              class={reportFieldClass}
+              value={selection()}
+              placeholder="1, 3-5"
+              onInput={(event) => updateSelection(event.currentTarget.value)}
+              onChange={(event) => updateSelection(event.currentTarget.value)}
+            />
+          </>
+        );
+      }}
       build={(redactions, notes, signal) =>
-        buildRecordReport(source, records, selection, redactions, notes, signal)
+        buildRecordReport(props.source, props.records, selection(), redactions, notes, signal)
       }
       extraDownloads={(report) => (
         <Button
@@ -55,14 +56,15 @@ export const RecordReportDialog = ({
           size="sm"
           disabled={!report}
           onClick={() => {
-            if (report)
+            if (report) {
               downloadBlob([report.jsonl], "unquote-report.jsonl", "application/x-ndjson");
+            }
           }}
         >
           {t("report.jsonl")}
         </Button>
       )}
-      onClose={onClose}
+      onClose={() => props.onClose()}
     />
   );
 };

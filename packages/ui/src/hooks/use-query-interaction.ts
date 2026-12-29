@@ -1,5 +1,7 @@
 import type { ParseResult } from "@unquote/core";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { createEffect, createMemo, onFlush, untrack } from "solid-js";
+import { parseTreePath } from "../lib/path-codec";
+import type { PublishedSourceRevision } from "../lib/published-source";
 import {
   createInitialQueryInteractionState,
   queryForModeState,
@@ -11,13 +13,11 @@ import type {
   SearchOptionKind,
 } from "../lib/query-interaction";
 import type { QueryNavigationRequest, QueryNavigationTarget } from "../lib/query-navigation";
-import type { PublishedSourceRevision } from "../lib/published-source";
 import type { SearchOptions } from "../lib/record-search";
 import type { RecordAppend } from "../lib/record-sequence";
+import { createSearchResultVisibility, projectSearchResult } from "../lib/search-result";
 import { shareSourceRevision } from "../lib/source-revision";
 import type { SourceRevision } from "../lib/source-revision";
-import { parseTreePath } from "../lib/path-codec";
-import { createSearchResultVisibility, projectSearchResult } from "../lib/search-result";
 import { useRecordPipeline } from "./use-record-pipeline";
 import { useSearchWorker } from "./use-search-worker";
 import { useSourceRevisionState } from "./use-source-revision-state";
@@ -29,11 +29,11 @@ export const localFileSearchDebounceMs = 250;
 export type { QueryNavigationTarget } from "../lib/query-navigation";
 
 interface UseQueryInteractionOptions {
-  source: PublishedSourceRevision;
-  resultRevision: SourceRevision;
-  result: ParseResult;
-  translateError: (reason: "invalid" | "not-found") => string;
-  recordAppend?: RecordAppend | null;
+  readonly source: PublishedSourceRevision;
+  readonly resultRevision: SourceRevision;
+  readonly result: ParseResult;
+  readonly translateError: (reason: "invalid" | "not-found") => string;
+  readonly recordAppend?: RecordAppend | null | undefined;
 }
 
 type QueryNavigationMode = QueryNavigationTarget["kind"] | "none";
@@ -85,201 +85,254 @@ const reconcileCurrentMatch = (state: QueryInteractionState, currentMatchIndex: 
         modeState: { ...state.modeState, currentMatchIndex },
       };
 
-export const useQueryInteraction = ({
-  source,
-  resultRevision,
-  result,
-  translateError,
-  recordAppend = null,
-}: UseQueryInteractionOptions) => {
-  const sourceRevision = source.sourceRevision;
-  const [model, updateModel] = useSourceRevisionState(
+export const useQueryInteraction = (options: UseQueryInteractionOptions) => {
+  const sourceRevision = createMemo(() => options.source.sourceRevision);
+  const [model, , , updateModelForRevision] = useSourceRevisionState(
     sourceRevision,
     createInitialQueryInteractionModel,
   );
-  const { state, navigationIntent, searchExpansionRevision } = model;
-  const mode = state.modeState.mode;
-  const searchQuery = mode === "search" ? state.modeState.query : "";
-  const pathQuery = mode === "path" && state.modeState.submitted ? state.modeState.query : "";
-  const normalizedPathQuery = useMemo(() => {
-    const trimmed = pathQuery.trim();
+  const state = createMemo(() => model().state);
+  const navigationIntent = createMemo(() => model().navigationIntent);
+  const searchExpansionRevision = createMemo(() => model().searchExpansionRevision);
+  const mode = createMemo(() => state().modeState.mode);
+  const searchQuery = createMemo(() => {
+    const modeState = state().modeState;
+    return modeState.mode === "search" ? modeState.query : "";
+  });
+  const pathQuery = createMemo(() => {
+    const modeState = state().modeState;
+    return modeState.mode === "path" && modeState.submitted ? modeState.query : "";
+  });
+  const normalizedPathQuery = createMemo(() => {
+    const trimmed = pathQuery().trim();
     return trimmed.startsWith("[") ? `$${trimmed}` : trimmed;
-  }, [pathQuery]);
-  const pathSegments = useMemo(
-    () => (normalizedPathQuery ? parseTreePath(normalizedPathQuery) : null),
-    [normalizedPathQuery],
+  });
+  const pathSegments = createMemo(() =>
+    normalizedPathQuery() ? parseTreePath(normalizedPathQuery()) : null,
   );
-  const workerQuery = mode === "path" ? (pathSegments ? normalizedPathQuery : "") : searchQuery;
-  const searchRegexInvalid = useMemo(() => {
-    if (mode !== "search" || state.searchSyntax !== "regex" || !searchQuery) {
+  const workerQuery = () =>
+    mode() === "path" ? (pathSegments() ? normalizedPathQuery() : "") : searchQuery();
+  const searchRegexInvalid = createMemo(() => {
+    const currentState = state();
+    const query = searchQuery();
+    if (
+      currentState.modeState.mode !== "search" ||
+      currentState.searchSyntax !== "regex" ||
+      !query
+    ) {
       return false;
     }
     try {
-      new RegExp(searchQuery);
+      new RegExp(query);
       return false;
     } catch {
       return true;
     }
-  }, [mode, searchQuery, state.searchSyntax]);
-  const searchOptions = useMemo<SearchOptions>(
-    () => ({
-      syntax: mode === "path" ? "path" : state.searchSyntax,
-      caseSensitive: mode === "path" || state.searchCaseSensitive,
-    }),
-    [mode, state.searchCaseSensitive, state.searchSyntax],
-  );
+  });
+  const searchOptions = createMemo<SearchOptions>(() => {
+    const currentState = state();
+    const isPath = currentState.modeState.mode === "path";
+    return {
+      syntax: isPath ? "path" : currentState.searchSyntax,
+      caseSensitive: isPath || currentState.searchCaseSensitive,
+    };
+  });
   const searchWorker = useSearchWorker({
-    source,
-    query: workerQuery,
-    options: searchOptions,
-    debounceMs:
-      mode === "path"
+    get source() {
+      return options.source;
+    },
+    get query() {
+      return workerQuery();
+    },
+    get options() {
+      return searchOptions();
+    },
+    get debounceMs() {
+      return mode() === "path"
         ? 0
-        : source.kind === "local-file"
+        : options.source.kind === "local-file"
           ? localFileSearchDebounceMs
-          : memorySearchDebounceMs,
+          : memorySearchDebounceMs;
+    },
   });
-  const flushSubmittedSearchRef = useRef(false);
-  // Runs after useSearchWorker's effect has scheduled the submitted query.
-  useEffect(() => {
-    if (flushSubmittedSearchRef.current) {
-      flushSubmittedSearchRef.current = false;
-      searchWorker.flushDebounce();
-    }
-  });
-  const revisionsAligned = shareSourceRevision(
-    sourceRevision,
-    { sourceRevision: resultRevision },
-    searchWorker,
+
+  let flushSubmittedSearch = false;
+  const scheduleSubmittedSearchFlush = () => {
+    flushSubmittedSearch = true;
+    onFlush(() => {
+      if (flushSubmittedSearch) {
+        flushSubmittedSearch = false;
+        searchWorker.flushDebounce();
+      }
+    });
+  };
+
+  const revisionsAligned = createMemo(() =>
+    shareSourceRevision(sourceRevision(), { sourceRevision: options.resultRevision }, searchWorker),
   );
-  const requestedCurrentMatchIndex = mode === "search" ? state.modeState.currentMatchIndex : 0;
+  const requestedCurrentMatchIndex = () => {
+    const modeState = state().modeState;
+    return modeState.mode === "search" ? modeState.currentMatchIndex : 0;
+  };
   const pipeline = useRecordPipeline({
-    sourceRevision,
-    result,
-    searchResult: revisionsAligned && mode === "search" ? searchWorker.result : null,
-    currentMatchIndex: requestedCurrentMatchIndex,
-    recordFilter: state.recordFilter,
-    recordAppend,
+    get sourceRevision() {
+      return sourceRevision();
+    },
+    get result() {
+      return options.result;
+    },
+    get searchResult() {
+      return revisionsAligned() && mode() === "search" ? searchWorker.result : null;
+    },
+    get currentMatchIndex() {
+      return requestedCurrentMatchIndex();
+    },
+    get recordFilter() {
+      return state().recordFilter;
+    },
+    get recordAppend() {
+      return options.recordAppend ?? null;
+    },
   });
 
-  const pathResult = revisionsAligned && mode === "path" ? searchWorker.result : null;
-  const pathMatchLineNumbers = pathResult?.matchLineNumbers ?? null;
-  const pathVisibility = useMemo(
-    () => createSearchResultVisibility(pathMatchLineNumbers, pipeline.visibleRecords),
-    [pathMatchLineNumbers, pipeline.visibleRecords],
+  const pathResult = createMemo(() =>
+    revisionsAligned() && mode() === "path" ? searchWorker.result : null,
   );
-  const requestedPathIndex = mode === "path" ? state.modeState.currentIndex : 0;
-  const pathProjection = useMemo(
-    () => projectSearchResult(pathResult, pathVisibility, requestedPathIndex),
-    [pathResult, pathVisibility, requestedPathIndex],
+  const pathMatchLineNumbers = createMemo(() => pathResult()?.matchLineNumbers ?? null);
+  const pathVisibility = createMemo(() =>
+    createSearchResultVisibility(pathMatchLineNumbers(), pipeline.visibleRecords),
   );
-  const pathErrorReason =
-    pathQuery && !pathSegments
-      ? ("invalid" as const)
-      : pathResult && pathResult.total === 0
-        ? ("not-found" as const)
-        : null;
-  const pathError = pathErrorReason ? translateError(pathErrorReason) : null;
-  const currentPathMatchIndex = pathProjection.currentMatchIndex;
-  const pathMatchCount = pathProjection.matchCount;
-  const activePathMatch = pathProjection.activeMatch;
-
-  const currentMatchIndex = pipeline.currentMatchIndex;
-  const activeSearchMatch = mode === "search" ? pipeline.activeSearchMatch : null;
-  const activeSearchRecordId = activeSearchMatch?.recordId ?? null;
-  const activeSearchPathText = activeSearchMatch?.pathText ?? null;
-
-  const activeMatch = mode === "path" ? activePathMatch : activeSearchMatch;
-  const activeMatchCount = mode === "path" ? pathMatchCount : pipeline.matchCount;
-  const requestedWindowIndexes =
-    mode === "path" ? pathProjection.requestedWindowIndexes : pipeline.requestedSearchWindowIndexes;
-  useEffect(() => {
-    if (!revisionsAligned || activeMatchCount === 0 || activeMatch) {
-      return;
+  const requestedPathIndex = () => {
+    const modeState = state().modeState;
+    return modeState.mode === "path" ? modeState.currentIndex : 0;
+  };
+  const pathProjection = createMemo(() =>
+    projectSearchResult(pathResult(), pathVisibility(), requestedPathIndex()),
+  );
+  const pathErrorReason = createMemo(() => {
+    if (pathQuery() && !pathSegments()) {
+      return "invalid" as const;
     }
-    searchWorker.requestWindow(requestedWindowIndexes);
-  }, [
-    activeMatch,
-    activeMatchCount,
-    requestedWindowIndexes,
-    revisionsAligned,
-    searchWorker.requestWindow,
-  ]);
+    const currentPathResult = pathResult();
+    if (currentPathResult && currentPathResult.total === 0) {
+      return "not-found" as const;
+    }
+    return null;
+  });
+  const pathError = () => {
+    const reason = pathErrorReason();
+    return reason ? options.translateError(reason) : null;
+  };
 
-  const clearNavigation = useMemo<QueryNavigationRequest | null>(() => {
-    if (navigationIntent.requestId === 0 || navigationIntent.mode !== "clear") {
+  const activeSearchMatch = () => (mode() === "search" ? pipeline.activeSearchMatch : null);
+  const activeSearchRecordId = createMemo(() => activeSearchMatch()?.recordId ?? null);
+  const activeSearchPathText = createMemo(() => activeSearchMatch()?.pathText ?? null);
+  const activeMatch = () =>
+    mode() === "path" ? pathProjection().activeMatch : activeSearchMatch();
+  const activeMatchCount = () =>
+    mode() === "path" ? pathProjection().matchCount : pipeline.matchCount;
+  const requestedWindowIndexes = () =>
+    mode() === "path"
+      ? pathProjection().requestedWindowIndexes
+      : pipeline.requestedSearchWindowIndexes;
+
+  createEffect(
+    () => ({
+      aligned: revisionsAligned(),
+      count: activeMatchCount(),
+      match: activeMatch(),
+      indexes: requestedWindowIndexes(),
+    }),
+    ({ aligned, count, match, indexes }) => {
+      if (!aligned || count === 0 || match) {
+        return;
+      }
+      searchWorker.requestWindow(indexes);
+    },
+  );
+
+  const clearNavigation = createMemo<QueryNavigationRequest | null>(() => {
+    const currentIntent = navigationIntent();
+    if (currentIntent.requestId === 0 || currentIntent.mode !== "clear") {
       return null;
     }
 
     return {
-      requestId: navigationIntent.requestId,
-      target: { sourceRevision, kind: "clear" },
+      requestId: currentIntent.requestId,
+      target: { sourceRevision: sourceRevision(), kind: "clear" },
     };
-  }, [navigationIntent.mode, navigationIntent.requestId, sourceRevision]);
-  const searchNavigation = useMemo<QueryNavigationRequest | null>(() => {
-    if (navigationIntent.requestId === 0 || navigationIntent.mode !== "search") {
+  });
+  const searchNavigation = createMemo<QueryNavigationRequest | null>(() => {
+    const currentIntent = navigationIntent();
+    if (currentIntent.requestId === 0 || currentIntent.mode !== "search") {
       return null;
     }
 
+    const recordId = activeSearchRecordId();
+    const pathText = activeSearchPathText();
     return {
-      requestId: navigationIntent.requestId,
+      requestId: currentIntent.requestId,
       target:
-        activeSearchRecordId && activeSearchPathText
+        recordId && pathText
           ? {
-              sourceRevision,
+              sourceRevision: sourceRevision(),
               kind: "search",
-              recordId: activeSearchRecordId,
-              pathText: activeSearchPathText,
+              recordId,
+              pathText,
             }
-          : { sourceRevision, kind: "clear" },
+          : { sourceRevision: sourceRevision(), kind: "clear" },
     };
-  }, [
-    activeSearchPathText,
-    activeSearchRecordId,
-    navigationIntent.mode,
-    navigationIntent.requestId,
-    sourceRevision,
-  ]);
-  const pathNavigation = useMemo<QueryNavigationRequest | null>(() => {
-    if (navigationIntent.requestId === 0 || navigationIntent.mode !== "path") {
+  });
+  const pathNavigation = createMemo<QueryNavigationRequest | null>(() => {
+    const currentIntent = navigationIntent();
+    if (currentIntent.requestId === 0 || currentIntent.mode !== "path") {
       return null;
     }
 
+    const match = pathProjection().activeMatch;
+    const segments = pathSegments();
     return {
-      requestId: navigationIntent.requestId,
+      requestId: currentIntent.requestId,
       target:
-        activePathMatch && pathSegments
+        match && segments
           ? {
-              sourceRevision,
+              sourceRevision: sourceRevision(),
               kind: "path",
               target: {
-                recordId: activePathMatch.recordId,
-                pathText: activePathMatch.pathText,
-                rawKey: pathSegments.at(-1)?.value ?? "$",
-                stringifiedPathChain: activePathMatch.stringifiedPathChain,
+                recordId: match.recordId,
+                pathText: match.pathText,
+                rawKey: segments.at(-1)?.value ?? "$",
+                stringifiedPathChain: match.stringifiedPathChain,
               },
             }
-          : { sourceRevision, kind: "clear" },
+          : { sourceRevision: sourceRevision(), kind: "clear" },
     };
-  }, [
-    activePathMatch,
-    navigationIntent.mode,
-    navigationIntent.requestId,
-    pathSegments,
-    sourceRevision,
-  ]);
-  const navigation =
-    navigationIntent.mode === "clear"
-      ? clearNavigation
-      : navigationIntent.mode === "search"
-        ? searchNavigation
-        : navigationIntent.mode === "path"
-          ? pathNavigation
-          : null;
+  });
+  const navigation = createMemo<QueryNavigationRequest | null>(() => {
+    const intentMode = navigationIntent().mode;
+    if (intentMode === "clear") {
+      return clearNavigation();
+    }
+    if (intentMode === "search") {
+      return searchNavigation();
+    }
+    if (intentMode === "path") {
+      return pathNavigation();
+    }
+    return null;
+  });
 
-  const transition = useCallback(
-    (action: QueryInteractionAction, navigationRequest: NavigationRequest) => {
-      updateModel((current) => {
+  const intent = createMemo(() => {
+    const revision = sourceRevision();
+    const initial = createInitialQueryInteractionModel();
+    const isActiveRevision = () => untrack(sourceRevision) === revision;
+
+    const transition = (action: QueryInteractionAction, navigationRequest: NavigationRequest) => {
+      if (!isActiveRevision()) {
+        return;
+      }
+      const currentMatchIndex = untrack(() => pipeline.currentMatchIndex);
+      updateModelForRevision(revision, initial, (current) => {
         const transitionState =
           navigationRequest === "from-state"
             ? reconcileCurrentMatch(current.state, currentMatchIndex)
@@ -313,69 +366,50 @@ export const useQueryInteraction = ({
           searchExpansionRevision: nextSearchExpansionRevision,
         };
       });
-    },
-    [currentMatchIndex, updateModel],
-  );
+    };
 
-  const navigate = useCallback(
-    (action: QueryInteractionAction) => transition(action, "from-state"),
-    [transition],
-  );
-
-  const changeToolbarQuery = useCallback(
-    (value: string) => navigate({ type: "toolbarQueryChange", value }),
-    [navigate],
-  );
-  const submitToolbarQuery = useCallback(
-    (value: string) => {
-      flushSubmittedSearchRef.current = true;
+    const navigate = (action: QueryInteractionAction) => transition(action, "from-state");
+    const changeToolbarQuery = (value: string) => {
+      flushSubmittedSearch = false;
+      navigate({ type: "toolbarQueryChange", value });
+    };
+    const submitToolbarQuery = (value: string) => {
+      if (!isActiveRevision()) {
+        return;
+      }
       navigate({ type: "submitToolbarQuery", value });
-    },
-    [navigate],
-  );
-  const clearToolbarQuery = useCallback(() => navigate({ type: "clearToolbarQuery" }), [navigate]);
-  const searchFromCommand = useCallback(
-    (value: string) => {
-      flushSubmittedSearchRef.current = true;
+      scheduleSubmittedSearchFlush();
+    };
+    const clearToolbarQuery = () => {
+      flushSubmittedSearch = false;
+      navigate({ type: "clearToolbarQuery" });
+    };
+    const searchFromCommand = (value: string) => {
+      if (!isActiveRevision()) {
+        return;
+      }
       navigate({ type: "commandSearch", value });
-    },
-    [navigate],
-  );
-  const setOption = useCallback(
-    (kind: SearchOptionKind, on: boolean) => navigate({ type: "setSearchOption", kind, on }),
-    [navigate],
-  );
-  const setFilter = useCallback(
-    (filter: QueryInteractionState["recordFilter"]) =>
-      transition({ type: "setRecordFilter", filter }, "clear"),
-    [transition],
-  );
-  const revealAllRecords = useCallback(
-    () => transition({ type: "setRecordFilter", filter: "all" }, "none"),
-    [transition],
-  );
-  const changeCommandInput = useCallback(
-    (value: string) => transition({ type: "setCommandInput", value }, null),
-    [transition],
-  );
-  const prepareCommandInput = useCallback(
-    () => transition({ type: "seedCommandInput" }, null),
-    [transition],
-  );
-  const previousResult = useCallback(() => {
-    return mode === "path"
-      ? navigate({ type: "prevPathMatch", matchCount: pathMatchCount })
-      : navigate({ type: "prevMatch", matchCount: pipeline.matchCount });
-  }, [mode, navigate, pathMatchCount, pipeline.matchCount]);
-  const nextResult = useCallback(() => {
-    return mode === "path"
-      ? navigate({ type: "nextPathMatch", matchCount: pathMatchCount })
-      : navigate({ type: "nextMatch", matchCount: pipeline.matchCount });
-  }, [mode, navigate, pathMatchCount, pipeline.matchCount]);
-  const reset = useCallback(() => navigate({ type: "resetAll" }), [navigate]);
+      scheduleSubmittedSearchFlush();
+    };
+    const setOption = (kind: SearchOptionKind, on: boolean) =>
+      navigate({ type: "setSearchOption", kind, on });
+    const setFilter = (filter: QueryInteractionState["recordFilter"]) =>
+      transition({ type: "setRecordFilter", filter }, "clear");
+    const revealAllRecords = () => transition({ type: "setRecordFilter", filter: "all" }, "none");
+    const changeCommandInput = (value: string) =>
+      transition({ type: "setCommandInput", value }, null);
+    const prepareCommandInput = () => transition({ type: "seedCommandInput" }, null);
+    const previousResult = () =>
+      mode() === "path"
+        ? navigate({ type: "prevPathMatch", matchCount: pathProjection().matchCount })
+        : navigate({ type: "prevMatch", matchCount: pipeline.matchCount });
+    const nextResult = () =>
+      mode() === "path"
+        ? navigate({ type: "nextPathMatch", matchCount: pathProjection().matchCount })
+        : navigate({ type: "nextMatch", matchCount: pipeline.matchCount });
+    const reset = () => navigate({ type: "resetAll" });
 
-  const intent = useMemo(
-    () => ({
+    return {
       changeToolbarQuery,
       submitToolbarQuery,
       clearToolbarQuery,
@@ -388,44 +422,103 @@ export const useQueryInteraction = ({
       previousResult,
       nextResult,
       reset,
-    }),
-    [
-      changeCommandInput,
-      changeToolbarQuery,
-      clearToolbarQuery,
-      nextResult,
-      prepareCommandInput,
-      previousResult,
-      reset,
-      searchFromCommand,
-      revealAllRecords,
-      setFilter,
-      setOption,
-      submitToolbarQuery,
-    ],
-  );
+    };
+  });
+
+  const snapshot = {
+    get toolbarQuery() {
+      return queryForModeState(state().modeState);
+    },
+    get searchQuery() {
+      return searchQuery();
+    },
+    get searchRegex() {
+      return state().searchSyntax === "regex";
+    },
+    get searchCaseSensitive() {
+      return state().searchCaseSensitive;
+    },
+    get searchJq() {
+      return state().searchSyntax === "jq";
+    },
+    get recordFilter() {
+      return state().recordFilter;
+    },
+    get commandInput() {
+      return state().commandInput;
+    },
+    get pathError() {
+      return pathError();
+    },
+    get pathErrorReason() {
+      return pathErrorReason();
+    },
+    get pathMatchCount() {
+      return pathProjection().matchCount;
+    },
+    get currentPathMatchIndex() {
+      return pathProjection().currentMatchIndex;
+    },
+    get mode() {
+      return mode();
+    },
+    get searchRegexInvalid() {
+      return searchRegexInvalid();
+    },
+    get searchStatus() {
+      return revisionsAligned() ? searchWorker.status : workerQuery() ? "pending" : "idle";
+    },
+    get searchErrorKind() {
+      return revisionsAligned() ? searchWorker.errorKind : null;
+    },
+    get sourceRevision() {
+      return pipeline.sourceRevision;
+    },
+    get activeSearchMatch() {
+      return pipeline.activeSearchMatch;
+    },
+    get currentMatchIndex() {
+      return pipeline.currentMatchIndex;
+    },
+    get recordInsights() {
+      return pipeline.recordInsights;
+    },
+    get recordsById() {
+      return pipeline.recordsById;
+    },
+    get visibleRecords() {
+      return pipeline.visibleRecords;
+    },
+    get visibleRecordAppend() {
+      return pipeline.visibleRecordAppend;
+    },
+    get visibleStats() {
+      return pipeline.visibleStats;
+    },
+    get fileOverview() {
+      return pipeline.fileOverview;
+    },
+    get visibleMatches() {
+      return pipeline.visibleMatches;
+    },
+    get matchCount() {
+      return pipeline.matchCount;
+    },
+    get requestedSearchWindowIndexes() {
+      return pipeline.requestedSearchWindowIndexes;
+    },
+  };
 
   return {
-    navigation,
-    searchExpansionRevision,
-    snapshot: {
-      toolbarQuery: queryForModeState(state.modeState),
-      searchQuery,
-      searchRegex: state.searchSyntax === "regex",
-      searchCaseSensitive: state.searchCaseSensitive,
-      searchJq: state.searchSyntax === "jq",
-      recordFilter: state.recordFilter,
-      commandInput: state.commandInput,
-      pathError,
-      pathErrorReason,
-      pathMatchCount,
-      currentPathMatchIndex,
-      mode,
-      searchRegexInvalid,
-      searchStatus: revisionsAligned ? searchWorker.status : workerQuery ? "pending" : "idle",
-      searchErrorKind: revisionsAligned ? searchWorker.errorKind : null,
-      ...pipeline,
+    get navigation() {
+      return navigation();
     },
-    intent,
+    get searchExpansionRevision() {
+      return searchExpansionRevision();
+    },
+    snapshot,
+    get intent() {
+      return intent();
+    },
   };
 };

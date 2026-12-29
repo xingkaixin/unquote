@@ -1,6 +1,6 @@
 import { parseInput } from "@unquote/core";
 import type { JsonlRecord } from "@unquote/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   railRowHeight,
@@ -43,7 +43,7 @@ const renderRail = (
   }> = {},
 ) => {
   const onSelect = vi.fn();
-  render(
+  render(() => (
     <I18nProvider>
       <RecordRail
         records={records}
@@ -53,8 +53,8 @@ const renderRail = (
         scrollIntent={overrides.scrollIntent ?? null}
         onSelect={onSelect}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   return { onSelect };
 };
 

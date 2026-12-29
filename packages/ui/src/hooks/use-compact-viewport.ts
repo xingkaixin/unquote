@@ -1,16 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { createSignal, onSettled, type Accessor } from "solid-js";
 
 const compactViewportQuery = "(max-width: 639px)";
 
-export const useCompactViewport = () => {
-  const mediaQuery = useMemo(() => window.matchMedia(compactViewportQuery), []);
-  const [isCompact, setIsCompact] = useState(mediaQuery.matches);
+export const useCompactViewport = (): Accessor<boolean> => {
+  const mediaQuery = window.matchMedia(compactViewportQuery);
+  const [isCompact, setIsCompact] = createSignal(mediaQuery.matches);
 
-  useEffect(() => {
+  onSettled(() => {
     const syncViewport = () => setIsCompact(mediaQuery.matches);
     mediaQuery.addEventListener("change", syncViewport);
     return () => mediaQuery.removeEventListener("change", syncViewport);
-  }, [mediaQuery]);
+  });
 
   return isCompact;
 };

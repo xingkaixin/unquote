@@ -1,5 +1,6 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AgentTrajectoryDetail,
@@ -68,7 +69,7 @@ const renderDetail = (
 ) => {
   const onOpenSelection = vi.fn();
   const onOpenUnattachedWarning = vi.fn();
-  render(
+  render(() => (
     <I18nProvider>
       <AgentTrajectoryDetail
         item={item}
@@ -77,8 +78,9 @@ const renderDetail = (
         onOpenSelection={onOpenSelection}
         onOpenUnattachedWarning={onOpenUnattachedWarning}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
+  flush();
   return { onOpenSelection, onOpenUnattachedWarning };
 };
 
@@ -180,7 +182,7 @@ describe("AgentTrajectoryDetail", () => {
       ["tool", "工具"],
     ];
 
-    render(
+    render(() => (
       <I18nProvider>
         {examples.map(([kind]) => {
           // SAFETY: These presentation fixtures supply the common item fields for each explicitly listed kind.
@@ -194,7 +196,6 @@ describe("AgentTrajectoryDetail", () => {
           } as AgentTrajectoryItem;
           return (
             <AgentTrajectoryDetail
-              key={kind}
               item={presentationItem(item, { summary: "" })}
               unattachedWarningGroups={[]}
               resolveRawJson={() => null}
@@ -203,8 +204,9 @@ describe("AgentTrajectoryDetail", () => {
             />
           );
         })}
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
+    flush();
     localStorage.removeItem("unquote-locale");
 
     for (const [, label] of examples) {
@@ -321,27 +323,32 @@ describe("AgentTrajectoryDetail", () => {
       lineNumber: 2,
       selection: recordSelection("record-second"),
     };
+    const [item, setItem] = createSignal<AgentTrajectoryPresentationItem | null>(
+      presentationItem(firstItem, { ordinal: 7 }),
+    );
     const onOpenSelection = vi.fn();
-    const renderView = (item: AgentTrajectoryPresentationItem | null) => (
+    render(() => (
       <I18nProvider>
         <AgentTrajectoryDetail
-          item={item}
+          item={item()}
           unattachedWarningGroups={[]}
           resolveRawJson={() => null}
           onOpenSelection={onOpenSelection}
           onOpenUnattachedWarning={vi.fn()}
         />
       </I18nProvider>
-    );
-    const view = render(renderView(presentationItem(firstItem, { ordinal: 7 })));
+    ));
+    flush();
     const detailRoot = () => document.querySelector("[data-trajectory-detail-item-token]");
 
     expect(detailRoot()).toHaveAttribute("data-trajectory-detail-item-token", "7");
 
-    view.rerender(renderView(presentationItem(secondItem, { ordinal: 8 })));
+    setItem(presentationItem(secondItem, { ordinal: 8 }));
+    flush();
     expect(detailRoot()).toHaveAttribute("data-trajectory-detail-item-token", "8");
 
-    view.rerender(renderView(null));
+    setItem(null);
+    flush();
     expect(detailRoot()).toHaveAttribute("data-trajectory-detail-item-token", "");
   });
 

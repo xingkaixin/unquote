@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deferredComponent } from "../src/components/deferred-component";
 import { DeferredLoadBoundary } from "../src/components/deferred-load-boundary";
@@ -9,7 +9,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const LoadedView = ({ label }: { label: string }) => <div>{label}</div>;
+const LoadedView = (props: { label: string }) => <div>{props.label}</div>;
 
 describe("deferredComponent", () => {
   it("renders a preloaded component in the first commit", async () => {
@@ -17,7 +17,7 @@ describe("deferredComponent", () => {
     const Deferred = deferredComponent(load);
 
     await Deferred.preload();
-    render(<Deferred label="Loaded view" />);
+    render(() => <Deferred label="Loaded view" />);
 
     expect(screen.getByText("Loaded view")).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(1);
@@ -29,13 +29,13 @@ describe("deferredComponent", () => {
       Promise.reject(new Error("chunk unavailable")),
     );
 
-    render(
+    render(() => (
       <I18nProvider>
         <DeferredLoadBoundary resetKey="view">
           <Deferred label="Loaded view" />
         </DeferredLoadBoundary>
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByText("Loaded view")).not.toBeInTheDocument();

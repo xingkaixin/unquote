@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnquoteApp } from "../src/app";
 import { Dialog } from "../src/components/dialog";
@@ -29,13 +29,13 @@ describe("Dialog primitive", () => {
   it("traps Tab focus, restores focus on close, and closes on backdrop/viewport click", async () => {
     const user = userEvent.setup();
     const Demo = () => {
-      const [open, setOpen] = useState(false);
+      const [open, setOpen] = createSignal(false);
       return (
         <>
           <button type="button" onClick={() => setOpen(true)}>
             Open
           </button>
-          <Dialog.Root open={open} onOpenChange={setOpen}>
+          <Dialog.Root open={open()} onOpenChange={setOpen}>
             <Dialog.Portal>
               <Dialog.Backdrop data-testid="backdrop" />
               <Dialog.Viewport data-testid="viewport">
@@ -51,7 +51,7 @@ describe("Dialog primitive", () => {
       );
     };
 
-    render(<Demo />);
+    render(() => <Demo />);
     const opener = screen.getByRole("button", { name: "Open" });
     await user.click(opener);
 
@@ -80,7 +80,7 @@ describe("Dialog primitive", () => {
 
   it("keeps background inert and retains focus when clicking outside a non-dismissible dialog", async () => {
     const user = userEvent.setup();
-    render(
+    render(() => (
       <>
         <div data-testid="background">
           <button type="button">Background action</button>
@@ -96,8 +96,9 @@ describe("Dialog primitive", () => {
             </Dialog.Viewport>
           </Dialog.Portal>
         </Dialog.Root>
-      </>,
-    );
+      </>
+    ));
+    flush();
 
     const inside = screen.getByRole("button", { name: "Inside action" });
     const backgroundWrapper = screen.getByTestId("background").parentElement!;
@@ -118,7 +119,7 @@ describe("DropdownMenu primitive", () => {
     const onFirst = vi.fn();
     const onRadio = vi.fn();
 
-    render(
+    render(() => (
       <div>
         <button type="button">Outside</button>
         <DropdownMenu>
@@ -135,8 +136,8 @@ describe("DropdownMenu primitive", () => {
           </DropdownMenuContent>
         </DropdownMenu>
         <button type="button">After</button>
-      </div>,
-    );
+      </div>
+    ));
 
     const trigger = screen.getByRole("button", { name: "Actions" });
     const before = screen.getByRole("button", { name: "Outside" });
@@ -158,6 +159,7 @@ describe("DropdownMenu primitive", () => {
     expect(screen.getByRole("menu")).toBeInTheDocument();
 
     fireEvent.pointerDown(before);
+    flush();
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 
     await user.click(trigger);
@@ -181,16 +183,18 @@ describe("DropdownMenu primitive", () => {
 describe("RangeSlider primitive", () => {
   it("supports keyboard stepping, bounds, pointer dragging, and disabled mode", () => {
     const onValueChange = vi.fn();
-    const { rerender } = render(
+    const [disabled, setDisabled] = createSignal(false);
+    render(() => (
       <RangeSlider
         value={[20, 80]}
         min={0}
         max={100}
         step={5}
+        disabled={disabled()}
         onValueChange={onValueChange}
         getAriaLabel={(index) => (index === 0 ? "Start" : "End")}
-      />,
-    );
+      />
+    ));
 
     const [startSlider, endSlider] = screen.getAllByRole("slider");
     fireEvent.keyDown(startSlider!, { key: "ArrowLeft" });
@@ -234,17 +238,8 @@ describe("RangeSlider primitive", () => {
     fireEvent.pointerCancel(control, { pointerId: 2 });
 
     onValueChange.mockClear();
-    rerender(
-      <RangeSlider
-        value={[20, 80]}
-        min={0}
-        max={100}
-        step={5}
-        disabled
-        onValueChange={onValueChange}
-        getAriaLabel={(index) => (index === 0 ? "Start" : "End")}
-      />,
-    );
+    setDisabled(true);
+    flush();
     fireEvent.keyDown(startSlider!, { key: "ArrowRight" });
     fireEvent.pointerDown(control, { button: 0, clientX: 50, pointerId: 3 });
     expect(onValueChange).not.toHaveBeenCalled();
@@ -256,7 +251,7 @@ describe("Tabs and Tooltip primitives", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
 
-    render(
+    render(() => (
       <TooltipProvider delay={0} closeDelay={0}>
         <Tabs value="one" onValueChange={onChange}>
           <TabsList>
@@ -268,11 +263,17 @@ describe("Tabs and Tooltip primitives", () => {
           </TabsList>
         </Tabs>
         <Tooltip>
-          <TooltipTrigger render={<button type="button">Info</button>} />
+          <TooltipTrigger
+            render={(triggerProps) => (
+              <button type="button" {...triggerProps}>
+                Info
+              </button>
+            )}
+          />
           <TooltipContent>Help text</TooltipContent>
         </Tooltip>
-      </TooltipProvider>,
-    );
+      </TooltipProvider>
+    ));
 
     const one = screen.getByRole("tab", { name: "One" });
     const three = screen.getByRole("tab", { name: "Three" });
@@ -286,6 +287,7 @@ describe("Tabs and Tooltip primitives", () => {
 
     const info = screen.getByRole("button", { name: "Info" });
     fireEvent.focus(info);
+    flush();
     expect(screen.getByRole("tooltip")).toHaveTextContent("Help text");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
@@ -294,10 +296,10 @@ describe("Tabs and Tooltip primitives", () => {
   it("moves the roving tab stop to the controlled active tab once focus leaves the tablist", async () => {
     const user = userEvent.setup();
     const Demo = () => {
-      const [value, setValue] = useState("agent");
+      const [value, setValue] = createSignal("agent");
       return (
         <>
-          <Tabs value={value} onValueChange={setValue}>
+          <Tabs value={value()} onValueChange={setValue}>
             <TabsList>
               <TabsTrigger value="agent">Agent</TabsTrigger>
               <TabsTrigger value="trajectory">Trajectory</TabsTrigger>
@@ -311,7 +313,7 @@ describe("Tabs and Tooltip primitives", () => {
       );
     };
 
-    render(<Demo />);
+    render(() => <Demo />);
     const agent = screen.getByRole("tab", { name: "Agent" });
     const trajectory = screen.getByRole("tab", { name: "Trajectory" });
     const json = screen.getByRole("tab", { name: "JSON" });
@@ -330,11 +332,11 @@ describe("Tabs and Tooltip primitives", () => {
 describe("empty-state toaster activation", () => {
   it("mounts Toaster and shows an error when an oversized JSON file is chosen from the empty page", async () => {
     const user = userEvent.setup();
-    render(
+    render(() => (
       <I18nProvider>
         <UnquoteApp />
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     await user.click(screen.getByRole("button", { name: "JSON" }));
     const file = new File(["{}"], "huge.json", { type: "application/json" });
@@ -357,15 +359,16 @@ describe("empty-state toaster activation", () => {
     const { UnquoteApp: FreshUnquoteApp } = await import("../src/app");
     const { I18nProvider: FreshI18nProvider } = await import("../src/i18n/context");
 
-    render(
+    render(() => (
       <FreshI18nProvider>
         <FreshUnquoteApp initialInput='{"hello":"world"}' />
-      </FreshI18nProvider>,
-    );
+      </FreshI18nProvider>
+    ));
 
     const initialInput = screen.getByRole<HTMLInputElement>("textbox", { name: "Search or jump" });
     initialInput.focus();
     fireEvent.change(initialInput, { target: { value: "hello" } });
+    flush();
     initialInput.setSelectionRange(2, 4, "backward");
 
     await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
@@ -381,15 +384,17 @@ describe("empty-state toaster activation", () => {
     const { UnquoteApp: SecondUnquoteApp } = await import("../src/app");
     const { I18nProvider: SecondI18nProvider } = await import("../src/i18n/context");
 
-    render(
+    render(() => (
       <SecondI18nProvider>
         <SecondUnquoteApp initialInput='{"first":1}' />
-      </SecondI18nProvider>,
-    );
+      </SecondI18nProvider>
+    ));
 
     const staleInput = screen.getByRole<HTMLInputElement>("textbox", { name: "Search or jump" });
     fireEvent.change(staleInput, { target: { value: "stale" } });
+    flush();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    flush();
 
     await waitFor(() =>
       expect(screen.getByRole("textbox", { name: "Source input" })).toBeInTheDocument(),

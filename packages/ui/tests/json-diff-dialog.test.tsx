@@ -1,6 +1,6 @@
-import { StrictMode } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { JsonDiffDialog } from "../src/components/json-diff-dialog";
 import { I18nProvider } from "../src/i18n/context";
@@ -10,18 +10,16 @@ afterEach(cleanup);
 
 it("compares pasted JSON and clears stale results when inputs change", async () => {
   const user = userEvent.setup();
-  render(
-    <StrictMode>
-      <I18nProvider>
-        <JsonDiffDialog
-          source={createTextSourceRevision(1, "", "auto")}
-          records={[]}
-          activeRecord={null}
-          onClose={vi.fn()}
-        />
-      </I18nProvider>
-    </StrictMode>,
-  );
+  render(() => (
+    <I18nProvider>
+      <JsonDiffDialog
+        source={createTextSourceRevision(1, "", "auto")}
+        records={[]}
+        activeRecord={null}
+        onClose={vi.fn()}
+      />
+    </I18nProvider>
+  ));
   await screen.findByRole("dialog");
   fireEvent.change(screen.getByRole("textbox", { name: "Before" }), {
     target: { value: '{"n":1}' },
@@ -29,12 +27,14 @@ it("compares pasted JSON and clears stale results when inputs change", async () 
   fireEvent.change(screen.getByRole("textbox", { name: "After" }), {
     target: { value: '{"n":2}' },
   });
+  flush();
   await user.click(screen.getByRole("button", { name: "Compare" }));
   expect(await screen.findByText("1 differences")).toBeInTheDocument();
   expect(screen.getByText("$.n")).toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "Before" }), {
     target: { value: '{"n":2}' },
   });
+  flush();
   expect(screen.queryByText("1 differences")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Compare" }));
   expect(
@@ -43,7 +43,7 @@ it("compares pasted JSON and clears stale results when inputs change", async () 
 });
 
 it("labels excerpts and displays the differing suffix of long values", async () => {
-  render(
+  render(() => (
     <I18nProvider>
       <JsonDiffDialog
         source={createTextSourceRevision(1, "", "auto")}
@@ -51,8 +51,8 @@ it("labels excerpts and displays the differing suffix of long values", async () 
         activeRecord={null}
         onClose={vi.fn()}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   await screen.findByRole("dialog");
   const prefix = "x".repeat(1200);
   fireEvent.change(screen.getByRole("textbox", { name: "Before" }), {
@@ -61,6 +61,7 @@ it("labels excerpts and displays the differing suffix of long values", async () 
   fireEvent.change(screen.getByRole("textbox", { name: "After" }), {
     target: { value: JSON.stringify({ value: prefix + "B" }) },
   });
+  flush();
   fireEvent.click(screen.getByRole("button", { name: "Compare" }));
   expect(await screen.findByText("1 differences")).toBeInTheDocument();
   expect(screen.getAllByText("Excerpt — some content omitted")).toHaveLength(2);

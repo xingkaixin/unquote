@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { toast } from "sonner";
+import { toast } from "solid-sonner";
 import { afterEach, vi } from "vitest";
 
 afterEach(() => {

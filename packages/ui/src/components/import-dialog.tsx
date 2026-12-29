@@ -1,48 +1,49 @@
-import { Dialog } from "./dialog";
-import type { ReactNode } from "react";
+import type { JSX } from "@solidjs/web";
+import { Show } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import { Button } from "./button";
+import { Dialog } from "./dialog";
 
 interface ImportDialogProps {
   open: boolean;
   dismissible: boolean;
   onClose: () => void;
-  children: ReactNode;
+  children: JSX.Element;
 }
 
-export const ImportDialog = ({ open, dismissible, onClose, children }: ImportDialogProps) => {
+export const ImportDialog = (props: ImportDialogProps) => {
   const { t } = useTranslation();
 
   return (
     <Dialog.Root
-      open={open}
+      open={props.open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose();
+        if (!nextOpen) props.onClose();
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="uq-dialog-backdrop fixed inset-0 z-50 bg-[var(--overlay)] backdrop-blur-[6px]" />
-        <Dialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-6">
-          <Dialog.Popup className="uq-dialog-popup flex max-h-full w-full max-w-[860px] flex-col overflow-hidden rounded-xl border border-border-medium bg-surface-100 shadow-[var(--shadow-panel)] outline-none">
-            <div className="flex items-center gap-3 border-b border-border px-5 py-4">
-              <Dialog.Title className="m-0 text-[15px] font-semibold text-text-primary">
+        <Dialog.Backdrop class="uq-dialog-backdrop fixed inset-0 z-50 bg-[var(--overlay)] backdrop-blur-[6px]" />
+        <Dialog.Viewport class="fixed inset-0 z-50 flex items-center justify-center p-6">
+          <Dialog.Popup class="uq-dialog-popup flex max-h-full w-full max-w-[860px] flex-col overflow-hidden rounded-xl border border-border-medium bg-surface-100 shadow-[var(--shadow-panel)] outline-none">
+            <div class="flex items-center gap-3 border-b border-border px-5 py-4">
+              <Dialog.Title class="m-0 text-[15px] font-semibold text-text-primary">
                 {t("import.title")}
               </Dialog.Title>
-              <Dialog.Description className="m-0 text-[12px] text-text-tertiary">
+              <Dialog.Description class="m-0 text-[12px] text-text-tertiary">
                 {t("import.subtitle")}
               </Dialog.Description>
-              <span className="flex-1" />
-              {dismissible ? (
+              <span class="flex-1" />
+              <Show when={props.dismissible}>
                 <Dialog.Close
-                  render={
-                    <Button variant="outline" size={null} className="h-7 gap-2 px-3">
+                  render={(closeProps) => (
+                    <Button {...closeProps} variant="outline" size={null} class="h-7 gap-2 px-3">
                       {t("import.back")}
                     </Button>
-                  }
+                  )}
                 />
-              ) : null}
+              </Show>
             </div>
-            <div className="min-h-0 overflow-y-auto px-5 py-4">{children}</div>
+            <div class="min-h-0 overflow-y-auto px-5 py-4">{props.children}</div>
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

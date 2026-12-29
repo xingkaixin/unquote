@@ -1,111 +1,103 @@
+import { Portal, type JSX } from "@solidjs/web";
 import {
-  cloneElement,
+  Show,
   createContext,
-  isValidElement,
-  useCallback,
+  createEffect,
+  createSignal,
+  omit,
+  untrack,
   useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ButtonHTMLAttributes,
-  type CSSProperties,
-  type HTMLAttributes,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactElement,
-  type ReactNode,
-  type Ref,
-  type RefObject,
-} from "react";
-import { createPortal } from "react-dom";
-import { FluidHover } from "./fluid-hover";
+} from "solid-js";
+import { callEventHandler, type DomEvent } from "../lib/solid-events";
 import { cn } from "../lib/utils";
+import { FluidHover } from "./fluid-hover";
 
 interface DropdownMenuContextValue {
-  open: boolean;
+  readonly open: boolean;
   setOpen: (next: boolean) => void;
   closeAndRestoreFocus: () => void;
-  triggerRef: RefObject<HTMLElement | null>;
-  popupRef: RefObject<HTMLDivElement | null>;
+  getTriggerEl: () => HTMLElement | null;
+  setTriggerEl: (el: HTMLElement | null) => void;
+  getPopupEl: () => HTMLDivElement | null;
+  setPopupEl: (el: HTMLDivElement | null) => void;
 }
 
 const DropdownMenuContext = createContext<DropdownMenuContextValue | null>(null);
 
 interface RadioGroupContextValue {
-  value: string;
+  readonly value: string;
   onValueChange: (value: string) => void;
 }
 
 const RadioGroupContext = createContext<RadioGroupContextValue | null>(null);
 
-const assignRef = <T,>(ref: Ref<T> | undefined, value: T | null) => {
-  if (typeof ref === "function") {
-    ref(value);
-  } else if (ref && "current" in ref) {
-    ref.current = value;
-  }
-};
-
 export interface DropdownMenuProps {
-  open?: boolean;
-  defaultOpen?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  children: ReactNode;
+  open?: boolean | undefined;
+  defaultOpen?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  children: JSX.Element;
 }
 
-export const DropdownMenu = ({
-  open: controlledOpen,
-  defaultOpen = false,
-  onOpenChange,
-  children,
-}: DropdownMenuProps) => {
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
-  const open = controlledOpen ?? uncontrolledOpen;
-  const triggerRef = useRef<HTMLElement | null>(null);
-  const popupRef = useRef<HTMLDivElement | null>(null);
-
-  const setOpen = useCallback(
-    (next: boolean) => {
-      if (controlledOpen === undefined) {
-        setUncontrolledOpen(next);
-      }
-      onOpenChange?.(next);
-    },
-    [controlledOpen, onOpenChange],
+export const DropdownMenu = (props: DropdownMenuProps) => {
+  const [uncontrolledOpen, setUncontrolledOpen] = createSignal(
+    untrack(() => props.defaultOpen ?? false),
   );
+  const open = () => (props.open !== undefined ? props.open : uncontrolledOpen());
+  let triggerEl: HTMLElement | null = null;
+  let popupEl: HTMLDivElement | null = null;
 
-  const closeAndRestoreFocus = useCallback(() => {
+  const setOpen = (next: boolean) => {
+    if (props.open === undefined) {
+      setUncontrolledOpen(next);
+    }
+    props.onOpenChange?.(next);
+  };
+
+  const closeAndRestoreFocus = () => {
     setOpen(false);
-    triggerRef.current?.focus();
-  }, [setOpen]);
+    triggerEl?.focus();
+  };
 
-  const value = useMemo<DropdownMenuContextValue>(
-    () => ({ open, setOpen, closeAndRestoreFocus, triggerRef, popupRef }),
-    [closeAndRestoreFocus, open, setOpen],
-  );
+  const value: DropdownMenuContextValue = {
+    get open() {
+      return open();
+    },
+    setOpen,
+    closeAndRestoreFocus,
+    getTriggerEl: () => triggerEl,
+    setTriggerEl: (el) => {
+      triggerEl = el;
+    },
+    getPopupEl: () => popupEl,
+    setPopupEl: (el) => {
+      popupEl = el;
+    },
+  };
 
-  return <DropdownMenuContext value={value}>{children}</DropdownMenuContext>;
+  return <DropdownMenuContext value={value}>{props.children}</DropdownMenuContext>;
 };
 
-type TriggerElementProps = HTMLAttributes<HTMLElement> & {
-  disabled?: boolean | undefined;
-  ref?: Ref<HTMLElement> | undefined;
-};
-
-export interface DropdownMenuTriggerProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  render?: ReactElement<TriggerElementProps>;
+export interface DropdownMenuTriggerRenderProps {
+  ref: (el: HTMLElement) => void;
+  "aria-haspopup": "menu";
+  "aria-expanded": "true" | "false";
+  onClick: (event: DomEvent<HTMLElement, MouseEvent>) => void;
+  onKeyDown: (event: DomEvent<HTMLElement, KeyboardEvent>) => void;
 }
 
-export const DropdownMenuTrigger = ({ render, children, ...props }: DropdownMenuTriggerProps) => {
+export interface DropdownMenuTriggerProps extends JSX.ButtonHTMLAttributes<HTMLButtonElement> {
+  render?: ((triggerProps: DropdownMenuTriggerRenderProps) => JSX.Element) | undefined;
+}
+
+export const DropdownMenuTrigger = (props: DropdownMenuTriggerProps) => {
+  const rest = omit(props, "render", "children", "onClick", "onKeyDown");
   const ctx = useContext(DropdownMenuContext);
 
   const toggle = () => {
     ctx?.setOpen(!ctx.open);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+  const handleKeyDown = (event: DomEvent<HTMLElement, KeyboardEvent>) => {
     if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
       if (!ctx?.open) {
         event.preventDefault();
@@ -114,195 +106,191 @@ export const DropdownMenuTrigger = ({ render, children, ...props }: DropdownMenu
     }
   };
 
-  if (render && isValidElement<TriggerElementProps>(render)) {
-    const existingProps = render.props;
-    return cloneElement(render, {
-      ...props,
-      ...existingProps,
-      "aria-haspopup": "menu",
-      "aria-expanded": ctx?.open ?? false,
-      ref: (node: HTMLElement | null) => {
-        if (ctx) {
-          ctx.triggerRef.current = node;
-        }
-        assignRef(existingProps.ref, node);
-      },
-      onClick: (event) => {
-        existingProps.onClick?.(event);
-        if (!event.defaultPrevented && !existingProps.disabled) {
-          toggle();
-        }
-      },
-      onKeyDown: (event) => {
-        existingProps.onKeyDown?.(event);
-        if (!event.defaultPrevented && !existingProps.disabled) {
-          handleKeyDown(event);
-        }
-      },
-    });
-  }
+  const renderProps: DropdownMenuTriggerRenderProps = {
+    ref: (node) => {
+      ctx?.setTriggerEl(node);
+    },
+    "aria-haspopup": "menu",
+    get "aria-expanded"() {
+      return ctx?.open ? "true" : "false";
+    },
+    onClick: (event) => {
+      const targetDisabled =
+        "disabled" in event.currentTarget && Boolean(event.currentTarget.disabled);
+      if (!event.defaultPrevented && !targetDisabled) {
+        toggle();
+      }
+    },
+    onKeyDown: (event) => {
+      const targetDisabled =
+        "disabled" in event.currentTarget && Boolean(event.currentTarget.disabled);
+      if (!event.defaultPrevented && !targetDisabled) {
+        handleKeyDown(event);
+      }
+    },
+  };
 
   return (
-    <button
-      type="button"
-      aria-haspopup="menu"
-      aria-expanded={ctx?.open ?? false}
-      ref={(node) => {
-        if (ctx) {
-          ctx.triggerRef.current = node;
-        }
-      }}
-      {...props}
-      onClick={(event) => {
-        props.onClick?.(event);
-        if (!event.defaultPrevented && !props.disabled) {
-          toggle();
-        }
-      }}
-      onKeyDown={(event) => {
-        props.onKeyDown?.(event);
-        if (!event.defaultPrevented && !props.disabled) {
-          handleKeyDown(event);
-        }
-      }}
+    <Show
+      when={props.render}
+      keyed
+      fallback={
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={ctx?.open ? "true" : "false"}
+          ref={(node) => {
+            ctx?.setTriggerEl(node);
+          }}
+          onClick={(event) => {
+            callEventHandler(props.onClick, event);
+            if (!event.defaultPrevented && !props.disabled) {
+              toggle();
+            }
+          }}
+          onKeyDown={(event) => {
+            callEventHandler(props.onKeyDown, event);
+            if (!event.defaultPrevented && !props.disabled) {
+              handleKeyDown(event);
+            }
+          }}
+          {...rest}
+        >
+          {props.children}
+        </button>
+      }
     >
-      {children}
-    </button>
+      {(renderFn) => renderFn(renderProps)}
+    </Show>
   );
 };
 
 export interface DropdownMenuRadioGroupProps<T extends string = string> {
   value: T;
   onValueChange: (value: T) => void;
-  children: ReactNode;
+  children: JSX.Element;
 }
 
-export const DropdownMenuRadioGroup = <T extends string = string>({
-  value,
-  onValueChange,
-  children,
-}: DropdownMenuRadioGroupProps<T>) => {
-  const ctx = useMemo<RadioGroupContextValue>(
-    () => ({
-      value,
-      // SAFETY: Radio items inside this group carry values from the caller's T union.
-      onValueChange: (next) => onValueChange(next as T),
-    }),
-    [onValueChange, value],
-  );
-  return <RadioGroupContext value={ctx}>{children}</RadioGroupContext>;
+export const DropdownMenuRadioGroup = <T extends string = string>(
+  props: DropdownMenuRadioGroupProps<T>,
+) => {
+  const ctx: RadioGroupContextValue = {
+    get value() {
+      return props.value;
+    },
+    // SAFETY: Radio items inside this group carry values from the caller's T union.
+    onValueChange: (next) => props.onValueChange(next as T),
+  };
+  return <RadioGroupContext value={ctx}>{props.children}</RadioGroupContext>;
 };
 
 const menuItemSelector =
   '[role="menuitem"]:not([aria-disabled="true"]):not([data-disabled]), [role="menuitemradio"]:not([aria-disabled="true"]):not([data-disabled])';
 
-export interface DropdownMenuContentProps extends HTMLAttributes<HTMLDivElement> {
-  align?: "start" | "center" | "end";
+export interface DropdownMenuContentProps extends JSX.HTMLAttributes<HTMLDivElement> {
+  align?: "start" | "center" | "end" | undefined;
 }
 
-export const DropdownMenuContent = ({
-  className,
-  align = "start",
-  children,
-  style,
-  onKeyDown,
-  ...props
-}: DropdownMenuContentProps) => {
+export const DropdownMenuContent = (props: DropdownMenuContentProps) => {
+  const rest = omit(props, "class", "align", "children", "style", "onKeyDown");
   const ctx = useContext(DropdownMenuContext);
-  const [starting, setStarting] = useState(true);
-  const [positionStyle, setPositionStyle] = useState<CSSProperties>({
-    top: 0,
-    left: 0,
+  const [starting, setStarting] = createSignal(true);
+  const [popupEl, setPopupEl] = createSignal<HTMLDivElement | null>(null);
+  const [positionStyle, setPositionStyle] = createSignal<JSX.CSSProperties>({
+    top: "0px",
+    left: "0px",
   });
 
-  useLayoutEffect(() => {
-    if (!ctx?.open) {
-      setStarting(true);
-      return;
-    }
-
-    const trigger = ctx.triggerRef.current;
-    const popup = ctx.popupRef.current;
-    if (!trigger || !popup) {
-      return;
-    }
-
-    const triggerRect = trigger.getBoundingClientRect();
-    const popupRect = popup.getBoundingClientRect();
-    const sideOffset = 8;
-    const viewportWidth = window.innerWidth || 1024;
-    const viewportHeight = window.innerHeight || 768;
-
-    let left = triggerRect.left;
-    if (align === "end") {
-      left = triggerRect.right - popupRect.width;
-    } else if (align === "center") {
-      left = triggerRect.left + (triggerRect.width - popupRect.width) / 2;
-    }
-    left = Math.max(8, Math.min(left, Math.max(8, viewportWidth - popupRect.width - 8)));
-
-    const belowTop = triggerRect.bottom + sideOffset;
-    const fitsBelow = belowTop + popupRect.height <= viewportHeight - 8;
-    const top = fitsBelow ? belowTop : Math.max(8, triggerRect.top - popupRect.height - sideOffset);
-
-    setPositionStyle({
-      top: Math.round(top),
-      left: Math.round(left),
-      // SAFETY: CSS custom property used by .uq-dropdown-popup transform-origin.
-      ["--transform-origin" as keyof CSSProperties]: fitsBelow
-        ? align === "end"
-          ? "top right"
-          : "top left"
-        : align === "end"
-          ? "bottom right"
-          : "bottom left",
-    });
-
-    const frame = requestAnimationFrame(() => setStarting(false));
-    if (!popup.contains(document.activeElement)) {
-      popup.querySelector<HTMLElement>(menuItemSelector)?.focus({ preventScroll: true });
-    }
-    return () => cancelAnimationFrame(frame);
-  }, [align, ctx?.open, ctx?.popupRef, ctx?.triggerRef]);
-
-  useEffect(() => {
-    if (!ctx?.open) {
-      return;
-    }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) {
+  createEffect(
+    () => ({ open: ctx?.open ?? false, popup: popupEl(), align: props.align ?? "start" }),
+    ({ open, popup, align }) => {
+      if (!open) {
+        setStarting(true);
         return;
       }
-      if (ctx.popupRef.current?.contains(target) || ctx.triggerRef.current?.contains(target)) {
+
+      const trigger = ctx?.getTriggerEl() ?? null;
+      if (!trigger || !popup) {
         return;
       }
-      ctx.setOpen(false);
-    };
 
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        ctx.closeAndRestoreFocus();
+      const triggerRect = trigger.getBoundingClientRect();
+      const popupRect = popup.getBoundingClientRect();
+      const sideOffset = 8;
+      const viewportWidth = window.innerWidth || 1024;
+      const viewportHeight = window.innerHeight || 768;
+
+      let left = triggerRect.left;
+      if (align === "end") {
+        left = triggerRect.right - popupRect.width;
+      } else if (align === "center") {
+        left = triggerRect.left + (triggerRect.width - popupRect.width) / 2;
       }
-    };
+      left = Math.max(8, Math.min(left, Math.max(8, viewportWidth - popupRect.width - 8)));
 
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown, true);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [ctx]);
+      const belowTop = triggerRect.bottom + sideOffset;
+      const fitsBelow = belowTop + popupRect.height <= viewportHeight - 8;
+      const top = fitsBelow
+        ? belowTop
+        : Math.max(8, triggerRect.top - popupRect.height - sideOffset);
 
-  if (!ctx?.open || typeof document === "undefined") {
-    return null;
-  }
+      setPositionStyle({
+        top: `${Math.round(top)}px`,
+        left: `${Math.round(left)}px`,
+        "--transform-origin": fitsBelow
+          ? align === "end"
+            ? "top right"
+            : "top left"
+          : align === "end"
+            ? "bottom right"
+            : "bottom left",
+      });
 
-  const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    onKeyDown?.(event);
-    if (event.defaultPrevented) {
+      const frame = requestAnimationFrame(() => setStarting(false));
+      if (!popup.contains(document.activeElement)) {
+        popup.querySelector<HTMLElement>(menuItemSelector)?.focus({ preventScroll: true });
+      }
+      return () => cancelAnimationFrame(frame);
+    },
+  );
+
+  createEffect(
+    () => ctx?.open ?? false,
+    (open) => {
+      if (!open || !ctx) {
+        return;
+      }
+
+      const handlePointerDown = (event: PointerEvent) => {
+        const target = event.target;
+        if (!(target instanceof Node)) {
+          return;
+        }
+        if (ctx.getPopupEl()?.contains(target) || ctx.getTriggerEl()?.contains(target)) {
+          return;
+        }
+        ctx.setOpen(false);
+      };
+
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          ctx.closeAndRestoreFocus();
+        }
+      };
+
+      document.addEventListener("pointerdown", handlePointerDown, true);
+      document.addEventListener("keydown", handleKeyDown);
+      return () => {
+        document.removeEventListener("pointerdown", handlePointerDown, true);
+        document.removeEventListener("keydown", handleKeyDown);
+      };
+    },
+  );
+
+  const handleMenuKeyDown = (event: DomEvent<HTMLDivElement, KeyboardEvent>) => {
+    callEventHandler(props.onKeyDown, event);
+    if (event.defaultPrevented || !ctx) {
       return;
     }
 
@@ -313,7 +301,7 @@ export const DropdownMenuContent = ({
       return;
     }
 
-    const popup = ctx.popupRef.current;
+    const popup = ctx.getPopupEl();
     if (!popup) {
       return;
     }
@@ -340,100 +328,103 @@ export const DropdownMenuContent = ({
     }
   };
 
-  return createPortal(
-    <div
-      ref={ctx.popupRef}
-      role="menu"
-      data-starting-style={starting ? "" : undefined}
-      onKeyDown={handleMenuKeyDown}
-      style={{ position: "fixed", zIndex: 50, ...positionStyle, ...style }}
-      className={cn(
-        "uq-dropdown-popup min-w-40 rounded-xl border border-border-medium bg-surface-100 p-1 shadow-[var(--shadow-panel)] outline-none",
-        className,
-      )}
-      {...props}
-    >
-      <FluidHover>{children}</FluidHover>
-    </div>,
-    document.body,
+  return (
+    <Show when={ctx?.open && typeof document !== "undefined"}>
+      <Portal mount={document.body}>
+        <div
+          ref={(el) => {
+            setPopupEl(el);
+            ctx?.setPopupEl(el);
+          }}
+          role="menu"
+          data-starting-style={starting() ? "" : undefined}
+          onKeyDown={handleMenuKeyDown}
+          style={{
+            position: "fixed",
+            "z-index": 50,
+            ...positionStyle(),
+            ...(typeof props.style === "object" ? props.style : undefined),
+          }}
+          class={cn(
+            "uq-dropdown-popup min-w-40 rounded-xl border border-border-medium bg-surface-100 p-1 shadow-[var(--shadow-panel)] outline-none",
+            typeof props.class === "string" ? props.class : undefined,
+          )}
+          {...rest}
+        >
+          <FluidHover>{props.children}</FluidHover>
+        </div>
+      </Portal>
+    </Show>
   );
 };
 
 const itemClassName =
   "flex cursor-pointer select-none items-center rounded-none px-3 py-2 font-mono uq-text-11 uppercase tracking-[0.08em] outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent data-highlighted:bg-surface-200 data-highlighted:text-text-primary";
 
-export interface DropdownMenuItemProps extends HTMLAttributes<HTMLDivElement> {
-  disabled?: boolean;
+export interface DropdownMenuItemProps extends JSX.HTMLAttributes<HTMLDivElement> {
+  disabled?: boolean | undefined;
 }
 
-export const DropdownMenuItem = ({
-  className,
-  disabled = false,
-  onClick,
-  onKeyDown,
-  ...props
-}: DropdownMenuItemProps) => {
+export const DropdownMenuItem = (props: DropdownMenuItemProps) => {
+  const rest = omit(props, "class", "disabled", "onClick", "onKeyDown");
   const ctx = useContext(DropdownMenuContext);
 
-  const activate = (event: MouseEvent<HTMLDivElement>) => {
-    if (disabled) {
+  const activate = (event: DomEvent<HTMLDivElement, MouseEvent>) => {
+    if (props.disabled) {
       return;
     }
-    onClick?.(event);
+    callEventHandler(props.onClick, event);
     ctx?.closeAndRestoreFocus();
   };
 
   return (
     <div
       role="menuitem"
-      tabIndex={disabled ? undefined : -1}
-      aria-disabled={disabled || undefined}
-      data-disabled={disabled ? "" : undefined}
+      tabindex={props.disabled ? undefined : -1}
+      aria-disabled={props.disabled ? "true" : undefined}
+      data-disabled={props.disabled ? "" : undefined}
       data-fluid-hover-item=""
-      className={cn(
+      class={cn(
         itemClassName,
-        disabled ? "cursor-default text-text-tertiary" : "text-text-secondary",
-        className,
+        props.disabled ? "cursor-default text-text-tertiary" : "text-text-secondary",
+        typeof props.class === "string" ? props.class : undefined,
       )}
       onClick={activate}
       onKeyDown={(event) => {
-        onKeyDown?.(event);
-        if (!event.defaultPrevented && !disabled && (event.key === "Enter" || event.key === " ")) {
+        callEventHandler(props.onKeyDown, event);
+        if (
+          !event.defaultPrevented &&
+          !props.disabled &&
+          (event.key === "Enter" || event.key === " ")
+        ) {
           event.preventDefault();
           event.currentTarget.click();
         }
       }}
-      {...props}
+      {...rest}
     />
   );
 };
 
-export interface DropdownMenuRadioItemProps extends HTMLAttributes<HTMLDivElement> {
+export interface DropdownMenuRadioItemProps extends JSX.HTMLAttributes<HTMLDivElement> {
   value: string;
-  closeOnClick?: boolean;
-  disabled?: boolean;
+  closeOnClick?: boolean | undefined;
+  disabled?: boolean | undefined;
 }
 
-export const DropdownMenuRadioItem = ({
-  className,
-  value,
-  closeOnClick = true,
-  disabled = false,
-  onClick,
-  onKeyDown,
-  ...props
-}: DropdownMenuRadioItemProps) => {
+export const DropdownMenuRadioItem = (props: DropdownMenuRadioItemProps) => {
+  const rest = omit(props, "class", "value", "closeOnClick", "disabled", "onClick", "onKeyDown");
   const menu = useContext(DropdownMenuContext);
   const radioGroup = useContext(RadioGroupContext);
-  const checked = radioGroup?.value === value;
+  const checked = () => radioGroup?.value === props.value;
 
-  const activate = (event: MouseEvent<HTMLDivElement>) => {
-    if (disabled) {
+  const activate = (event: DomEvent<HTMLDivElement, MouseEvent>) => {
+    if (props.disabled) {
       return;
     }
-    onClick?.(event);
-    radioGroup?.onValueChange(value);
-    if (closeOnClick) {
+    callEventHandler(props.onClick, event);
+    radioGroup?.onValueChange(props.value);
+    if (props.closeOnClick ?? true) {
       menu?.closeAndRestoreFocus();
     }
   };
@@ -441,25 +432,29 @@ export const DropdownMenuRadioItem = ({
   return (
     <div
       role="menuitemradio"
-      tabIndex={disabled ? undefined : -1}
-      aria-checked={checked}
-      aria-disabled={disabled || undefined}
-      data-disabled={disabled ? "" : undefined}
+      tabindex={props.disabled ? undefined : -1}
+      aria-checked={checked() ? "true" : "false"}
+      aria-disabled={props.disabled ? "true" : undefined}
+      data-disabled={props.disabled ? "" : undefined}
       data-fluid-hover-item=""
-      className={cn(
+      class={cn(
         itemClassName,
-        disabled ? "cursor-default text-text-tertiary" : "text-text-secondary",
-        className,
+        props.disabled ? "cursor-default text-text-tertiary" : "text-text-secondary",
+        typeof props.class === "string" ? props.class : undefined,
       )}
       onClick={activate}
       onKeyDown={(event) => {
-        onKeyDown?.(event);
-        if (!event.defaultPrevented && !disabled && (event.key === "Enter" || event.key === " ")) {
+        callEventHandler(props.onKeyDown, event);
+        if (
+          !event.defaultPrevented &&
+          !props.disabled &&
+          (event.key === "Enter" || event.key === " ")
+        ) {
           event.preventDefault();
           event.currentTarget.click();
         }
       }}
-      {...props}
+      {...rest}
     />
   );
 };

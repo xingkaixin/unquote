@@ -1,49 +1,29 @@
 // @vitest-environment jsdom
-import { toast } from "sonner";
-import React, { act } from "react";
-import type { ReactNode } from "react";
-import type { Root } from "react-dom/client";
+import type { JSX } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { claimSelectionHandoffMessageType } from "../src/selection-handoff";
 import type { OptionsRuntimeMessenger } from "../src/options-initial-input";
+import { claimSelectionHandoffMessageType } from "../src/selection-handoff";
 
 const mocks = vi.hoisted(() => {
-  const roots: Root[] = [];
+  const disposers: Array<() => void> = [];
   return {
-    roots,
+    disposers,
     initializeThemePreference: vi.fn(),
     getMessage: vi.fn(() => "Import failed. Please paste or open a file."),
     sendMessage: vi.fn<OptionsRuntimeMessenger["sendMessage"]>(),
   };
 });
 
-// oxlint-disable-next-line anti-slop/no-module-mocking -- Track real roots created by the entrypoint so each test can unmount them.
-vi.mock("react-dom/client", async (importOriginal) => {
-  const original = await importOriginal<typeof import("react-dom/client")>();
+// oxlint-disable-next-line anti-slop/no-module-mocking -- Track real render disposers created by the entrypoint so each test can unmount them.
+vi.mock("@solidjs/web", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@solidjs/web")>();
   return {
     ...original,
-    default: {
-      ...original,
-      createRoot: (container: Element) => {
-        const root = original.createRoot(container);
-        mocks.roots.push(root);
-        return root;
-      },
+    render: (code: () => JSX.Element, element: Element) => {
+      const dispose = original.render(code, element);
+      mocks.disposers.push(dispose);
+      return dispose;
     },
-  };
-});
-
-// oxlint-disable-next-line anti-slop/no-module-mocking -- The entrypoint test observes initial-input delivery; shared UI behavior has its own component tests.
-vi.mock("@unquote/ui", async () => {
-  const { Toaster } = await import("sonner");
-  return {
-    I18nProvider: ({ children }: { children: ReactNode }) => children,
-    UnquoteApp: ({ initialInput }: { initialInput: string }) => (
-      <>
-        <textarea aria-label="Input" defaultValue={initialInput} />
-        <Toaster closeButton />
-      </>
-    ),
   };
 });
 
@@ -69,28 +49,35 @@ const warningCount = () => document.querySelectorAll("[data-sonner-toast]").leng
 const input = () => document.querySelector("textarea")?.value;
 
 const openPage = async () => {
-  // Module mocks survive resetModules; a real reload starts with an empty toast store.
-  await act(async () => {
-    toast.dismiss();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
   vi.resetModules();
-  await act(async () => {
-    await import("../entrypoints/options/main");
+  // oxlint-disable-next-line anti-slop/no-module-mocking -- Rebind the lightweight UI stub after resetModules so Toaster shares the same solid-sonner module instance as the reloaded entrypoint.
+  vi.doMock("@unquote/ui", async () => {
+    const { createComponent } = await import("@solidjs/web");
+    const { Toaster } = await import("solid-sonner");
+    return {
+      I18nProvider: (props: { children: JSX.Element }) => props.children,
+      UnquoteApp: (props: { initialInput: string }) => {
+        const textarea = document.createElement("textarea");
+        textarea.setAttribute("aria-label", "Input");
+        textarea.value = props.initialInput;
+        return [textarea, createComponent(Toaster, { closeButton: true })];
+      },
+    };
   });
+  await import("../entrypoints/options/main");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const { flush } = await import("solid-js");
+  flush();
 };
 
 const reloadPage = async () => {
-  await act(async () => {
-    mocks.roots.pop()?.unmount();
-  });
+  mocks.disposers.pop()?.();
   await openPage();
 };
 
 describe("extension options entrypoint", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     window.matchMedia = vi.fn().mockReturnValue({
       matches: false,
       addEventListener: vi.fn(),
@@ -100,11 +87,8 @@ describe("extension options entrypoint", () => {
     window.history.replaceState({ retained: true }, "", "/options.html");
   });
 
-  afterEach(async () => {
-    await act(async () => {
-      for (const root of mocks.roots.splice(0)) root.unmount();
-    });
-    vi.unstubAllGlobals();
+  afterEach(() => {
+    for (const dispose of mocks.disposers.splice(0)) dispose();
   });
 
   it("imports the selection and clears only the handoff parameter before reload", async () => {
@@ -133,9 +117,9 @@ describe("extension options entrypoint", () => {
       window.history.replaceState(null, "", search);
       mocks.sendMessage.mockResolvedValue("");
       await openPage();
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const { flush } = await import("solid-js");
+      flush();
       expect(input()).toBe("");
       expect(document.body.textContent).toContain(warningText);
       expect(warningCount()).toBe(1);

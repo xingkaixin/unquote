@@ -1,6 +1,6 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { flush, type ComponentProps } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImportDialog } from "../src/components/import-dialog";
 import { I18nProvider } from "../src/i18n/context";
@@ -8,19 +8,16 @@ import { I18nProvider } from "../src/i18n/context";
 afterEach(cleanup);
 
 const renderDialog = (overrides: Partial<ComponentProps<typeof ImportDialog>> = {}) => {
-  const props: ComponentProps<typeof ImportDialog> = {
-    open: true,
-    dismissible: true,
-    onClose: vi.fn(),
-    children: <p>import panel</p>,
-    ...overrides,
-  };
-  render(
+  const onClose = overrides.onClose ?? vi.fn();
+  render(() => (
     <I18nProvider>
-      <ImportDialog {...props} />
-    </I18nProvider>,
-  );
-  return { props };
+      <ImportDialog open dismissible {...overrides} onClose={onClose}>
+        {overrides.children ?? <p>import panel</p>}
+      </ImportDialog>
+    </I18nProvider>
+  ));
+  flush();
+  return { onClose };
 };
 
 describe("ImportDialog", () => {
@@ -41,11 +38,11 @@ describe("ImportDialog", () => {
 
   it("offers Back only when there is a workspace to go back to", async () => {
     const user = userEvent.setup();
-    const { props } = renderDialog();
+    const { onClose } = renderDialog();
     await screen.findByRole("dialog");
 
     await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
 
     cleanup();
     renderDialog({ dismissible: false });
@@ -55,10 +52,10 @@ describe("ImportDialog", () => {
 
   it("closes on Escape even without a Back button", async () => {
     const user = userEvent.setup();
-    const { props } = renderDialog({ dismissible: false });
+    const { onClose } = renderDialog({ dismissible: false });
     await screen.findByRole("dialog");
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(props.onClose).toHaveBeenCalledOnce());
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 });

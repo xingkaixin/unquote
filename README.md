@@ -37,7 +37,7 @@
 
 ## 技术栈
 
-- TypeScript + React 19 + Tailwind CSS 4
+- TypeScript + Solid 2 + Tailwind CSS 4
 - pnpm monorepo + Turborepo
 - Vite / WXT (Chrome & Edge Extension)
 

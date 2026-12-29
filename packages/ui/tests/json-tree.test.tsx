@@ -1,5 +1,6 @@
 import { parseInput } from "@unquote/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JsonTree } from "../src/components/json-tree";
 import { I18nProvider } from "../src/i18n/context";
@@ -11,11 +12,13 @@ const renderTree = (
   const record = parseInput('{"payload":"{\\"answer\\":42}","status":"ok"}').records[0]!;
   const onSelectNode = vi.fn();
   const onTogglePath = vi.fn();
-  const tree = (paths: ReadonlySet<string>) => (
+  const [paths, setPaths] = createSignal(expandedStringifiedPaths);
+
+  render(() => (
     <I18nProvider>
       <JsonTree
         record={record}
-        expandedStringifiedPaths={paths}
+        expandedStringifiedPaths={paths()}
         searchMatches={[]}
         activeMatchPath={null}
         scrollIntent={null}
@@ -30,15 +33,16 @@ const renderTree = (
         }}
       />
     </I18nProvider>
-  );
-
-  const { rerender } = render(tree(expandedStringifiedPaths));
+  ));
 
   return {
     onSelectNode,
     onTogglePath,
     record,
-    setExpandedPaths: (paths: ReadonlySet<string>) => rerender(tree(paths)),
+    setExpandedPaths: (nextPaths: ReadonlySet<string>) => {
+      setPaths(nextPaths);
+      flush();
+    },
   };
 };
 
@@ -67,9 +71,11 @@ describe("JsonTree", () => {
     const tree = screen.getByRole("tree");
     tree.focus();
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", items[1]!.id);
 
     fireEvent.keyDown(tree, { key: "Enter" });
+    flush();
     expect(onSelectNode).toHaveBeenCalledWith(
       record,
       expect.objectContaining({ pathText: "$.payload" }),
@@ -95,6 +101,7 @@ describe("JsonTree", () => {
 
     tree.focus();
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
 
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     expect(scrollIntoView.mock.instances[0]).toHaveAttribute("id", items[1]!.id);
@@ -105,7 +112,9 @@ describe("JsonTree", () => {
     const tree = screen.getByRole("tree");
 
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
     fireEvent.keyDown(tree, { key: "ArrowRight" });
+    flush();
 
     expect(onTogglePath).toHaveBeenNthCalledWith(1, record.id, "$.payload");
   });
@@ -116,11 +125,15 @@ describe("JsonTree", () => {
     const items = screen.getAllByRole("treeitem");
 
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
     fireEvent.keyDown(tree, { key: "ArrowLeft" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", items[1]!.id);
 
     fireEvent.keyDown(tree, { key: "ArrowLeft" });
+    flush();
     expect(onTogglePath).toHaveBeenCalledWith(record.id, "$.payload");
   });
 
@@ -130,12 +143,16 @@ describe("JsonTree", () => {
     const items = screen.getAllByRole("treeitem");
 
     fireEvent.keyDown(tree, { key: "End" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", items.at(-1)!.id);
     fireEvent.keyDown(tree, { key: "Home" });
+    flush();
     fireEvent.keyDown(tree, { key: "ArrowUp" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", items[0]!.id);
 
     fireEvent.keyDown(tree, { key: " " });
+    flush();
     expect(onSelectNode).toHaveBeenCalledWith(record, expect.objectContaining({ pathText: "$" }));
   });
 
@@ -144,12 +161,14 @@ describe("JsonTree", () => {
     const tree = screen.getByRole("tree");
 
     fireEvent.keyDown(tree, { key: "End" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.status`);
 
     // Expanding inserts rows between the active row and the start of the list,
     // so a stale row-position lookup would land on the wrong row here.
     setExpandedPaths(new Set(["$.payload"]));
     fireEvent.keyDown(tree, { key: "ArrowUp" });
+    flush();
 
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.payload.answer`);
   });
@@ -159,13 +178,16 @@ describe("JsonTree", () => {
     const tree = screen.getByRole("tree");
 
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.payload.answer`);
 
     setExpandedPaths(new Set());
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$`);
 
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.payload`);
   });
 
@@ -215,15 +237,17 @@ describe("JsonTree", () => {
     const tree = screen.getByRole("tree");
 
     fireEvent.keyDown(tree, { key: "ArrowRight" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.payload`);
 
     fireEvent.keyDown(tree, { key: "ArrowRight" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.payload.answer`);
   });
 
   it("syncs keyboard focus to a jumped path so ArrowDown continues from the jumped row", () => {
     const record = parseInput('{"first":1,"second":2,"third":3}').records[0]!;
-    render(
+    render(() => (
       <I18nProvider>
         <JsonTree
           record={record}
@@ -241,13 +265,14 @@ describe("JsonTree", () => {
             requestFullRecord: vi.fn(),
           }}
         />
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     const tree = screen.getByRole("tree");
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.second`);
 
     fireEvent.keyDown(tree, { key: "ArrowDown" });
+    flush();
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.third`);
   });
 });

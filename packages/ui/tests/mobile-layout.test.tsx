@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { parseJsonlRecordLine } from "@unquote/core";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnquoteApp } from "../src/app";
 import { AppHeader, type AppHeaderProps } from "../src/components/app-header";
@@ -52,13 +53,13 @@ const baseHeaderProps = (overrides: Partial<AppHeaderProps> = {}): AppHeaderProp
 
 describe("compact AppHeader", () => {
   it("hides disabled search and export controls in empty state", () => {
-    render(
+    render(() => (
       <I18nProvider>
         <TooltipProvider>
           <AppHeader {...baseHeaderProps({ enabled: false })} />
         </TooltipProvider>
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     expect(screen.getByText("UNQUOTE")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Search or jump" })).not.toBeInTheDocument();
@@ -72,7 +73,7 @@ describe("compact AppHeader", () => {
     const user = userEvent.setup();
     const onClear = vi.fn();
     const onOpenCommandPalette = vi.fn();
-    render(
+    render(() => (
       <I18nProvider>
         <TooltipProvider>
           <AppHeader
@@ -85,8 +86,8 @@ describe("compact AppHeader", () => {
             })}
           />
         </TooltipProvider>
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
 
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Search or jump" })).not.toBeInTheDocument();
@@ -125,49 +126,54 @@ describe("compact AppHeader", () => {
         onClearQuery,
       },
     });
-    const { rerender } = render(
+    const [enabled, setEnabled] = createSignal(true);
+    const [search, setSearch] = createSignal(props.search);
+    render(() => (
       <I18nProvider>
         <TooltipProvider>
-          <AppHeader {...props} />
+          <AppHeader {...props} enabled={enabled()} search={search()} />
         </TooltipProvider>
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
+    flush();
 
     const searchToggle = screen.getByRole("button", { name: "Toggle search" });
     expect(searchToggle).toHaveAttribute("aria-expanded", "true");
     await user.click(searchToggle);
     expect(onClearQuery).toHaveBeenCalledOnce();
 
-    rerender(
-      <I18nProvider>
-        <TooltipProvider>
-          <AppHeader {...props} enabled={false} search={{ ...props.search, query: "" }} />
-        </TooltipProvider>
-      </I18nProvider>,
-    );
+    setEnabled(false);
+    setSearch({ ...props.search, query: "" });
+    flush();
     expect(screen.queryByRole("textbox", { name: "Search or jump" })).not.toBeInTheDocument();
   });
 
   it("announces reading progress inside the sticky compact header from a pre-mounted live region", () => {
     const props = baseHeaderProps({ enabled: false });
-    const { container, rerender } = render(
+    const [sourceStatus, setSourceStatus] = createSignal<string | undefined>(undefined);
+    const [sourceBusy, setSourceBusy] = createSignal(false);
+    const [sourceProgress, setSourceProgress] = createSignal<number | null | undefined>(undefined);
+    const { container } = render(() => (
       <I18nProvider>
         <TooltipProvider>
-          <AppHeader {...props} />
+          <AppHeader
+            {...props}
+            sourceStatus={sourceStatus()}
+            sourceBusy={sourceBusy()}
+            sourceProgress={sourceProgress()}
+          />
         </TooltipProvider>
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
+    flush();
     const liveRegion = container.querySelector<HTMLElement>("[aria-live='polite']");
     expect(liveRegion).not.toBeNull();
     expect(liveRegion).toHaveClass("sr-only");
 
-    rerender(
-      <I18nProvider>
-        <TooltipProvider>
-          <AppHeader {...props} sourceStatus="Reading log.jsonl" sourceBusy sourceProgress={0.5} />
-        </TooltipProvider>
-      </I18nProvider>,
-    );
+    setSourceStatus("Reading log.jsonl");
+    setSourceBusy(true);
+    setSourceProgress(0.5);
+    flush();
     expect(liveRegion).not.toHaveClass("sr-only");
     expect(liveRegion).toHaveTextContent("Reading log.jsonl");
   });
@@ -175,14 +181,15 @@ describe("compact AppHeader", () => {
 
 describe("MobileBottomTabs scroll folding", () => {
   const setupScrollable = (onChange = vi.fn()) => {
-    const utils = render(
+    const utils = render(() => (
       <I18nProvider>
         <main id="main-content">
-          <div data-testid="scroller" className="overflow-y-auto" />
+          <div data-testid="scroller" class="overflow-y-auto" />
         </main>
         <MobileBottomTabs value="agent" jsonLabel="JSONL" onChange={onChange} />
-      </I18nProvider>,
-    );
+      </I18nProvider>
+    ));
+    flush();
     const scroller = screen.getByTestId("scroller");
     let scrollTop = 0;
     const scrollTo = vi.fn(({ top }: { top: number }) => {
@@ -203,6 +210,7 @@ describe("MobileBottomTabs scroll folding", () => {
     const scrollByTo = (nextTop: number) => {
       scrollTop = nextTop;
       fireEvent.scroll(scroller);
+      flush();
     };
     return { ...utils, scroller, scrollTo, scrollByTo, onChange };
   };
@@ -303,15 +311,18 @@ describe("MobileBottomTabs scroll folding", () => {
 
       // Focus inside prevents folding; blur re-enables folding.
       fireEvent.focus(agentTab);
+      flush();
       scrollByTo(900);
       expect(tablist).not.toHaveAttribute("data-folded");
       fireEvent.blur(agentTab);
+      flush();
 
       // Queues unfold during the 320ms hold lock and commits once lock expires.
       scrollByTo(950);
       expect(tablist).toHaveAttribute("data-folded", "");
       // Bottom overscroll bounce (1000 -> 1020 -> 1000) must not unfold.
       vi.advanceTimersByTime(350);
+      flush();
       scrollByTo(1000);
       scrollByTo(1020);
       scrollByTo(1000);
@@ -320,13 +331,13 @@ describe("MobileBottomTabs scroll folding", () => {
       scrollByTo(950);
       expect(tablist).not.toHaveAttribute("data-folded");
       vi.advanceTimersByTime(350);
+      flush();
       scrollByTo(980);
       expect(tablist).toHaveAttribute("data-folded", "");
       scrollByTo(920);
       expect(tablist).toHaveAttribute("data-folded", "");
-      act(() => {
-        vi.advanceTimersByTime(350);
-      });
+      vi.advanceTimersByTime(350);
+      flush();
       expect(tablist).not.toHaveAttribute("data-folded");
     } finally {
       vi.useRealTimers();
@@ -336,7 +347,7 @@ describe("MobileBottomTabs scroll folding", () => {
 
 describe("compact WorkspaceColumns", () => {
   it("collapses both side panes into top disclosures when bottomBarInset is set", () => {
-    const { container } = render(
+    const { container } = render(() => (
       <WorkspaceColumns
         isDesktop={false}
         isCompact
@@ -347,8 +358,8 @@ describe("compact WorkspaceColumns", () => {
         left={<p>timeline-body</p>}
         center={<p>conversation-body</p>}
         right={<p>overview-body</p>}
-      />,
-    );
+      />
+    ));
 
     const summaries = Array.from(container.querySelectorAll("details > summary")).map(
       (node) => node.textContent,
@@ -425,10 +436,13 @@ describe("virtualized JsonTree bottomBarInset clamping", () => {
     };
 
     try {
-      const renderTree = (activeRecord: typeof record) => (
+      const [activeRecord, setActiveRecord] = createSignal(errorRecord);
+      // Start on an error record (no scroller mounted), then switch to a valid record
+      // while bottomBarInset stays true so remount rebinding is exercised directly.
+      render(() => (
         <I18nProvider>
           <JsonTree
-            record={activeRecord}
+            record={activeRecord()}
             expandedStringifiedPaths={new Set()}
             searchMatches={[]}
             activeMatchPath={null}
@@ -438,16 +452,17 @@ describe("virtualized JsonTree bottomBarInset clamping", () => {
             actions={actions}
           />
         </I18nProvider>
-      );
-      // Start on an error record (no scroller mounted), then switch to a valid record
-      // while bottomBarInset stays true so remount rebinding is exercised directly.
-      const { rerender } = render(renderTree(errorRecord));
-      rerender(renderTree(record));
+      ));
+      flush();
+      setActiveRecord(record);
+      flush();
       const scroller = document.querySelector<HTMLElement>("[data-tree-scroller]")!;
 
       fireEvent.keyDown(scroller, { key: "Home" });
+      flush();
       expect(scrollTop).toBe(0);
       fireEvent.keyDown(scroller, { key: "ArrowDown" });
+      flush();
       expect(scrollTop).toBe(24);
     } finally {
       styleSpy.mockRestore();
@@ -480,11 +495,11 @@ describe("compact UnquoteApp integration", () => {
     });
 
     try {
-      render(
+      render(() => (
         <I18nProvider>
           <UnquoteApp initialInput={sourceSamples.codexRolloutJsonl.source} />
-        </I18nProvider>,
-      );
+        </I18nProvider>
+      ));
 
       const tablist = await screen.findByRole("tablist", { name: "Views" });
       const tabpanel = await screen.findByRole("tabpanel", { name: "Agent" });

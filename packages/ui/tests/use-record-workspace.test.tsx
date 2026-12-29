@@ -1,16 +1,14 @@
 import type { ParseResult } from "@unquote/core";
 import { parseInput } from "@unquote/core";
-import { act, renderHook, waitFor } from "@testing-library/react";
-import type { PropsWithChildren } from "react";
-import { describe, expect, it } from "vitest";
+import { cleanup, renderHook, waitFor } from "@solidjs/testing-library";
+import { createMemo, createSignal, flush, type Accessor } from "solid-js";
+import { afterEach, describe, expect, it } from "vitest";
 import { useRecordWorkspace } from "../src/hooks/use-record-workspace";
 import { useQueryInteraction } from "../src/hooks/use-query-interaction";
 import { I18nProvider } from "../src/i18n/context";
 import { createTextSourceRevision } from "../src/lib/published-source";
 import { copyBytesLimit } from "../src/lib/record-export";
 import type { RecordAppend } from "../src/lib/record-sequence";
-
-const wrapper = ({ children }: PropsWithChildren) => <I18nProvider>{children}</I18nProvider>;
 
 const resultPrefix = (result: ParseResult, count: number): ParseResult => {
   const records = result.records.slice(0, count);
@@ -30,101 +28,123 @@ interface WorkspaceInput {
   recordAppend: RecordAppend | null;
 }
 
-const useTestWorkspace = ({ sourceRevision, sourceText, ...input }: WorkspaceInput) => {
-  const source = createTextSourceRevision(sourceRevision, sourceText, "jsonl");
+const useTestWorkspace = (input: Accessor<WorkspaceInput>) => {
+  const source = createMemo(() =>
+    createTextSourceRevision(input().sourceRevision, input().sourceText, "jsonl"),
+  );
   const query = useQueryInteraction({
-    ...input,
-    source,
+    get source() {
+      return source();
+    },
+    get resultRevision() {
+      return input().resultRevision;
+    },
+    get result() {
+      return input().result;
+    },
+    get recordAppend() {
+      return input().recordAppend;
+    },
     translateError: (reason) => reason,
   });
+  const workspace = useRecordWorkspace({
+    get source() {
+      return source();
+    },
+    get result() {
+      return input().result;
+    },
+    agentSession: null,
+    query,
+  });
   return {
-    ...useRecordWorkspace({ source, result: input.result, agentSession: null, query }),
+    model: workspace.model,
+    toolbar: workspace.toolbar,
+    agent: workspace.agent,
+    setSampleExpansions: workspace.setSampleExpansions,
     testQuery: query,
   };
 };
 
+const renderWorkspace = (initialInput: WorkspaceInput) => {
+  const [input, setInput] = createSignal(initialInput);
+  const rendered = renderHook(() => useTestWorkspace(input), { wrapper: I18nProvider });
+  const rerender = (nextInput: WorkspaceInput) => {
+    setInput(nextInput);
+    flush();
+  };
+  return { ...rendered, rerender };
+};
+
 describe("useRecordWorkspace", () => {
+  afterEach(() => cleanup());
+
   it("does not block a small visible payload because the source text is large", () => {
     const result = parseInput('{"value":1}', { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText: "x".repeat(copyBytesLimit + 1),
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText: "x".repeat(copyBytesLimit + 1),
+      result,
+      recordAppend: null,
+    });
 
-    expect(workspace.current.toolbar.copyBlocked).toBe(false);
-    expect(workspace.current.toolbar).not.toHaveProperty("copyText");
-    expect(workspace.current.toolbar).not.toHaveProperty("onCopyRecord");
+    expect(workspace.toolbar.copyBlocked).toBe(false);
+    expect(workspace.toolbar).not.toHaveProperty("copyText");
+    expect(workspace.toolbar).not.toHaveProperty("onCopyRecord");
   });
 
   it("opens an existing endpoint Record without replacing trajectory detail", () => {
     const sourceText = '{"value":1}\n{"value":2}';
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
     const selection = {
       kind: "trajectory",
       id: "tool-call:evidence-0",
       recordId: result.records[0]!.id,
     } as const;
 
-    let opened = false;
-    act(() => {
-      opened = workspace.current.agent.openEndpoint(selection, result.records[1]!.id);
-    });
+    const opened = workspace.agent.openEndpoint(selection, result.records[1]!.id);
+    flush();
 
     expect(opened).toBe(true);
-    expect(workspace.current.model.active.id).toBe(result.records[1]!.id);
-    expect(workspace.current.agent.detailSelection).toBe(selection);
-    expect(workspace.current.model.scrollIntent).toEqual({
+    expect(workspace.model.active.id).toBe(result.records[1]!.id);
+    expect(workspace.agent.detailSelection).toBe(selection);
+    expect(workspace.model.scrollIntent).toEqual({
       kind: "record",
       recordId: result.records[1]!.id,
     });
-    expect(workspace.current.testQuery.snapshot.recordFilter).toBe("all");
+    expect(workspace.testQuery.snapshot.recordFilter).toBe("all");
   });
 
   it("reveals and selects a Record through the Agent capability", () => {
     const sourceText = '{"value":1}\n{"value":2}';
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
-
-    act(() => workspace.current.testQuery.intent.setFilter("errors"));
-    expect(workspace.current.model.active.record).toBeNull();
-
-    let opened = false;
-    act(() => {
-      opened = workspace.current.agent.openRecord(result.records[1]!.id);
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
     });
 
+    workspace.testQuery.intent.setFilter("errors");
+    flush();
+    expect(workspace.model.active.record).toBeNull();
+
+    const opened = workspace.agent.openRecord(result.records[1]!.id);
+    flush();
+
     expect(opened).toBe(true);
-    expect(workspace.current.testQuery.snapshot.recordFilter).toBe("all");
-    expect(workspace.current.model.active.id).toBe(result.records[1]!.id);
-    expect(workspace.current.agent.detailSelection).toEqual({
+    expect(workspace.testQuery.snapshot.recordFilter).toBe("all");
+    expect(workspace.model.active.id).toBe(result.records[1]!.id);
+    expect(workspace.agent.detailSelection).toEqual({
       kind: "record",
       recordId: result.records[1]!.id,
     });
@@ -133,29 +153,27 @@ describe("useRecordWorkspace", () => {
   it("does not change an existing filter while opening a visible endpoint Record", () => {
     const sourceText = "invalid-one\ninvalid-two";
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
     const selection = {
       kind: "trajectory",
       id: "tool-call:evidence-0",
       recordId: result.records[0]!.id,
     } as const;
 
-    act(() => workspace.current.testQuery.intent.setFilter("errors"));
-    act(() => workspace.current.agent.openEndpoint(selection, result.records[1]!.id));
+    workspace.testQuery.intent.setFilter("errors");
+    flush();
+    workspace.agent.openEndpoint(selection, result.records[1]!.id);
+    flush();
 
-    expect(workspace.current.testQuery.snapshot.recordFilter).toBe("errors");
-    expect(workspace.current.model.active.id).toBe(result.records[1]!.id);
-    expect(workspace.current.agent.detailSelection).toBe(selection);
+    expect(workspace.testQuery.snapshot.recordFilter).toBe("errors");
+    expect(workspace.model.active.id).toBe(result.records[1]!.id);
+    expect(workspace.agent.detailSelection).toBe(selection);
   });
 
   it("reuses filtered Record IDs across selection changes", () => {
@@ -172,21 +190,19 @@ describe("useRecordWorkspace", () => {
         return trackedRecordId;
       },
     });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
 
-    act(() => workspace.current.testQuery.intent.setFilter("errors"));
+    workspace.testQuery.intent.setFilter("errors");
+    flush();
     idReads = 0;
-    act(() => workspace.current.model.intent.selectRecord(result.records[1]!));
+    workspace.model.intent.selectRecord(result.records[1]!);
+    flush();
 
     expect(idReads).toBe(0);
   });
@@ -194,84 +210,73 @@ describe("useRecordWorkspace", () => {
   it("does not update selection when an endpoint Record is absent", () => {
     const sourceText = '{"value":1}\n{"value":2}';
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
     const selection = {
       kind: "trajectory",
       id: "tool-call:evidence-0",
       recordId: result.records[0]!.id,
     } as const;
-    const activeRecordId = workspace.current.model.active.id;
-    const detailSelection = workspace.current.agent.detailSelection;
-    const scrollIntent = workspace.current.model.scrollIntent;
+    const activeRecordId = workspace.model.active.id;
+    const detailSelection = workspace.agent.detailSelection;
+    const scrollIntent = workspace.model.scrollIntent;
 
-    let opened = true;
-    act(() => {
-      opened = workspace.current.agent.openEndpoint(selection, "missing-record");
-    });
+    const opened = workspace.agent.openEndpoint(selection, "missing-record");
+    flush();
 
     expect(opened).toBe(false);
-    expect(workspace.current.model.active.id).toBe(activeRecordId);
-    expect(workspace.current.agent.detailSelection).toBe(detailSelection);
-    expect(workspace.current.model.scrollIntent).toBe(scrollIntent);
+    expect(workspace.model.active.id).toBe(activeRecordId);
+    expect(workspace.agent.detailSelection).toBe(detailSelection);
+    expect(workspace.model.scrollIntent).toBe(scrollIntent);
   });
 
   it("projects the first visible Record before descendants commit", () => {
     const sourceText = '{"value":1}\n{"value":2}';
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
 
-    expect(workspace.current.model.active.id).toBe(result.records[0]!.id);
-    expect(workspace.current.model.active.record).toBe(result.records[0]);
+    expect(workspace.model.active.id).toBe(result.records[0]!.id);
+    expect(workspace.model.active.record).toBe(result.records[0]);
   });
 
   it("projects hidden selection away without destroying it", () => {
     const sourceText = '{"value":1}\n{"value":2}';
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
 
-    act(() => workspace.current.model.intent.selectRecord(result.records[1]!));
-    expect(workspace.current.agent.detailSelection).toEqual({
+    workspace.model.intent.selectRecord(result.records[1]!);
+    flush();
+    expect(workspace.agent.detailSelection).toEqual({
       kind: "record",
       recordId: result.records[1]!.id,
     });
 
-    act(() => workspace.current.testQuery.intent.setFilter("errors"));
-    expect(workspace.current.model.active.record).toBeNull();
-    expect(workspace.current.agent.detailSelection).toBeNull();
+    workspace.testQuery.intent.setFilter("errors");
+    flush();
+    expect(workspace.model.active.record).toBeNull();
+    expect(workspace.agent.detailSelection).toBeNull();
 
-    act(() => workspace.current.testQuery.intent.setFilter("all"));
-    expect(workspace.current.model.active.record).toBe(result.records[1]);
-    expect(workspace.current.agent.detailSelection).toEqual({
+    workspace.testQuery.intent.setFilter("all");
+    flush();
+    expect(workspace.model.active.record).toBe(result.records[1]);
+    expect(workspace.agent.detailSelection).toEqual({
       kind: "record",
       recordId: result.records[1]!.id,
     });
@@ -280,17 +285,13 @@ describe("useRecordWorkspace", () => {
   it("preserves trajectory detail when a Record filter hides its primary Record", () => {
     const sourceText = 'invalid\n{"value":2}';
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
     const endpointRecord = result.records[0]!;
     const selection = {
       kind: "trajectory",
@@ -298,38 +299,34 @@ describe("useRecordWorkspace", () => {
       recordId: result.records[1]!.id,
     } as const;
 
-    act(() => workspace.current.agent.openEndpoint(selection, endpointRecord.id));
-    act(() => workspace.current.testQuery.intent.setFilter("errors"));
+    workspace.agent.openEndpoint(selection, endpointRecord.id);
+    flush();
+    workspace.testQuery.intent.setFilter("errors");
+    flush();
 
-    expect(workspace.current.testQuery.snapshot.recordFilter).toBe("errors");
-    expect(workspace.current.model.active.id).toBe(endpointRecord.id);
-    expect(workspace.current.model.active.record).toBe(endpointRecord);
-    expect(workspace.current.agent.detailSelection).toBe(selection);
-    expect(workspace.current.model.scrollIntent).toBeNull();
+    expect(workspace.testQuery.snapshot.recordFilter).toBe("errors");
+    expect(workspace.model.active.id).toBe(endpointRecord.id);
+    expect(workspace.model.active.record).toBe(endpointRecord);
+    expect(workspace.agent.detailSelection).toBe(selection);
+    expect(workspace.model.scrollIntent).toBeNull();
   });
 
   it("preserves selection references across an authenticated stream append", () => {
     const sourceText = '{"value":1}\n{"value":2}\n{"value":3}';
     const fullResult = parseInput(sourceText, { forcedFormat: "jsonl" });
     const initialResult = resultPrefix(fullResult, 2);
-    const initialProps: WorkspaceInput = {
+    const { result: workspace, rerender } = renderWorkspace({
       sourceRevision: 0,
       resultRevision: 0,
       sourceText,
       result: initialResult,
       recordAppend: null,
-    };
-    const { result: workspace, rerender } = renderHook(
-      (input: WorkspaceInput) => useTestWorkspace(input),
-      {
-        initialProps,
-        wrapper,
-      },
-    );
+    });
 
-    act(() => workspace.current.model.intent.selectRecord(initialResult.records[1]!));
-    const detailSelection = workspace.current.agent.detailSelection;
-    const scrollIntent = workspace.current.model.scrollIntent;
+    workspace.model.intent.selectRecord(initialResult.records[1]!);
+    flush();
+    const detailSelection = workspace.agent.detailSelection;
+    const scrollIntent = workspace.model.scrollIntent;
 
     rerender({
       sourceRevision: 0,
@@ -339,34 +336,31 @@ describe("useRecordWorkspace", () => {
       recordAppend: { previousRecords: initialResult.records },
     });
 
-    expect(workspace.current.model.active.id).toBe(initialResult.records[1]!.id);
-    expect(workspace.current.agent.detailSelection).toBe(detailSelection);
-    expect(workspace.current.model.scrollIntent).toBe(scrollIntent);
+    expect(workspace.model.active.id).toBe(initialResult.records[1]!.id);
+    expect(workspace.agent.detailSelection).toBe(detailSelection);
+    expect(workspace.model.scrollIntent).toBe(scrollIntent);
   });
 
   it("preserves a trajectory selection while its endpoint Record survives an append", () => {
     const sourceText = '{"value":1}\n{"value":2}\n{"value":3}';
     const fullResult = parseInput(sourceText, { forcedFormat: "jsonl" });
     const initialResult = resultPrefix(fullResult, 2);
-    const initialProps: WorkspaceInput = {
+    const { result: workspace, rerender } = renderWorkspace({
       sourceRevision: 0,
       resultRevision: 0,
       sourceText,
       result: initialResult,
       recordAppend: null,
-    };
-    const { result: workspace, rerender } = renderHook(
-      (input: WorkspaceInput) => useTestWorkspace(input),
-      { initialProps, wrapper },
-    );
+    });
     const selection = {
       kind: "trajectory",
       id: "tool-call:evidence-0",
       recordId: initialResult.records[0]!.id,
     } as const;
 
-    act(() => workspace.current.agent.openEndpoint(selection, initialResult.records[1]!.id));
-    const scrollIntent = workspace.current.model.scrollIntent;
+    workspace.agent.openEndpoint(selection, initialResult.records[1]!.id);
+    flush();
+    const scrollIntent = workspace.model.scrollIntent;
 
     rerender({
       sourceRevision: 0,
@@ -376,71 +370,62 @@ describe("useRecordWorkspace", () => {
       recordAppend: { previousRecords: initialResult.records },
     });
 
-    expect(workspace.current.model.active.id).toBe(initialResult.records[1]!.id);
-    expect(workspace.current.agent.detailSelection).toBe(selection);
-    expect(workspace.current.model.scrollIntent).toBe(scrollIntent);
+    expect(workspace.model.active.id).toBe(initialResult.records[1]!.id);
+    expect(workspace.agent.detailSelection).toBe(selection);
+    expect(workspace.model.scrollIntent).toBe(scrollIntent);
   });
 
   it("closes a search-expanded path without retaining it after the search clears", async () => {
     const sourceText = JSON.stringify({ payload: JSON.stringify({ target: true }) });
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
 
-    act(() => workspace.current.testQuery.intent.changeToolbarQuery("target"));
+    workspace.testQuery.intent.changeToolbarQuery("target");
+    flush();
     await waitFor(() =>
-      expect(workspace.current.model.active.expandedStringifiedPaths).toEqual(
-        new Set(["$.payload"]),
-      ),
+      expect(workspace.model.active.expandedStringifiedPaths).toEqual(new Set(["$.payload"])),
     );
 
-    act(() =>
-      workspace.current.model.intent.recordView.togglePath(result.records[0]!.id, "$.payload"),
-    );
-    expect(workspace.current.model.active.expandedStringifiedPaths.size).toBe(0);
+    workspace.model.intent.recordView.togglePath(result.records[0]!.id, "$.payload");
+    flush();
+    expect(workspace.model.active.expandedStringifiedPaths.size).toBe(0);
 
-    act(() => workspace.current.testQuery.intent.clearToolbarQuery());
-    await waitFor(() => expect(workspace.current.testQuery.snapshot.searchStatus).toBe("idle"));
-    expect(workspace.current.model.active.expandedStringifiedPaths.size).toBe(0);
+    workspace.testQuery.intent.clearToolbarQuery();
+    flush();
+    await waitFor(() => expect(workspace.testQuery.snapshot.searchStatus).toBe("idle"));
+    expect(workspace.model.active.expandedStringifiedPaths.size).toBe(0);
   });
 
   it("keeps a manually reopened search path expanded after the search clears", async () => {
     const sourceText = JSON.stringify({ payload: JSON.stringify({ target: true }) });
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
 
-    act(() => workspace.current.testQuery.intent.changeToolbarQuery("target"));
-    await waitFor(() => expect(workspace.current.model.active.expandedNestedCount).toBe(1));
+    workspace.testQuery.intent.changeToolbarQuery("target");
+    flush();
+    await waitFor(() => expect(workspace.model.active.expandedNestedCount).toBe(1));
 
-    act(() =>
-      workspace.current.model.intent.recordView.togglePath(result.records[0]!.id, "$.payload"),
-    );
-    act(() =>
-      workspace.current.model.intent.recordView.togglePath(result.records[0]!.id, "$.payload"),
-    );
-    act(() => workspace.current.testQuery.intent.clearToolbarQuery());
+    workspace.model.intent.recordView.togglePath(result.records[0]!.id, "$.payload");
+    flush();
+    workspace.model.intent.recordView.togglePath(result.records[0]!.id, "$.payload");
+    flush();
+    workspace.testQuery.intent.clearToolbarQuery();
+    flush();
 
-    await waitFor(() => expect(workspace.current.testQuery.snapshot.searchStatus).toBe("idle"));
-    expect(workspace.current.model.active.expandedStringifiedPaths).toEqual(new Set(["$.payload"]));
+    await waitFor(() => expect(workspace.testQuery.snapshot.searchStatus).toBe("idle"));
+    expect(workspace.model.active.expandedStringifiedPaths).toEqual(new Set(["$.payload"]));
   });
 
   it("closes only the selected search path and reopens it for navigation or a new query", async () => {
@@ -449,63 +434,60 @@ describe("useRecordWorkspace", () => {
       second: JSON.stringify({ target: "beta" }),
     });
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace } = renderHook(
-      () =>
-        useTestWorkspace({
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        }),
-      { wrapper },
-    );
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
     const recordId = result.records[0]!.id;
 
-    act(() => workspace.current.testQuery.intent.changeToolbarQuery("target"));
+    workspace.testQuery.intent.changeToolbarQuery("target");
+    flush();
     await waitFor(() =>
-      expect(workspace.current.model.active.expandedStringifiedPaths).toEqual(
+      expect(workspace.model.active.expandedStringifiedPaths).toEqual(
         new Set(["$.first", "$.second"]),
       ),
     );
 
-    act(() => workspace.current.model.intent.recordView.togglePath(recordId, "$.first"));
-    expect(workspace.current.model.active.expandedStringifiedPaths).toEqual(new Set(["$.second"]));
+    workspace.model.intent.recordView.togglePath(recordId, "$.first");
+    flush();
+    expect(workspace.model.active.expandedStringifiedPaths).toEqual(new Set(["$.second"]));
 
-    act(() => workspace.current.testQuery.intent.nextResult());
-    expect(workspace.current.model.active.expandedStringifiedPaths).toEqual(
+    workspace.testQuery.intent.nextResult();
+    flush();
+    expect(workspace.model.active.expandedStringifiedPaths).toEqual(
       new Set(["$.first", "$.second"]),
     );
 
-    act(() => workspace.current.model.intent.recordView.togglePath(recordId, "$.first"));
-    act(() => workspace.current.testQuery.intent.changeToolbarQuery("alpha"));
+    workspace.model.intent.recordView.togglePath(recordId, "$.first");
+    flush();
+    workspace.testQuery.intent.changeToolbarQuery("alpha");
+    flush();
     await waitFor(() =>
-      expect(workspace.current.model.active.expandedStringifiedPaths).toEqual(new Set(["$.first"])),
+      expect(workspace.model.active.expandedStringifiedPaths).toEqual(new Set(["$.first"])),
     );
   });
 
   it("keeps Collapse All authoritative until the search window changes", async () => {
     const sourceText = JSON.stringify({ payload: JSON.stringify({ target: true }) });
     const result = parseInput(sourceText, { forcedFormat: "jsonl" });
-    const { result: workspace, rerender } = renderHook(
-      (input: WorkspaceInput) => useTestWorkspace(input),
-      {
-        initialProps: {
-          sourceRevision: 0,
-          resultRevision: 0,
-          sourceText,
-          result,
-          recordAppend: null,
-        },
-        wrapper,
-      },
-    );
+    const { result: workspace, rerender } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
 
-    act(() => workspace.current.testQuery.intent.changeToolbarQuery("target"));
-    await waitFor(() => expect(workspace.current.model.active.expandedNestedCount).toBe(1));
+    workspace.testQuery.intent.changeToolbarQuery("target");
+    flush();
+    await waitFor(() => expect(workspace.model.active.expandedNestedCount).toBe(1));
 
-    act(() => workspace.current.model.intent.collapseAll());
-    expect(workspace.current.model.active.expandedNestedCount).toBe(0);
+    workspace.model.intent.collapseAll();
+    flush();
+    expect(workspace.model.active.expandedNestedCount).toBe(0);
 
     rerender({
       sourceRevision: 0,
@@ -514,12 +496,14 @@ describe("useRecordWorkspace", () => {
       result,
       recordAppend: null,
     });
-    expect(workspace.current.model.active.expandedNestedCount).toBe(0);
+    expect(workspace.model.active.expandedNestedCount).toBe(0);
 
-    act(() => workspace.current.testQuery.intent.changeToolbarQuery("missing"));
-    await waitFor(() => expect(workspace.current.testQuery.snapshot.searchStatus).toBe("complete"));
+    workspace.testQuery.intent.changeToolbarQuery("missing");
+    flush();
+    await waitFor(() => expect(workspace.testQuery.snapshot.searchStatus).toBe("complete"));
 
-    act(() => workspace.current.testQuery.intent.changeToolbarQuery("target"));
-    await waitFor(() => expect(workspace.current.model.active.expandedNestedCount).toBe(1));
+    workspace.testQuery.intent.changeToolbarQuery("target");
+    flush();
+    await waitFor(() => expect(workspace.model.active.expandedNestedCount).toBe(1));
   });
 });

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AgentTimelinePane,
@@ -30,15 +30,15 @@ const renderPane = (
   }> = {},
 ) => {
   const onSelectEvent = overrides.onSelectEvent ?? vi.fn();
-  const view = render(
+  const view = render(() => (
     <I18nProvider>
       <AgentTimelinePane
         events={events}
         highlightedRecordId={overrides.highlightedRecordId}
         onSelectEvent={onSelectEvent}
       />
-    </I18nProvider>,
-  );
+    </I18nProvider>
+  ));
   return { onSelectEvent, ...view };
 };
 
