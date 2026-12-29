@@ -1,39 +1,45 @@
-import React, { useEffect } from "react";
-import ReactDOM from "react-dom/client";
+import { render } from "@solidjs/web";
 import { I18nProvider, UnquoteApp } from "@unquote/ui";
 import "@unquote/ui/styles.css";
 import { initializeThemePreference } from "@unquote/ui/theme-preference";
+import { createEffect } from "solid-js";
 import { browser } from "wxt/browser";
 import { claimOptionsInitialInput } from "../../src/options-initial-input";
 import { handoffQueryParameter } from "../../src/selection-handoff";
 
 initializeThemePreference();
 
-const root = ReactDOM.createRoot(document.getElementById("root")!);
-
-const OptionsApp = ({ initialInput }: { initialInput: string | null }) => {
-  useEffect(() => {
-    if (initialInput !== null) {
-      return;
-    }
-
-    let active = true;
-    void import("sonner").then(({ toast }) => {
-      if (!active) {
+const OptionsApp = (props: { initialInput: string | null }) => {
+  createEffect(
+    () => props.initialInput,
+    (initialInput) => {
+      if (initialInput !== null) {
         return;
       }
-      toast.error(browser.i18n.getMessage("selectionImportFailed"), {
-        id: "selection-import-failed",
-        duration: Infinity,
+
+      let active = true;
+      void import("solid-sonner").then(({ toast }) => {
+        if (!active) {
+          return;
+        }
+        toast.error(browser.i18n.getMessage("selectionImportFailed"), {
+          id: "selection-import-failed",
+          duration: Infinity,
+        });
       });
-    });
 
-    return () => {
-      active = false;
-    };
-  }, [initialInput]);
+      return () => {
+        active = false;
+      };
+    },
+  );
 
-  return <UnquoteApp initialInput={initialInput ?? ""} toastHostActive={initialInput === null} />;
+  return (
+    <UnquoteApp
+      initialInput={props.initialInput ?? ""}
+      toastHostActive={props.initialInput === null}
+    />
+  );
 };
 
 const initialize = async () => {
@@ -43,12 +49,14 @@ const initialize = async () => {
     url.searchParams.delete(handoffQueryParameter);
     window.history.replaceState(window.history.state, "", url.href);
   }
-  root.render(
-    <React.StrictMode>
+  const root = document.getElementById("root")!;
+  render(
+    () => (
       <I18nProvider>
         <OptionsApp initialInput={initialInput} />
       </I18nProvider>
-    </React.StrictMode>,
+    ),
+    root,
   );
 };
 

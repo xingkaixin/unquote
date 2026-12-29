@@ -1,8 +1,8 @@
-import React, { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import ReactDOM from "react-dom/client";
+import { render, type JSX } from "@solidjs/web";
 import { I18nProvider, UnquoteApp, useCompactViewport, useScrollFold } from "@unquote/ui";
-import { initializeThemePreference } from "@unquote/ui/theme-preference";
 import "@unquote/ui/styles.css";
+import { initializeThemePreference } from "@unquote/ui/theme-preference";
+import { Show, createEffect, createSignal } from "solid-js";
 import { changelogPaths } from "./changelog-routes";
 import { guideNavLabels, guideRuntimeMeta } from "./guide-meta";
 import { clearLegacySourceHash } from "./legacy-source-hash";
@@ -49,47 +49,53 @@ const adoptedHeader = adoptElement("[data-guide-header]");
 
 const adoptedBody = adoptElement("[data-guide-body]");
 
-const AdoptedSlot = ({ node }: { node: HTMLElement | null }) => {
-  const hostRef = useRef<HTMLDivElement>(null);
+const AdoptedSlot = (props: { node: HTMLElement | null }) => {
+  const [hostEl, setHostEl] = createSignal<HTMLDivElement | null>(null);
 
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    if (!host || !node) {
-      return;
-    }
-    host.appendChild(node);
-    return () => {
-      if (node.parentNode === host) {
-        host.removeChild(node);
+  createEffect(
+    () => ({ host: hostEl(), node: props.node }),
+    ({ host, node }) => {
+      if (!host || !node) {
+        return;
       }
-    };
-  }, [node]);
+      host.appendChild(node);
+      return () => {
+        if (node.parentNode === host) {
+          host.removeChild(node);
+        }
+      };
+    },
+  );
 
-  return node ? <div ref={hostRef} /> : null;
+  return (
+    <Show when={props.node}>
+      <div ref={(el) => setHostEl(el)} />
+    </Show>
+  );
 };
 
-const ChevronIcon = ({ direction }: { direction: "left" | "right" }) => (
+const ChevronIcon = (props: { direction: "left" | "right" }) => (
   <svg
-    className="size-3.5 shrink-0"
+    class="size-3.5 shrink-0"
     viewBox="0 0 16 16"
     fill="none"
     stroke="currentColor"
-    strokeWidth="1.75"
-    strokeLinecap="round"
-    strokeLinejoin="round"
+    stroke-width="1.75"
+    stroke-linecap="round"
+    stroke-linejoin="round"
     aria-hidden="true"
   >
-    <path d={direction === "left" ? "M10 3.5L5.5 8l4.5 4.5" : "M6 3.5L10.5 8 6 12.5"} />
+    <path d={props.direction === "left" ? "M10 3.5L5.5 8l4.5 4.5" : "M6 3.5L10.5 8 6 12.5"} />
   </svg>
 );
 
 const GuidePrevNextBar = () => {
   const isCompact = useCompactViewport();
-  const { folded, unfold, focusHandlers } = useScrollFold({ enabled: isCompact });
-
-  if (!isCompact) {
-    return null;
-  }
+  const { folded, unfold, focusRef } = useScrollFold({
+    get enabled() {
+      return isCompact();
+    },
+  });
 
   const index = guideSlugs.indexOf(slug);
   const prevSlug = guideSlugs[(index - 1 + guideSlugs.length) % guideSlugs.length]!;
@@ -98,69 +104,71 @@ const GuidePrevNextBar = () => {
   const nextTitle = guideRuntimeMeta[nextSlug].shortTitle[pageLocale];
   const labels = guideNavLabels[pageLocale];
 
-  const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (folded) {
+  const handleClick = (event: MouseEvent) => {
+    if (folded()) {
       event.preventDefault();
       unfold();
     }
   };
 
   return (
-    <div className="uq-foot-bar sm:hidden" {...focusHandlers}>
-      <nav
-        aria-label={labels.nav}
-        data-folded={folded ? "" : undefined}
-        className="uq-foot-capsule"
-      >
-        <a
-          href={guidePath(prevSlug, pageLocale)}
-          aria-label={`${labels.prev}: ${prevTitle}`}
-          onClick={handleClick}
-          className="uq-foot-item gap-1.5 px-3 text-[12px] font-medium text-text-secondary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    <Show when={isCompact()}>
+      <div ref={focusRef} class="uq-foot-bar sm:hidden">
+        <nav
+          aria-label={labels.nav}
+          data-folded={folded() ? "" : undefined}
+          class="uq-foot-capsule"
         >
-          <ChevronIcon direction="left" />
-          <span className="uq-foot-hide min-w-0 truncate">{prevTitle}</span>
-        </a>
-        <a
-          href={guidePath(nextSlug, pageLocale)}
-          aria-label={`${labels.next}: ${nextTitle}`}
-          onClick={handleClick}
-          className="uq-foot-item gap-1.5 px-3 text-[12px] font-medium text-text-primary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          <span className="uq-foot-hide min-w-0 truncate">{nextTitle}</span>
-          <ChevronIcon direction="right" />
-        </a>
-      </nav>
-    </div>
+          <a
+            href={guidePath(prevSlug, pageLocale)}
+            aria-label={`${labels.prev}: ${prevTitle}`}
+            onClick={handleClick}
+            class="uq-foot-item gap-1.5 px-3 text-[12px] font-medium text-text-secondary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <ChevronIcon direction="left" />
+            <span class="uq-foot-hide min-w-0 truncate">{prevTitle}</span>
+          </a>
+          <a
+            href={guidePath(nextSlug, pageLocale)}
+            aria-label={`${labels.next}: ${nextTitle}`}
+            onClick={handleClick}
+            class="uq-foot-item gap-1.5 px-3 text-[12px] font-medium text-text-primary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <span class="uq-foot-hide min-w-0 truncate">{nextTitle}</span>
+            <ChevronIcon direction="right" />
+          </a>
+        </nav>
+      </div>
+    </Show>
   );
 };
 
 interface GuideWelcomeProps {
-  controls: ReactNode;
+  controls: JSX.Element;
   trySampleLabel: string;
   onTrySample?: (() => void) | undefined;
 }
 
-const GuideWelcome = ({ controls, trySampleLabel, onTrySample }: GuideWelcomeProps) => (
+const GuideWelcome = (props: GuideWelcomeProps) => (
   <div
     data-bottom-inset=""
-    className="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10"
+    class="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10"
   >
-    <div className="my-auto flex w-full max-w-[660px] flex-col gap-6">
+    <div class="my-auto flex w-full max-w-[660px] flex-col gap-6">
       <AdoptedSlot node={adoptedHeader} />
-      <div className="flex flex-col gap-2">
-        {controls}
-        {onTrySample ? (
+      <div class="flex flex-col gap-2">
+        {props.controls}
+        <Show when={props.onTrySample}>
           <div>
             <button
               type="button"
-              onClick={onTrySample}
-              className="rounded-sm py-1 text-sm font-medium text-text-primary underline underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              onClick={() => props.onTrySample?.()}
+              class="rounded-sm py-1 text-sm font-medium text-text-primary underline underline-offset-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
-              {trySampleLabel}
+              {props.trySampleLabel}
             </button>
           </div>
-        ) : null}
+        </Show>
       </div>
       <AdoptedSlot node={adoptedBody} />
     </div>
@@ -188,10 +196,14 @@ const GuideApp = () => (
   />
 );
 
-ReactDOM.createRoot(rootElement).render(
-  <React.StrictMode>
+// Clear remaining static no-JS wrapper before mounting the Solid app.
+rootElement.replaceChildren();
+
+render(
+  () => (
     <I18nProvider initialLocale={pageLocale}>
       <GuideApp />
     </I18nProvider>
-  </React.StrictMode>,
+  ),
+  rootElement,
 );
