@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Unquote
 
-Last Updated: 2026-11-27
+Last Updated: 2026-12-30
 
 This document records repository-derived listing information. Dashboard-only fields below
 must be confirmed before a store submission; this change does not submit a release.
@@ -28,9 +28,12 @@ copying or downloading problem excerpts as Markdown or JSONL. Select Agent conve
 from a floating bar to preview, copy, and download redacted Markdown reports with full source
 content, source line references, and paired tool calls and results.
 
-Open Unquote faster with a lighter initial bundle, drop files anywhere onto an active
-workspace, step through search matches with Enter / Shift+Enter, and keep search and record
-filters accessible on narrow screens.
+Work in a redesigned Precision Instrument interface powered by Solid 2, with layered neutral
+surfaces, teal markers along expanded stringified-JSON seams, and a unified header with a
+desktop activity rail. Open, search, filter, tabulate, and stream-export large JSONL files
+faster with lower peak memory, drop files anywhere onto an active workspace, step through
+search matches with Enter / Shift+Enter, and recover cleanly from offline worker or view
+load failures without losing your open workspace.
 
 Open Unquote from the toolbar or keyboard shortcut (reusing an open Unquote tab when present),
 then paste text or open a local file. You can also select text on a page and choose Open in
@@ -50,10 +53,9 @@ paste it manually or open a file.
 | Store icon | 128×128 PNG | Present | apps/extension/public/icon128.png |
 | Store screenshots | 1280×800 PNG | Four per locale, ready for upload | [English](assets/chrome-web-store-submission.en.md#2-graphic-assets), [简体中文](assets/chrome-web-store-submission.zh-CN.md#2-图片物料), [日本語](assets/chrome-web-store-submission.ja.md#2-画像素材) |
 
-Screenshot refresh: capture JSON comparison, record tables with field profiles, redacted
-report previews, and selection-import recovery messages for the current listing; include
-narrow-screen toolbar layouts. For 1.2.5, include SSE event records, decoded inspector values,
-Agent turn report previews, and Claude Code subagent activity and tool summaries.
+Localized 1280×800 PNG screenshots (four per locale across `en`, `zh-CN`, and `ja`) were
+refreshed on 2026-12-30 for the `1.3.0` Precision Instrument interface and are ready for
+Chrome Web Store and Microsoft Edge Add-ons upload.
 
 ## Permissions Justification
 
@@ -107,6 +109,7 @@ selected text. Data is not sold, used for unrelated purposes, or used for lendin
 
 | Version | Date | Changes | Status |
 | --- | --- | --- | --- |
+| 1.3.0 | 2026-12-30 | Redesign UI with the Precision Instrument system and desktop activity rail; migrate UI and extension to Solid 2; accelerate large JSONL indexing, search, rendering, table scans, streaming export, diff, reports, and Agent/Trajectory views; add offline worker fallback and in-place retry for deferred views; narrow selection-handoff storage reads; keep Japanese record headers on one line; refresh localized 1280×800 PNG store screenshots (`en`, `zh-CN`, `ja`). No permission or extension data-use changes. | Prepared; not submitted |
 | 1.2.6 | 2026-11-27 | Cut initial UI JavaScript by roughly 41% and accelerate large-file parsing, streaming, search, and Trajectory views; add window drag-and-drop, Copy Markdown for reports, floating Agent turn report bar, and search match stepping/filter chips; improve search routing, Agent message selection and tool collapse, JSON tree navigation, SSE metadata handling, and extension tab reuse. No permission or extension data-use changes. | Prepared; not submitted |
 | 1.2.5 | 2026-10-26 | Add SSE event viewing, JWT and timestamp decoding, Agent turn reports, Claude Code subagent activity and reported totals, per-tool summaries and API retry details; correct Codex tool completion failures and timing. No permission or extension data-use changes. | Prepared; not submitted |
 | 1.2.4 | 2026-10-10 | Reduce parsing and view-loading delays, run submitted searches immediately, and improve narrow-screen toolbars and search placeholder contrast. No permission or extension data-use changes. | Prepared; not submitted |

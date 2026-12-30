@@ -5,6 +5,30 @@
 > inside this repository, not a notice to external consumers. See
 > [`docs/core-distribution.md`](docs/core-distribution.md).
 
+## [1.3.0] - 2026-12-30
+
+### Added
+
+- Added interactive English and Simplified Chinese topic landing pages with runnable examples and FAQs—including a dedicated SSE Stream Viewer (`/sse-viewer/`, `/zh-CN/sse-viewer/`) and MCP/Agent examples—and added localized `/zh-CN/` and `/ja/` homepages with `hreflang` metadata.
+- Added mobile browser adaptation and standalone PWA support for the web app, including a web app manifest, touch icons, safe-area inset handling, a single-row compact header with expandable search and inline parsing progress, collapsible side rails, and floating scroll-folding bottom navigation bars.
+
+### Changed
+
+- Redesigned the web and browser-extension interface with the Precision Instrument design system, introducing layered mineral neutral surfaces, vermilion-amber active accents, teal seam indicators for expanded Stringified JSON, a new brand mark, and a unified header with a desktop activity rail across JSON, Agent, Trajectory, diagnostic tool, and welcome views.
+- Migrated the shared UI, web app, and browser extension from React to Solid 2 for fine-grained reactivity and lower runtime overhead.
+- Removed the Safari host app, Xcode checks, and Safari distribution targets; Unquote now distributes on the web, Chrome Web Store, and Microsoft Edge Add-ons.
+- Accelerated large JSONL browsing, search, and rendering: added an exact JSONL byte-offset line index with coalesced reads, raw-line search prefiltering with compressed match indexing, cooperative search cancellation that preserves worker caches across superseding queries, incremental full-record cache tracking, detached truncated string slices, and faster JSON tree construction, 100K-record filtering, and `Intl` formatting.
+- Offloaded local-file record table scans and streaming JSONL export to the parser worker with zero-AST canonical fast paths and transferable chunks (cutting 100K-row JSONL export peak JS heap from ~303 MB to ~81 MB), added time-sliced yielding and path-trie matching to JSON comparison and reports, and sped up Agent Session formatting, Agent Trajectory projection, and time-range slider responsiveness.
+- Improved web loading, deployment, and extension handoff efficiency: deferred Umami analytics until after page load, added a CSP-hashed inline theme bootstrap to prevent dark-mode flicker, hydrated the pre-rendered homepage in place to preserve LCP, switched Cloudflare deployment output to Build Output v1, and narrowed extension selection-handoff storage reads to targeted keys.
+- Refreshed localized 1280×800 PNG store screenshots (`en`, `zh-CN`, `ja`) for Chrome Web Store and Microsoft Edge Add-ons to match the redesigned UI, and updated pnpm, Node.js, Vite, TypeScript, and workspace dependencies to resolve security audit findings.
+- Web and browser-extension app versions bumped to `1.3.0`.
+
+### Fixed
+
+- Detected Web Worker startup failures (such as going offline after initial page load) and fell back to main-thread parsing and search within budget, while clearing worker caches across Source Revision changes.
+- Retried failed on-demand view loads in place without reloading the page, preserving the open workspace when recovering from transient or offline chunk failures.
+- Fixed mobile touch hover traps, unintended input zoom, scroll locking, and bottom-bar overlap while keeping compact menus and static changelog/404 theme sync reliable; kept the Japanese record header on a single line.
+
 ## [1.2.6] - 2026-11-27
 
 ### Added

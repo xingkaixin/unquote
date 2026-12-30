@@ -26,7 +26,7 @@
 - 记录洞察会在导航中识别日志、消息、事件、工具调用和错误记录
 - 可见记录复制/导出为 JSONL 或格式化 JSON，大文件导出带进度反馈
 - 解析在浏览器或扩展本地完成
-- 深色/浅色/跟随系统主题，支持英文、简体中文和日语
+- 深色/浅色/跟随系统主题，支持英文、简体中文和日语，提供独立桌面活动栏与移动端浏览器 / PWA 适配
 - Web 场景入口：[JSONL / NDJSON 查看器](https://unquote.xingkaixin.me/jsonl-viewer/)、[JSON 去转义展开](https://unquote.xingkaixin.me/json-unescape/)、[Claude Code / Codex / MCP Agent 日志查看器](https://unquote.xingkaixin.me/agent-log-viewer/)、[SSE 流式响应解析器](https://unquote.xingkaixin.me/sse-viewer/)（均支持直接在线试用）
 
 ## 分发
@@ -75,7 +75,7 @@ MIT
 
 网站使用 Cloudflare Workers Static Assets，生产域名为 `unquote.xingkaixin.me`。
 部署使用通过 mise 全局安装并已登录的 `cf`，不在项目中安装 cf 或 Wrangler。
-当前验证版本为 `cf 1.0.0-beta.12`。
+当前验证版本为 `cf 1.4.0`。
 
 ```bash
 pnpm build:cf
@@ -84,9 +84,9 @@ pnpm deploy:cf
 ```
 
 `build:cf` 保留现有 Vite 构建，将 `dist/web`（包括 `_headers`）整理为
-`.cloudflare/output/v0`，由 `cf deploy --prebuilt` 上传。Worker 名称、域名及静态路由
+`.cloudflare/output/v1`，由 `cf deploy --prebuilt` 上传。Worker 名称、域名及静态路由
 配置在 `scripts/prepare-cf-deploy.mjs` 中。保留 Pages 的 HTML 路径规范化和自定义 404 页面。
 访问统计仅使用 Umami。
 
-cf 的 Build Output v0 仍处于 beta。升级全局 cf 后，先运行上述 dry run 验证兼容性。
+升级全局 cf 后，先运行上述 dry run 验证 Build Output v1 兼容性。
 不要在仓库直接运行不带 `--prebuilt` 的 `cf deploy`，其自动配置会安装构建依赖。
