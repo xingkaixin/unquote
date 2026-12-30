@@ -398,7 +398,7 @@ export const ja: Messages = {
   "filter.tools": "ツール",
   "filter.messages": "メッセージ",
   "filter.events": "イベント",
-  "filter.hint": "{shown} / {total} 件のレコードがこのフィルターに一致",
+  "filter.hint": "{shown} / {total} 件を表示",
   "insight.kind.error": "エラー",
   "insight.kind.tool": "ツール",
   "insight.kind.message": "メッセージ",

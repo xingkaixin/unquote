@@ -38,7 +38,9 @@ export const RecordFilterBar = (props: RecordFilterBarProps) => {
   return (
     <div class="flex shrink-0 flex-col border-b border-border bg-surface-100">
       <div class="flex h-9 items-center justify-between gap-2 border-b border-border px-3">
-        <span class="text-[12px] font-semibold text-text-primary">{t("rail.records")}</span>
+        <span class="shrink-0 text-[12px] font-semibold text-text-primary">
+          {t("rail.records")}
+        </span>
         <span class="truncate font-mono text-[10.5px] tabular-nums text-text-tertiary">
           {t("filter.hint", { shown: props.shown, total: props.total })}
         </span>
