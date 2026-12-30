@@ -200,4 +200,40 @@ describe("agent trajectory presentation: overview", () => {
     expect(zoomTrajectoryViewport(domain, { start: 20, end: 60 }, Number.NaN)).toEqual(domain);
     expect(zoomTrajectoryViewport(domain, { start: 80, end: 20 }, 2)).toEqual(domain);
   });
+
+  it("matches monotonic and out-of-order time scale gaps, including turn boundaries inside idle gaps", () => {
+    const timestamps = [0, 100_000, 10_000_000, 10_100_000];
+    const monotonicItems = timestamps.map((timestamp, index) =>
+      modelOutputItemFor(`mono-${index}`, "assistant", timestamp),
+    );
+    const outOfOrderItems = [
+      monotonicItems[2]!,
+      monotonicItems[0]!,
+      monotonicItems[3]!,
+      monotonicItems[1]!,
+    ];
+    const events = timestamps.map((_, index) => eventFor(`mono-${index}`, `E${index}`, ""));
+    const turns = [
+      turnFor("turn-bridge", monotonicItems, { startedAt: 4_000_000, endedAt: 5_000_000 }),
+    ];
+
+    const monotonicPres = createAgentTrajectoryPresentation(
+      modelFor(events, monotonicItems, turns),
+    );
+    const outOfOrderPres = createAgentTrajectoryPresentation(
+      modelFor(events, outOfOrderItems, turns),
+    );
+
+    const monoScale = createTrajectoryTimeScale(monotonicPres, monotonicPres.timeDomain)!;
+    const oooScale = createTrajectoryTimeScale(outOfOrderPres, outOfOrderPres.timeDomain)!;
+
+    expect(monoScale.gaps).toEqual([
+      { start: 100_000, end: 4_000_000 },
+      { start: 5_000_000, end: 10_000_000 },
+    ]);
+    expect(oooScale.gaps).toEqual(monoScale.gaps);
+    for (const ratio of [0, 0.1, 0.25, 0.5, 0.75, 1]) {
+      expect(oooScale.fromRatio(ratio)).toBeCloseTo(monoScale.fromRatio(ratio), 6);
+    }
+  });
 });

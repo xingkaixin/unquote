@@ -1,5 +1,4 @@
 import { agentSelectionKey } from "./identity";
-import type { AgentCanonicalSelection } from "./session-types";
 import type { AgentTrajectoryItem, AgentTrajectoryWarning } from "./trajectory-types";
 
 const agentTrajectoryWarningKindOrder = {
@@ -21,6 +20,8 @@ export const agentTrajectoryWarningKinds = Object.freeze(
   Object.keys(agentTrajectoryWarningKindOrder) as AgentTrajectoryWarning["kind"][],
 );
 
+export const EMPTY_WARNING_GROUPS: readonly AgentTrajectoryWarningGroup[] = Object.freeze([]);
+
 export interface AgentTrajectoryWarningGroup {
   readonly warning: AgentTrajectoryWarning;
   readonly count: number;
@@ -36,16 +37,16 @@ export interface WarningGroupCollector {
   groupsByKind: Map<AgentTrajectoryWarning["kind"], MutableWarningGroup>;
 }
 
-interface WarningTarget {
-  warningGroups: WarningGroupCollector;
+export interface MutableWarningTarget {
+  warningGroups: readonly AgentTrajectoryWarningGroup[];
 }
 
-interface WarningCandidateGroup<TTarget extends WarningTarget> {
+interface WarningCandidateGroup<TTarget extends MutableWarningTarget> {
   uniqueCandidate: TTarget | null;
-  candidatesByCallId: Map<string, TTarget | null>;
+  candidatesByCallId: Map<string, TTarget | null> | null;
 }
 
-export type WarningCandidateIndex<TTarget extends WarningTarget> = Map<
+export type WarningCandidateIndex<TTarget extends MutableWarningTarget> = Map<
   string,
   WarningCandidateGroup<TTarget>
 >;
@@ -56,30 +57,15 @@ const nonEmptyCallId = (value: string | undefined) =>
 const warningCallId = (warning: AgentTrajectoryWarning) =>
   "callId" in warning ? nonEmptyCallId(warning.callId) : undefined;
 
-const itemSelections = (item: AgentTrajectoryItem) =>
-  item.kind === "tool"
-    ? [item.selection, item.callSelection, item.resultSelection, item.completionSelection]
-    : [item.selection];
-
-const addCandidate = <TTarget extends WarningTarget>(
+const registerCandidateKey = <TTarget extends MutableWarningTarget>(
   candidates: WarningCandidateIndex<TTarget>,
   target: TTarget,
   callId: string | undefined,
-  selection: AgentCanonicalSelection | undefined,
-  seenKeys: Set<string>,
+  key: string,
 ) => {
-  if (!selection) {
-    return;
-  }
-  const key = agentSelectionKey(selection);
-  if (seenKeys.has(key)) {
-    return;
-  }
-  seenKeys.add(key);
-
   let group = candidates.get(key);
   if (!group) {
-    group = { uniqueCandidate: target, candidatesByCallId: new Map() };
+    group = { uniqueCandidate: target, candidatesByCallId: null };
     candidates.set(key, group);
   } else if (group.uniqueCandidate !== target) {
     group.uniqueCandidate = null;
@@ -88,11 +74,16 @@ const addCandidate = <TTarget extends WarningTarget>(
   if (callId === undefined) {
     return;
   }
-  const candidateForCallId = group.candidatesByCallId.get(callId);
+  let byCallId = group.candidatesByCallId;
+  if (!byCallId) {
+    byCallId = new Map();
+    group.candidatesByCallId = byCallId;
+  }
+  const candidateForCallId = byCallId.get(callId);
   if (candidateForCallId === undefined) {
-    group.candidatesByCallId.set(callId, target);
+    byCallId.set(callId, target);
   } else if (candidateForCallId !== target) {
-    group.candidatesByCallId.set(callId, null);
+    byCallId.set(callId, null);
   }
 };
 
@@ -101,15 +92,43 @@ export const createWarningGroupCollector = (): WarningGroupCollector => ({
   groupsByKind: new Map(),
 });
 
-export const addWarningCandidate = <TTarget extends WarningTarget>(
+export const addWarningCandidate = <TTarget extends MutableWarningTarget>(
   candidates: WarningCandidateIndex<TTarget>,
   target: TTarget,
   item: AgentTrajectoryItem,
 ) => {
-  const callId = item.kind === "tool" ? nonEmptyCallId(item.callId) : undefined;
-  const seenKeys = new Set<string>();
-  for (const selection of itemSelections(item)) {
-    addCandidate(candidates, target, callId, selection, seenKeys);
+  if (item.kind !== "tool") {
+    registerCandidateKey(candidates, target, undefined, agentSelectionKey(item.selection));
+    return;
+  }
+
+  const callId = nonEmptyCallId(item.callId);
+  const key0 = agentSelectionKey(item.selection);
+  registerCandidateKey(candidates, target, callId, key0);
+
+  let key1: string | undefined;
+  if (item.callSelection) {
+    const candidate = agentSelectionKey(item.callSelection);
+    if (candidate !== key0) {
+      key1 = candidate;
+      registerCandidateKey(candidates, target, callId, candidate);
+    }
+  }
+
+  let key2: string | undefined;
+  if (item.resultSelection) {
+    const candidate = agentSelectionKey(item.resultSelection);
+    if (candidate !== key0 && candidate !== key1) {
+      key2 = candidate;
+      registerCandidateKey(candidates, target, callId, candidate);
+    }
+  }
+
+  if (item.completionSelection) {
+    const candidate = agentSelectionKey(item.completionSelection);
+    if (candidate !== key0 && candidate !== key1 && candidate !== key2) {
+      registerCandidateKey(candidates, target, callId, candidate);
+    }
   }
 };
 
@@ -127,19 +146,39 @@ const addWarningToGroups = (collector: WarningGroupCollector, warning: AgentTraj
   collector.groupsByKind.set(warning.kind, group);
 };
 
-export const associateWarnings = <TTarget extends WarningTarget>(
+export const associateWarnings = <TTarget extends MutableWarningTarget>(
   warnings: readonly AgentTrajectoryWarning[],
   candidates: ReadonlyMap<string, WarningCandidateGroup<TTarget>>,
-  unattached: WarningGroupCollector,
-) => {
+): readonly AgentTrajectoryWarningGroup[] => {
+  if (warnings.length === 0) {
+    return EMPTY_WARNING_GROUPS;
+  }
+
+  const collectorsByTarget = new Map<TTarget, WarningGroupCollector>();
+  let unattached: WarningGroupCollector | undefined;
+
   for (const warning of warnings) {
     const group = candidates.get(agentSelectionKey(warning.selection));
     const callId = warningCallId(warning);
     const target = group
       ? callId === undefined
         ? group.uniqueCandidate
-        : group.candidatesByCallId.get(callId)
+        : group.candidatesByCallId?.get(callId)
       : undefined;
-    addWarningToGroups(target?.warningGroups ?? unattached, warning);
+
+    if (target) {
+      let collector = collectorsByTarget.get(target);
+      if (!collector) {
+        collector = createWarningGroupCollector();
+        collectorsByTarget.set(target, collector);
+        target.warningGroups = collector.groups;
+      }
+      addWarningToGroups(collector, warning);
+    } else {
+      unattached ??= createWarningGroupCollector();
+      addWarningToGroups(unattached, warning);
+    }
   }
+
+  return unattached ? unattached.groups : EMPTY_WARNING_GROUPS;
 };
