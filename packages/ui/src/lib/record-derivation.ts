@@ -25,7 +25,7 @@ export interface RecordDerivation {
 export interface RecordDerivationState {
   cache: PartialRecordCache;
   recordIndexes: Map<string, number>;
-  insightsById: Map<string, RecordInsight>;
+  insightsByIndex: (RecordInsight | undefined)[];
   overview: FileOverviewAggregate;
 }
 
@@ -37,6 +37,7 @@ export interface RecordLookup {
 
 export interface RecordInsights {
   get(recordId: string): RecordInsight | undefined;
+  getForRecord?(record: JsonlRecord, index: number): RecordInsight | undefined;
 }
 
 const recordAt = (
@@ -61,11 +62,20 @@ const createRecordLookup = (
 const createRecordInsights = (
   records: readonly JsonlRecord[],
   recordIndexes: ReadonlyMap<string, number>,
-  insightsById: ReadonlyMap<string, RecordInsight>,
-): RecordInsights => ({
-  get: (recordId) =>
-    recordAt(records, recordIndexes, recordId) ? insightsById.get(recordId) : undefined,
-});
+  insightsByIndex: readonly (RecordInsight | undefined)[],
+): RecordInsights => {
+  const get = (recordId: string) => {
+    const index = recordIndexes.get(recordId);
+    return index !== undefined && index < records.length && records[index]?.id === recordId
+      ? insightsByIndex[index]
+      : undefined;
+  };
+  return {
+    get,
+    getForRecord: (record, index) =>
+      records[index] === record ? insightsByIndex[index] : get(record.id),
+  };
+};
 
 export const deriveRecord = (record: JsonlRecord): RecordDerivation => {
   // A Failed Record has no tree to walk and contributes only its error summary.
@@ -89,7 +99,7 @@ export const deriveRecord = (record: JsonlRecord): RecordDerivation => {
 export const createRecordDerivationState = (): RecordDerivationState => ({
   cache: createPartialRecordCache(),
   recordIndexes: new Map(),
-  insightsById: new Map(),
+  insightsByIndex: [],
   overview: createFileOverviewAggregate(),
 });
 
@@ -112,25 +122,22 @@ export const updateRecordDerivations = (
   // Shared append-only indexes avoid copying history. Each returned lookup is
   // bounded by its own records array, so older render snapshots cannot see a suffix.
   const recordIndexes = rebuilt ? new Map<string, number>() : state.recordIndexes;
-  const insightsById = rebuilt ? new Map<string, RecordInsight>() : state.insightsById;
+  const insightsByIndex = rebuilt ? [] : state.insightsByIndex;
   const overview = rebuilt ? createFileOverviewAggregate() : { ...state.overview };
 
   const firstProcessedIndex = records.length - processed.length;
   for (let offset = 0; offset < processed.length; offset += 1) {
     const { record, value } = processed[offset]!;
-    recordIndexes.set(record.id, firstProcessedIndex + offset);
-    if (value.insight) {
-      insightsById.set(record.id, value.insight);
-    } else {
-      insightsById.delete(record.id);
-    }
+    const recordIndex = firstProcessedIndex + offset;
+    recordIndexes.set(record.id, recordIndex);
+    insightsByIndex[recordIndex] = value.insight ?? undefined;
     addSummaryToFileOverview(overview, record, value.overview);
   }
 
   return {
-    state: { cache, recordIndexes, insightsById, overview },
+    state: { cache, recordIndexes, insightsByIndex, overview },
     recordsById: createRecordLookup(records, recordIndexes),
-    insights: createRecordInsights(records, recordIndexes, insightsById),
+    insights: createRecordInsights(records, recordIndexes, insightsByIndex),
     overview: toFileOverview(overview, records.length),
   };
 };

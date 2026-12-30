@@ -1,4 +1,4 @@
-import type { ParseResult } from "@unquote/core";
+import type { JsonlRecord, ParseResult } from "@unquote/core";
 import { createEffect, createMemo, untrack } from "solid-js";
 import { toast } from "solid-sonner";
 import { useTranslation } from "../i18n/context";
@@ -6,6 +6,7 @@ import type { AgentDetailSelection, AgentSession } from "../lib/agent-session";
 import { isCopyRecordCountAboveThreshold } from "../lib/copy-limits";
 import { resolveSourceWork } from "../lib/published-source";
 import type { PublishedSourceRevision } from "../lib/published-source";
+import type { RecordLookup } from "../lib/record-derivation";
 import {
   getExpandedStringifiedPaths,
   groupExpandedStringifiedPaths,
@@ -25,6 +26,36 @@ import type { useQueryInteraction } from "./use-query-interaction";
 import { useWorkspaceSession } from "./use-workspace-session";
 
 const emptySearchMatches: SearchMatch[] = [];
+
+// Filtered visibleRecords remain ordered by lineNumber, so checking the 1-4
+// selection IDs via binary search avoids allocating an O(N) Set on 100K lists.
+const hasVisibleRecordId = (
+  visibleRecords: readonly JsonlRecord[],
+  recordsById: RecordLookup,
+  recordId: string,
+): boolean => {
+  const target = recordsById.get(recordId);
+  if (!target || visibleRecords.length === 0) {
+    return false;
+  }
+
+  const targetLine = target.lineNumber;
+  let low = 0;
+  let high = visibleRecords.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const candidate = visibleRecords[middle]!;
+    if (candidate.lineNumber === targetLine) {
+      return candidate === target || candidate.id === recordId;
+    }
+    if (candidate.lineNumber < targetLine) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return false;
+};
 
 type QueryInteraction = ReturnType<typeof useQueryInteraction>;
 
@@ -71,12 +102,13 @@ export const useRecordWorkspace = (params: UseRecordWorkspaceParams) => {
   );
   const selectionVisibility = createMemo<WorkspaceSelectionVisibility>(() => {
     const visibleRecords = params.query.snapshot.visibleRecords;
+    const recordsById = params.query.snapshot.recordsById;
     return {
       firstRecordId: visibleRecords[0]?.id ?? null,
       recordIds:
         params.query.snapshot.recordFilter === "all"
-          ? params.query.snapshot.recordsById
-          : new Set(visibleRecords.map((record) => record.id)),
+          ? recordsById
+          : { has: (recordId) => hasVisibleRecordId(visibleRecords, recordsById, recordId) },
     };
   });
   const projectedSelection = createMemo(() =>
@@ -124,8 +156,10 @@ export const useRecordWorkspace = (params: UseRecordWorkspaceParams) => {
   const selectedNode = createMemo(() =>
     projectSelectedNode(renderedActiveRecord(), projectedSelection().selectedPath),
   );
-  const expandedNestedCount = () =>
-    getExpandedStringifiedPaths(workspace.displayedExpandedPaths, displayedRecordId()).size;
+  const activeExpandedStringifiedPaths = createMemo(() =>
+    getExpandedStringifiedPaths(workspace.displayedExpandedPaths, displayedRecordId()),
+  );
+  const expandedNestedCount = () => activeExpandedStringifiedPaths().size;
 
   const turnIndexByRecordId = createMemo(() => {
     const session = params.agentSession;
@@ -271,7 +305,7 @@ export const useRecordWorkspace = (params: UseRecordWorkspaceParams) => {
         return renderedActiveRecord();
       },
       get expandedStringifiedPaths() {
-        return getExpandedStringifiedPaths(workspace.displayedExpandedPaths, displayedRecordId());
+        return activeExpandedStringifiedPaths();
       },
       get searchMatches() {
         return visibleMatchesByRecord().get(displayedRecordId()) ?? emptySearchMatches;
