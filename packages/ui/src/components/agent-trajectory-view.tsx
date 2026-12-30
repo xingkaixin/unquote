@@ -70,8 +70,10 @@ const MetricChip = (props: {
     when={props.onAction}
     fallback={
       <span data-trajectory-metric={props.id} class="inline-flex items-baseline gap-1.5">
-        <span class="uq-label">{props.label}</span>
-        <span class="font-mono text-[12px] text-text-primary">{props.children}</span>
+        <span class="text-[11.5px] text-text-tertiary">{props.label}</span>
+        <span class="font-mono text-[12.5px] font-semibold tabular-nums text-text-primary">
+          {props.children}
+        </span>
       </span>
     }
   >
@@ -81,10 +83,10 @@ const MetricChip = (props: {
       aria-label={props.actionLabel}
       title={props.actionLabel}
       onClick={() => props.onAction?.()}
-      class="inline-flex items-baseline gap-1.5 rounded-sm px-1 -mx-1 text-left hover:bg-surface-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      class="inline-flex items-baseline gap-1.5 rounded-xs border border-error/40 bg-error-soft px-1.5 py-0.5 text-left text-error hover:border-error focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
     >
-      <span class="uq-label">{props.label}</span>
-      <span class="font-mono text-[12px] text-text-primary">{props.children}</span>
+      <span class="text-[11px] font-medium">{props.label}</span>
+      <span class="font-mono text-[12px] font-semibold tabular-nums">{props.children}</span>
     </button>
   </Show>
 );
@@ -200,7 +202,7 @@ const TrajectoryHeaderBar = (props: TrajectoryHeaderBarProps) => {
           onToolNameChange={(nextToolName) => props.onToolNameChange(nextToolName)}
         />
       </Show>
-      <div class="flex min-w-0 flex-wrap items-center gap-2 border-t border-border px-3 py-1.5">
+      <div class="flex min-w-0 flex-wrap items-center gap-2 border-t border-border bg-surface-50 px-3 py-2">
         <input
           type="search"
           value={props.query}

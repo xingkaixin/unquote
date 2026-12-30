@@ -216,7 +216,13 @@ export const CommandPalette = (props: CommandPaletteProps) => {
                 placeholder={t("command.placeholder")}
                 class="min-w-0 flex-1 bg-transparent font-mono text-[12px] tracking-[0.04em] text-text-primary outline-none placeholder:text-text-tertiary"
               />
-              <span class="shrink-0 bg-surface-200 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-text-secondary">
+              <span
+                class={
+                  pathMode()
+                    ? "shrink-0 rounded-xs border border-unquote-border bg-unquote-soft px-2 py-0.5 font-mono text-[10.5px] font-medium text-unquote"
+                    : "shrink-0 rounded-xs bg-surface-200 px-2 py-0.5 font-mono text-[10.5px] font-medium text-text-secondary"
+                }
+              >
                 {t(pathMode() ? "command.pathMode" : "command.searchMode")}
               </span>
               <Dialog.Close
@@ -307,10 +313,10 @@ export const CommandPalette = (props: CommandPaletteProps) => {
                       tabindex={-1}
                       aria-selected={toAriaBool(index() === activeIndex())}
                       class={[
-                        "flex w-full items-center gap-2 px-4 py-3 text-left font-mono uq-text-11 uppercase tracking-[0.08em]",
+                        "flex w-full items-center gap-2.5 rounded-sm px-3 py-2.5 text-left text-[12.5px] transition-colors",
                         index() === activeIndex()
-                          ? "bg-surface-50 text-text-primary shadow-[inset_2px_0_0_var(--color-accent)]"
-                          : "text-text-secondary",
+                          ? "bg-accent-soft font-medium text-text-primary"
+                          : "text-text-secondary hover:bg-surface-50",
                         { "text-accent": Boolean(action.active) },
                       ]}
                       onPointerEnter={(event) => {
