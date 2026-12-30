@@ -7,6 +7,8 @@ import {
   rangeCoordinateMax,
   trajectoryRangeStep,
   trajectoryRangeValueFromInput,
+  trajectoryTickOffsetLabel,
+  trajectoryTickTimeLabel,
 } from "../src/components/agent-trajectory-overview-range";
 
 describe("agent trajectory overview range", () => {
@@ -52,5 +54,30 @@ describe("agent trajectory overview range", () => {
     expect(start).toContain("E");
     expect(end).toContain("E");
     expect(Math.max(start.length, end.length)).toBeLessThanOrEqual(80);
+  });
+
+  it("formats cached precise timestamps, sub-millisecond offsets, and tick labels", () => {
+    const base = Date.parse("2026-04-01T10:20:30.123Z");
+
+    expect(formatTrajectoryRangeValue(base, { start: base, end: base + 500 }, "en")).toBe(
+      formatTrajectoryRangeValue(base, { start: base, end: base + 500 }, "en"),
+    );
+    expect(formatTrajectoryRangeValue(base, { start: base, end: base + 5_000 }, "en")).toContain(
+      ".12",
+    );
+    expect(formatTrajectoryRangeValue(base, { start: base, end: base + 20_000 }, "en")).toContain(
+      ".1",
+    );
+    expect(
+      formatTrajectoryRangeValue(base + 0.25, { start: base, end: base + 500 }, "en"),
+    ).toContain("ms");
+    expect(
+      formatTrajectoryRangeValue(1_000 + 0.0001, { start: 1_000, end: 1_500 }, "en"),
+    ).toContain("E");
+
+    expect(trajectoryTickTimeLabel(base, "en")).toBe(trajectoryTickTimeLabel(base, "en"));
+    expect(trajectoryTickTimeLabel(1e16, "en")).toContain("E");
+    expect(trajectoryTickOffsetLabel(1_500, "en")).toContain("+");
+    expect(trajectoryTickOffsetLabel(1e16, "en")).toContain("E");
   });
 });

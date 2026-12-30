@@ -63,7 +63,7 @@ export const JsonTree = (props: JsonTreeProps) => {
   const interactiveCount = createMemo(() => {
     const current = displayRows();
     const lastIndex = findInteractiveIndex(current, current.length - 1, -1);
-    return lastIndex === -1 ? 0 : (current[lastIndex]!.interactiveIndex ?? lastIndex) + 1;
+    return lastIndex === -1 ? 0 : current[lastIndex]!.interactiveIndex + 1;
   });
   const firstInteractiveRowId = createMemo(() => {
     const current = displayRows();
@@ -160,7 +160,7 @@ export const JsonTree = (props: JsonTreeProps) => {
       scrollPaddingEnd: scrollPaddingEnd(),
       measureElement: (element, entry) =>
         entry?.borderBoxSize?.[0]?.blockSize ||
-        element?.getBoundingClientRect().height ||
+        element.getBoundingClientRect().height ||
         rowEstimateSize,
       enabled: !failedRecord() && shouldVirtualize(),
     };
@@ -191,7 +191,7 @@ export const JsonTree = (props: JsonTreeProps) => {
   };
 
   const activateRow = (row: DisplayTreeRow) => {
-    hintDisplayIndex = row.displayIndex ?? -1;
+    hintDisplayIndex = row.displayIndex;
     setActiveRowId(row.id);
   };
 

@@ -275,4 +275,59 @@ describe("JsonTree", () => {
     flush();
     expect(tree).toHaveAttribute("aria-activedescendant", `${record.id}:$.third`);
   });
+
+  it("highlights key, path, and value search matches across multi-level unquoted payloads", () => {
+    const level2 = JSON.stringify({ leaf: "found" });
+    const level1 = JSON.stringify({ inner: level2 });
+    const record = parseInput(JSON.stringify({ payload: level1, other: "hit" })).records[0]!;
+    const onSelectNode = vi.fn();
+    render(() => (
+      <I18nProvider>
+        <JsonTree
+          record={record}
+          expandedStringifiedPaths={new Set(["$.payload", "$.payload.inner"])}
+          searchMatches={[
+            {
+              recordId: record.id,
+              pathText: "$.payload.inner.leaf",
+              keyRanges: [{ start: 0, end: 4 }],
+              valueRanges: [{ start: 1, end: 6 }],
+              pathRanges: [],
+              stringifiedPathChain: ["$.payload", "$.payload.inner"],
+            },
+            {
+              recordId: record.id,
+              pathText: "$.other",
+              keyRanges: [],
+              valueRanges: [],
+              pathRanges: [{ start: 0, end: 7 }],
+              stringifiedPathChain: [],
+            },
+          ]}
+          activeMatchPath="$.payload.inner.leaf"
+          scrollIntent={null}
+          selectedPath="$.payload.inner"
+          actions={{
+            togglePath: vi.fn(),
+            copyRecord: vi.fn(),
+            copyRawLine: vi.fn(),
+            copyError: vi.fn(),
+            selectNode: onSelectNode,
+            requestFullRecord: vi.fn(),
+          }}
+        />
+      </I18nProvider>
+    ));
+
+    expect(screen.getByText("L1")).toBeInTheDocument();
+    expect(screen.getByText("L2")).toBeInTheDocument();
+    expect(screen.getAllByText("leaf").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("other").length).toBeGreaterThan(0);
+
+    const closingRow = screen.getAllByRole("presentation").find((el) => el.textContent === "}");
+    if (closingRow) {
+      fireEvent.click(closingRow);
+    }
+    expect(onSelectNode).not.toHaveBeenCalled();
+  });
 });

@@ -280,6 +280,8 @@ describe("getDisplayValueClassName", () => {
       valueText: "",
       comma: false,
       showToggle: false,
+      displayIndex: 0,
+      interactiveIndex: 0,
     } as const;
     expect(getDisplayValueClassName(displayRow)).toBe(className);
   });
@@ -295,6 +297,8 @@ describe("getDisplayValueClassName", () => {
       valueText: "1",
       comma: false,
       showToggle: false,
+      displayIndex: 0,
+      interactiveIndex: 0,
     } as const;
     expect(getDisplayValueClassName(displayRow)).toBe(getValueClassName(numberRow));
   });

@@ -492,4 +492,19 @@ describe("AgentConversationPane", () => {
     expect(remounted).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("cmd")).toBeInTheDocument();
   });
+
+  it("stays bounded when entries cross above the virtualization threshold", () => {
+    const smallEntries = Array.from({ length: 4 }, (_, index) => buildEntry(index));
+    const largeEntries = Array.from(
+      { length: conversationVirtualizationThreshold + 100 },
+      (_, index) => buildEntry(index),
+    );
+    const { rerenderWith } = renderPane(smallEntries);
+    expect(screen.getAllByRole("listitem")).toHaveLength(4);
+
+    rerenderWith({ entries: largeEntries, selectedConversationId: "item-1" });
+    expect(screen.getAllByRole("listitem").length).toBeLessThan(
+      conversationVirtualizationThreshold,
+    );
+  });
 });

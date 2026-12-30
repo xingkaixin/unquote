@@ -12,6 +12,7 @@ import {
   buildRecordRows,
   collectAllStringifiedPaths,
   collectStringifiedPaths,
+  materializeRecord,
 } from "../src/lib/tree";
 import { resolveTreePath } from "../src/lib/tree-path";
 
@@ -174,6 +175,26 @@ describe("tree paths", () => {
       "$.payload.inner",
       '$.payload.inner["a.b"][0]',
     ]);
+    expect(collectStringifiedPaths(record, new Set(["$.payload"]))).toEqual([
+      "$.payload",
+      "$.payload.inner",
+    ]);
+    expect(collectStringifiedPaths(record, new Set(["$.payload", "$.payload.inner"]))).toEqual([
+      "$.payload",
+      "$.payload.inner",
+      '$.payload.inner["a.b"][0]',
+    ]);
+  });
+
+  it("handles failed and preview records in stringified path collection and materialization", () => {
+    const failed = parseInput("not-json", { forcedFormat: "jsonl" }).records[0]!;
+    const parsed = parseInput('{"ok":true}', { forcedFormat: "jsonl" }).records[0]!;
+    const preview = parsePreviewJsonlRecordLine('{"ok":true}', 1);
+
+    expect(collectAllStringifiedPaths(failed)).toEqual([]);
+    expect(materializeRecord(failed)).toBeNull();
+    expect(materializeRecord(parsed)).toEqual({ ok: true });
+    expect(() => materializeRecord(preview)).toThrow(/preview record/i);
   });
 
   it("collects a Preview Record's nested fields", () => {

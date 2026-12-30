@@ -13,8 +13,8 @@ export interface DisplayTreeRow {
   valueText: string;
   comma: boolean;
   showToggle: boolean;
-  displayIndex?: number | undefined;
-  interactiveIndex?: number | undefined;
+  displayIndex: number;
+  interactiveIndex: number;
 }
 
 const isContainer = (row: TreeRow) => row.kind === "object" || row.kind === "array";

@@ -70,11 +70,19 @@ export const materializeRecord = (record: JsonlRecord) => {
   return materializeNode(record.node);
 };
 
-// Expand All walks only containers and stringified leaves, skipping plain
-// primitives and per-node walk contexts to keep 86K-node collection fast.
-const collectAllPathsFromNode = (node: JsonNode, path: string, output: Set<string>) => {
+// Walk only containers and stringified leaves, skipping plain primitives and
+// per-node walk contexts to keep 86K-node collection fast.
+const collectPathsFromNode = (
+  node: JsonNode,
+  path: string,
+  expandedStringifiedPaths: ReadonlySet<string> | null,
+  output: Set<string>,
+) => {
   if (isStringifiedNode(node)) {
     output.add(path);
+    if (expandedStringifiedPaths !== null && !expandedStringifiedPaths.has(path)) {
+      return;
+    }
   }
   if (!hasJsonNodeChildren(node)) {
     return;
@@ -84,8 +92,8 @@ const collectAllPathsFromNode = (node: JsonNode, path: string, output: Set<strin
   if (Array.isArray(children)) {
     for (let index = 0; index < children.length; index += 1) {
       const child = children[index]!;
-      if (child.children !== undefined || isStringifiedNode(child)) {
-        collectAllPathsFromNode(child, `${path}[${index}]`, output);
+      if (hasJsonNodeChildren(child) || isStringifiedNode(child)) {
+        collectPathsFromNode(child, `${path}[${index}]`, expandedStringifiedPaths, output);
       }
     }
     return;
@@ -96,30 +104,10 @@ const collectAllPathsFromNode = (node: JsonNode, path: string, output: Set<strin
       continue;
     }
     const child = children[key]!;
-    if (child.children !== undefined || isStringifiedNode(child)) {
-      collectAllPathsFromNode(child, appendJsonPathKey(path, key), output);
+    if (hasJsonNodeChildren(child) || isStringifiedNode(child)) {
+      collectPathsFromNode(child, appendJsonPathKey(path, key), expandedStringifiedPaths, output);
     }
   }
-};
-
-const collectPaths = (
-  node: JsonNode,
-  expandedStringifiedPaths: ReadonlySet<string>,
-  output: Set<string>,
-  pathText = "$",
-) => {
-  walkJsonNode(
-    node,
-    (ctx) => {
-      if (!isStringifiedNode(ctx.node)) {
-        return true;
-      }
-      const path = ctx.resolvePath!().jsonPath;
-      output.add(path);
-      return expandedStringifiedPaths.has(path);
-    },
-    { jsonPath: pathText, lazyPath: true },
-  );
 };
 
 const collectRecordStringifiedPaths = (
@@ -139,11 +127,7 @@ const collectRecordStringifiedPaths = (
   }
 
   const output = new Set<string>();
-  if (expandedStringifiedPaths === null) {
-    collectAllPathsFromNode(record.node, "$", output);
-  } else {
-    collectPaths(record.node, expandedStringifiedPaths, output);
-  }
+  collectPathsFromNode(record.node, "$", expandedStringifiedPaths, output);
   return [...output];
 };
 

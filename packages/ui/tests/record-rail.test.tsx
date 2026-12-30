@@ -155,6 +155,24 @@ describe("RecordRail", () => {
     expect(scrollIntoView.mock.instances[0]).toHaveAttribute("data-record-id", "record-4");
   });
 
+  it("scrolls a virtualized rail to the record a scroll intent targets", async () => {
+    const total = recordRailVirtualizationThreshold + 40;
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo;
+    renderRail(buildRecords(total), {
+      scrollIntent: { kind: "record", recordId: `record-${total - 10}` },
+    });
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    expect(scrollTo).toHaveBeenCalled();
+  });
+
+  it("shows an empty state when no records are visible", () => {
+    renderRail([]);
+    expect(screen.queryByRole("list", { name: "Records" })).not.toBeInTheDocument();
+  });
+
   it("does not mount non-virtualized rows when records cross above the virtualization threshold", () => {
     const smallRecords = buildRecords(5);
     const largeRecords = buildRecords(recordRailVirtualizationThreshold + 340);
