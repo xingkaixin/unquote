@@ -921,4 +921,86 @@ describe("tool call and result pairing", () => {
     expect(model.resolveToolName(message)).toBeUndefined();
     expect(model.resolveToolStatus(message)).toBe("pending");
   });
+
+  it("canonicalizes events with 0, 1, and many conversation items and counts mixed turn scopes accurately", () => {
+    const singleItem: AgentConversationItem = { id: "conv-single", role: "user" };
+    const dupSingle: AgentConversationItem = { id: "conv-single", role: "assistant" };
+    const multiA: AgentConversationItem = { id: "conv-multi-a", role: "thinking" };
+    const multiB: AgentConversationItem = { id: "conv-multi-b", role: "tool_call" };
+    const multiDup: AgentConversationItem = { id: "conv-multi-a", role: "tool_result" };
+    const multiResult: AgentConversationItem = { id: "conv-result", role: "tool_result" };
+
+    const model = createAgentSessionModel(
+      session([
+        {
+          ...event("ev-zero", "record-1", []),
+          sessionEvidence: [{ kind: "turn-lifecycle", phase: "start" }],
+        },
+        {
+          ...event("ev-one", "record-2", [singleItem]),
+          turnIndex: 1,
+          sessionEvidence: [
+            { kind: "model-output", role: "user", conversationItemId: singleItem.id },
+          ],
+        },
+        {
+          ...event("ev-one-dup", "record-3", [dupSingle]),
+          turnIndex: 1,
+          sessionEvidence: [
+            { kind: "model-output", role: "assistant", conversationItemId: dupSingle.id },
+          ],
+        },
+        {
+          ...event("ev-many", "record-4", [multiA, multiB, multiDup]),
+          turnIndex: 2,
+          sessionEvidence: [
+            {
+              kind: "model-output",
+              role: "reasoning",
+              turnId: "explicit-turn",
+              conversationItemId: multiA.id,
+            },
+            {
+              kind: "tool-lifecycle",
+              phase: "call",
+              toolName: "Bash",
+              callId: "c1",
+              turnId: "explicit-turn",
+              conversationItemId: multiB.id,
+            },
+          ],
+        },
+        {
+          ...event("ev-result", "record-5", [multiResult]),
+          turnIndex: 2,
+          sessionEvidence: [
+            {
+              kind: "tool-lifecycle",
+              phase: "result",
+              status: "completed",
+              callId: "c1",
+              turnId: "explicit-turn",
+              conversationItemId: multiResult.id,
+            },
+          ],
+        },
+      ]),
+    );
+
+    expect(model.integrityIssues).toEqual([
+      { kind: "duplicate-conversation-id", id: "conv-single" },
+      { kind: "duplicate-conversation-id", id: "conv-multi-a" },
+    ]);
+    // Three distinct turn scopes: synthetic ("ev-zero"), fallback index 1, explicit "explicit-turn".
+    expect(model.turnCount).toBe(3);
+    expect(model.resolveToolName(multiB)).toBe("Bash");
+    expect(model.resolveToolStatus(multiB)).toBe("completed");
+    expect(model.resolveToolStatus(multiResult)).toBe("completed");
+    expect(model.trajectory.items.map((item) => item.selection)).toEqual([
+      { kind: "conversation", id: "conv-single", recordId: "record-2" },
+      { kind: "event", id: "ev-one-dup", recordId: "record-3" },
+      { kind: "conversation", id: "conv-multi-a", recordId: "record-4" },
+      { kind: "conversation", id: "conv-multi-b", recordId: "record-4" },
+    ]);
+  });
 });

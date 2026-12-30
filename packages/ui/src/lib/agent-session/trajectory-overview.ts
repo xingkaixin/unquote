@@ -14,6 +14,8 @@ const MINIMUM_BUCKET_WIDTH_PX = 6;
 
 const MAXIMUM_BUCKET_COUNT = 512;
 
+const ITEM_KIND_COUNT = 8;
+
 export interface AgentTrajectoryOverviewBucket {
   readonly count: number;
   readonly interval: AgentTrajectoryTimeRange | null;
@@ -31,12 +33,33 @@ export interface AgentTrajectoryOverview {
 
 interface MutableOverviewBucket {
   count: number;
-  interval: AgentTrajectoryTimeRange | null;
+  interval: { start: number; end: number } | null;
   status: AgentTrajectoryStatus | null;
+  statusRank: number;
   kind: AgentTrajectoryItemKind | null;
   kindCount: number;
-  kindCounts: Map<AgentTrajectoryItemKind, number> | null;
 }
+
+const kindIndexFor = (kind: AgentTrajectoryItemKind): number => {
+  switch (kind) {
+    case "user":
+      return 0;
+    case "system":
+      return 1;
+    case "assistant":
+      return 2;
+    case "reasoning":
+      return 3;
+    case "tool":
+      return 4;
+    case "subagent":
+      return 5;
+    case "compaction":
+      return 6;
+    case "api-error":
+      return 7;
+  }
+};
 
 export const trajectoryOverviewBucketCount = (widthPx: number, timedItemCount: number) => {
   if (!Number.isFinite(timedItemCount) || timedItemCount <= 0) {
@@ -55,9 +78,9 @@ const emptyBuckets = (bucketCount: number) => {
       count: 0,
       interval: null,
       status: null,
+      statusRank: -1,
       kind: null,
       kindCount: 0,
-      kindCounts: null,
     });
   }
   return buckets;
@@ -72,39 +95,45 @@ const statusPriority = (status: AgentTrajectoryStatus) => {
 
 const includeBucketFact = (
   bucket: MutableOverviewBucket,
-  interval: AgentTrajectoryTimeRange,
+  start: number,
+  end: number,
   status: AgentTrajectoryStatus,
-  kind?: AgentTrajectoryItemKind,
 ) => {
   bucket.count += 1;
-  bucket.interval = bucket.interval
-    ? {
-        start: Math.min(bucket.interval.start, interval.start),
-        end: Math.max(bucket.interval.end, interval.end),
-      }
-    : interval;
-  if (!bucket.status || statusPriority(status) > statusPriority(bucket.status)) {
+  if (bucket.interval) {
+    if (start < bucket.interval.start) {
+      bucket.interval.start = start;
+    }
+    if (end > bucket.interval.end) {
+      bucket.interval.end = end;
+    }
+  } else {
+    bucket.interval = { start, end };
+  }
+  const rank = statusPriority(status);
+  if (rank > bucket.statusRank) {
+    bucket.statusRank = rank;
     bucket.status = status;
-  }
-  if (kind === undefined) {
-    return;
-  }
-  bucket.kindCounts ??= new Map();
-  const kindCount = (bucket.kindCounts.get(kind) ?? 0) + 1;
-  bucket.kindCounts.set(kind, kindCount);
-  if (kindCount > bucket.kindCount) {
-    bucket.kindCount = kindCount;
-    bucket.kind = kind;
   }
 };
 
-const bucketIndexFor = (time: number, viewport: AgentTrajectoryTimeRange, bucketCount: number) => {
-  const span = viewport.end - viewport.start;
-  if (span <= 0 || !Number.isFinite(span)) {
-    return 0;
+const includeLaneFact = (
+  bucket: MutableOverviewBucket,
+  kindCounts: Int32Array,
+  bucketIndex: number,
+  start: number,
+  end: number,
+  status: AgentTrajectoryStatus,
+  kind: AgentTrajectoryItemKind,
+) => {
+  includeBucketFact(bucket, start, end, status);
+  const slot = bucketIndex * ITEM_KIND_COUNT + kindIndexFor(kind);
+  const nextKindCount = kindCounts[slot]! + 1;
+  kindCounts[slot] = nextKindCount;
+  if (nextKindCount > bucket.kindCount) {
+    bucket.kindCount = nextKindCount;
+    bucket.kind = kind;
   }
-  const ratio = (Math.min(viewport.end, Math.max(viewport.start, time)) - viewport.start) / span;
-  return Math.min(bucketCount - 1, Math.max(0, Math.floor(ratio * bucketCount)));
 };
 
 const midpoint = (interval: AgentTrajectoryTimeRange) =>
@@ -150,34 +179,72 @@ export const createAgentTrajectoryOverview = (
         tool: emptyBuckets(count),
       }
     : null;
+  const laneKindCounts: Record<AgentTrajectoryLane, Int32Array> | null = includeLanes
+    ? {
+        activity: new Int32Array(count * ITEM_KIND_COUNT),
+        model: new Int32Array(count * ITEM_KIND_COUNT),
+        tool: new Int32Array(count * ITEM_KIND_COUNT),
+      }
+    : null;
   const turnBoundaries = emptyBuckets(count);
-  const bucketIndex = (time: number) =>
-    scale
-      ? Math.min(count - 1, Math.max(0, Math.floor(scale.toRatio(time) * count)))
-      : bucketIndexFor(time, activeViewport, count);
 
-  if (lanes) {
+  const maxIndex = count - 1;
+  const linearViewport =
+    scale && scale.gaps.length > 0 ? null : (scale?.viewport ?? activeViewport);
+  const linearSpan = linearViewport ? linearViewport.end - linearViewport.start : 0;
+  const useLinearIndex = linearViewport !== null && linearSpan > 0 && Number.isFinite(linearSpan);
+  const linearStart = linearViewport ? linearViewport.start : 0;
+  const linearEnd = linearViewport ? linearViewport.end : 0;
+
+  const bucketIndex = (time: number) => {
+    if (useLinearIndex) {
+      const clamped = time < linearStart ? linearStart : time > linearEnd ? linearEnd : time;
+      const index = Math.floor(((clamped - linearStart) / linearSpan) * count);
+      return index > maxIndex ? maxIndex : index < 0 ? 0 : index;
+    }
+    if (scale) {
+      const index = Math.floor(scale.toRatio(time) * count);
+      return index > maxIndex ? maxIndex : index < 0 ? 0 : index;
+    }
+    return 0;
+  };
+
+  if (lanes && laneKindCounts) {
     for (const item of presentation.items) {
-      if (!item.interval || !trajectoryRangesOverlap(item.interval, activeViewport)) {
+      const interval = item.interval;
+      if (!interval || !trajectoryRangesOverlap(interval, activeViewport)) {
         continue;
       }
-      const index = bucketIndex(midpoint(item.interval));
-      includeBucketFact(lanes[item.lane][index]!, item.interval, item.item.status, item.item.kind);
+      const index = bucketIndex(midpoint(interval));
+      includeLaneFact(
+        lanes[item.lane][index]!,
+        laneKindCounts[item.lane],
+        index,
+        interval.start,
+        interval.end,
+        item.item.status,
+        item.item.kind,
+      );
     }
   }
 
-  for (const turn of presentation.groups) {
-    const status = turn.turn?.status;
-    if (!status) {
+  for (const group of presentation.groups) {
+    const turn = group.turn;
+    const status = turn?.status;
+    if (!turn || !status) {
       continue;
     }
-    for (const time of [turn.turn?.startedAt, turn.turn?.endedAt]) {
-      const point = finiteTrajectoryNumber(time);
-      if (point === undefined || point < activeViewport.start || point > activeViewport.end) {
-        continue;
-      }
-      const index = bucketIndex(point);
-      includeBucketFact(turnBoundaries[index]!, { start: point, end: point }, status);
+    const startedAt = finiteTrajectoryNumber(turn.startedAt);
+    if (
+      startedAt !== undefined &&
+      startedAt >= activeViewport.start &&
+      startedAt <= activeViewport.end
+    ) {
+      includeBucketFact(turnBoundaries[bucketIndex(startedAt)]!, startedAt, startedAt, status);
+    }
+    const endedAt = finiteTrajectoryNumber(turn.endedAt);
+    if (endedAt !== undefined && endedAt >= activeViewport.start && endedAt <= activeViewport.end) {
+      includeBucketFact(turnBoundaries[bucketIndex(endedAt)]!, endedAt, endedAt, status);
     }
   }
 

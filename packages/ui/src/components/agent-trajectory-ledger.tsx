@@ -340,6 +340,16 @@ const LedgerRow = (
   );
 };
 
+const findRowIndexByItemId = (rows: readonly AgentTrajectoryLedgerRow[], itemId: string) => {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.type === "item" && row.item.item.id === itemId) {
+      return index;
+    }
+  }
+  return undefined;
+};
+
 export interface AgentTrajectoryLedgerProps {
   rows: readonly AgentTrajectoryLedgerRow[];
   selectedItemId: string | undefined;
@@ -355,15 +365,6 @@ export const AgentTrajectoryLedger = (props: AgentTrajectoryLedgerProps) => {
   const shouldVirtualize = createMemo(
     () => props.rows.length > trajectoryLedgerVirtualizationThreshold,
   );
-  const itemIndexById = createMemo(() => {
-    const indexById = new Map<string, number>();
-    props.rows.forEach((row, index) => {
-      if (row.type === "item") {
-        indexById.set(row.item.item.id, index);
-      }
-    });
-    return indexById;
-  });
   const rowVirtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>(() => {
     const rows = props.rows;
     return {
@@ -377,11 +378,14 @@ export const AgentTrajectoryLedger = (props: AgentTrajectoryLedgerProps) => {
   });
 
   createEffect(
-    () => ({
-      selectedItemId: props.selectedItemId,
-      index: props.selectedItemId ? itemIndexById().get(props.selectedItemId) : undefined,
-      virtualized: shouldVirtualize(),
-    }),
+    () => {
+      const selectedItemId = props.selectedItemId;
+      return {
+        selectedItemId,
+        index: selectedItemId ? findRowIndexByItemId(props.rows, selectedItemId) : undefined,
+        virtualized: shouldVirtualize(),
+      };
+    },
     ({ selectedItemId, index, virtualized }) => {
       if (!selectedItemId || index === undefined) {
         lastScrolledItemId = undefined;

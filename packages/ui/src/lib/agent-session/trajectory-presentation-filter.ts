@@ -113,12 +113,24 @@ export const filterAgentTrajectoryPresentation = (
     return { visibleItems: presentation.items, ledgerRows };
   }
 
+  const totalItems = presentation.items.length;
   const visibleItems: AgentTrajectoryPresentationItem[] = [];
-  const visibleItemSet = new Set<AgentTrajectoryPresentationItem>();
-  for (const item of presentation.items) {
+  let visibleMask: Uint8Array | null = new Uint8Array(totalItems);
+  let visibleSet: Set<AgentTrajectoryPresentationItem> | null = null;
+
+  for (let index = 0; index < totalItems; index += 1) {
+    const item = presentation.items[index]!;
+    if (visibleMask && item.ordinal !== index) {
+      visibleSet = new Set(visibleItems);
+      visibleMask = null;
+    }
     if (matchesFilter(item, query, kind, status, toolName, timeRange)) {
       visibleItems.push(item);
-      visibleItemSet.add(item);
+      if (visibleMask) {
+        visibleMask[index] = 1;
+      } else {
+        visibleSet!.add(item);
+      }
     }
   }
 
@@ -126,12 +138,16 @@ export const filterAgentTrajectoryPresentation = (
   const setSize = visibleItems.length;
   let positionInSet = 0;
   for (const group of presentation.groups) {
-    const visibleGroupItems = group.items.filter((item) => visibleItemSet.has(item));
-    if (visibleGroupItems.length === 0) {
-      continue;
-    }
-    ledgerRows.push({ type: "turn-header", group });
-    for (const item of visibleGroupItems) {
+    let headerAdded = false;
+    for (const item of group.items) {
+      const visible = visibleMask ? visibleMask[item.ordinal] === 1 : visibleSet!.has(item);
+      if (!visible) {
+        continue;
+      }
+      if (!headerAdded) {
+        ledgerRows.push({ type: "turn-header", group });
+        headerAdded = true;
+      }
       positionInSet += 1;
       ledgerRows.push({ type: "item", group, item, positionInSet, setSize });
     }

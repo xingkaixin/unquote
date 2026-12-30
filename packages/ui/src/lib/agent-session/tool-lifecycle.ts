@@ -8,7 +8,11 @@ import type {
   AgentToolResultEvidence,
 } from "./session-types";
 import type { AgentToolStatus } from "./model-types";
-import type { CanonicalAgentEvent, CanonicalAgentSession } from "./identity";
+import {
+  findCanonicalConversationItem,
+  type CanonicalAgentEvent,
+  type CanonicalAgentSession,
+} from "./identity";
 import {
   createToolCorrelationGroups,
   forEachToolCorrelationGroup,
@@ -17,7 +21,6 @@ import {
   toolCorrelationScope,
   type ToolCorrelationResolution,
 } from "./tool-correlation";
-import { trajectoryTurnIdFor } from "./trajectory-turns";
 
 export interface AgentToolLifecycleState {
   status: AgentToolStatus;
@@ -99,7 +102,7 @@ const stateForEvidence = (
 
 const assignEvidenceState = (
   states: Map<AgentConversationItem, AgentToolLifecycleState>,
-  occurrence: AgentToolCallOccurrence | AgentToolResultOccurrence | undefined,
+  occurrence: AgentToolCallOccurrence | undefined | AgentToolResultOccurrence,
   state: AgentToolLifecycleState,
 ) => {
   if (occurrence?.conversationItem) {
@@ -132,7 +135,9 @@ export const createAgentToolLifecycleIndex = (
   const evidenceEvents: AgentSessionEvidenceEvent[] = [];
   const stateByConversationItem = new Map<AgentConversationItem, AgentToolLifecycleState>();
   const groupedEvidence = new Set<AgentToolLifecycleEvidence>();
-  const turnIds = new Set<string>();
+  const evidenceTurnIds = new Set<string>();
+  const fallbackTurnIndices = new Set<number>();
+  const syntheticTurnEventIds = new Set<string>();
   const evidenceGroups = createToolCorrelationGroups<
     AgentToolCallOccurrence,
     AgentToolResultOccurrence,
@@ -141,20 +146,35 @@ export const createAgentToolLifecycleIndex = (
 
   for (const canonicalEvent of session.events) {
     const { event } = canonicalEvent;
+    const sourceEvidence = event.sessionEvidence;
+    if (!sourceEvidence || sourceEvidence.length === 0) {
+      continue;
+    }
+
+    const eventTurnIndex = finiteTurnIndex(event.turnIndex);
     const indexedEvidence: AgentSessionEvidence[] = [];
-    for (const evidence of event.sessionEvidence ?? []) {
+    for (const evidence of sourceEvidence) {
       indexedEvidence.push(evidence);
-      const turnId = trajectoryTurnIdFor(event, evidence);
-      if (turnId) {
-        turnIds.add(turnId);
+      if (evidence.turnId) {
+        evidenceTurnIds.add(evidence.turnId);
+      } else {
+        const turnIndex =
+          (evidence.kind === "turn-lifecycle" ? finiteTurnIndex(evidence.turnIndex) : undefined) ??
+          eventTurnIndex;
+        if (turnIndex !== undefined) {
+          fallbackTurnIndices.add(turnIndex);
+        } else if (evidence.kind === "turn-lifecycle") {
+          syntheticTurnEventIds.add(event.id);
+        }
       }
+
       if (evidence.kind !== "tool-lifecycle") {
         continue;
       }
 
       const conversationItem =
         evidence.phase !== "completion" && evidence.conversationItemId
-          ? canonicalEvent.conversationItemById.get(evidence.conversationItemId)
+          ? findCanonicalConversationItem(canonicalEvent, evidence.conversationItemId)
           : undefined;
       const callId = nonEmptyString(evidence.callId);
       if (!callId) {
@@ -178,7 +198,7 @@ export const createAgentToolLifecycleIndex = (
 
       const group = toolCorrelationGroupFor(
         evidenceGroups,
-        toolCorrelationScope(evidence.turnId, finiteTurnIndex(event.turnIndex)),
+        toolCorrelationScope(evidence.turnId, eventTurnIndex),
         callId,
       );
       groupedEvidence.add(evidence);
@@ -190,9 +210,7 @@ export const createAgentToolLifecycleIndex = (
         group.completions.push(lifecycleOccurrence(evidence, event, conversationItem));
       }
     }
-    if (indexedEvidence.length > 0) {
-      evidenceEvents.push({ evidence: indexedEvidence, canonicalEvent });
-    }
+    evidenceEvents.push({ evidence: indexedEvidence, canonicalEvent });
   }
 
   const orderedGroups: AgentToolLifecycleResolution[] = [];
@@ -207,6 +225,6 @@ export const createAgentToolLifecycleIndex = (
     groups: orderedGroups,
     groupedEvidence,
     stateByConversationItem,
-    turnCount: turnIds.size,
+    turnCount: evidenceTurnIds.size + fallbackTurnIndices.size + syntheticTurnEventIds.size,
   };
 };

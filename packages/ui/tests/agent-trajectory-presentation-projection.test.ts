@@ -466,4 +466,64 @@ describe("agent trajectory presentation: projection", () => {
 
     expect(presentation.items.map((item) => item.summary)).toEqual(["shell", ""]);
   });
+
+  it("matches cold and warm search parity across preview, label-only, and tool-only items with zero warnings", () => {
+    const withBlock = {
+      ...eventFor("ev-block", "Block label", "Event preview fallback"),
+      conversationItems: [
+        {
+          id: "conv-block",
+          role: "assistant" as const,
+          block: { type: "text" as const, text: "  Block\n\tcontent   needle-block  " },
+        },
+      ],
+    };
+    const withPreview = eventFor("ev-preview", "Preview label", "  needle-preview  ");
+    const labelOnly = eventFor("ev-label", "  needle-label  ", "   ");
+    const toolOnly = eventFor("ev-tool", "   ", "   ");
+
+    const items = [
+      {
+        ...assistantItemFor("ev-block"),
+        selection: { kind: "conversation" as const, id: "conv-block", recordId: "record-ev-block" },
+      },
+      assistantItemFor("ev-preview"),
+      assistantItemFor("ev-label"),
+      toolItemFor("ev-tool", "completed", { toolName: "needle-tool", callId: "call-42" }),
+    ];
+    const events = [withBlock, withPreview, labelOnly, toolOnly];
+    const baseModel = modelFor(events, items);
+    const model: AgentSessionModel = {
+      ...baseModel,
+      resolveDetail(selection) {
+        if (selection?.kind === "conversation" && selection.id === "conv-block") {
+          return {
+            event: withBlock,
+            conversationItem: withBlock.conversationItems[0]!,
+            recordId: withBlock.recordId,
+          };
+        }
+        return baseModel.resolveDetail(selection);
+      },
+    };
+
+    const presentation = createAgentTrajectoryPresentation(model);
+    expect(presentation.unattachedWarningGroups).toEqual([]);
+    expect(presentation.items.every((entry) => entry.warningGroups.length === 0)).toBe(true);
+    expect(presentation.items.map((entry) => entry.summary)).toEqual([
+      "Block content needle-block",
+      "needle-preview",
+      "needle-label",
+      "needle-tool",
+    ]);
+
+    const coldTexts = presentation.items.map((entry) => entry.searchText);
+    const warmTexts = presentation.items.map((entry) => entry.searchText);
+    expect(warmTexts).toEqual(coldTexts);
+    expect(coldTexts[0]).toContain("block label\nblock content needle-block");
+    expect(coldTexts[1]).toContain("preview label\nneedle-preview");
+    expect(coldTexts[2]).toContain("needle-label\nassistant");
+    expect(coldTexts[2]).not.toContain("needle-label\nneedle-label");
+    expect(coldTexts[3]).toContain("tool\ncompleted\nneedle-tool\ncall-42");
+  });
 });

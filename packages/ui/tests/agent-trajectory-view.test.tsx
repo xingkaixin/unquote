@@ -995,4 +995,30 @@ describe("AgentTrajectoryView", () => {
     expect(() => renderView({ model: deepFreeze(model) })).not.toThrow();
     expect(document.querySelector("[data-trajectory-ready]")).toBeInTheDocument();
   });
+
+  it("defers ledger time-range filtering on large virtualized sessions while updating overview immediately", async () => {
+    const itemCount = trajectoryLedgerVirtualizationThreshold + 40;
+    const items = Array.from({ length: itemCount }, (_, index) =>
+      itemFor(`defer-${index}`, { timestamp: index * 10 }),
+    );
+    renderView({ model: modelFor(items) });
+
+    expect(screen.getByText(`${itemCount} of ${itemCount} visible`)).toBeInTheDocument();
+
+    const overview = document.querySelector("[data-trajectory-overview]");
+    fireEvent.change(screen.getByLabelText("Range start"), { target: { value: "1000" } });
+    flush();
+
+    expect(overview?.getAttribute("data-viewport-start")).toBe("995");
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeEnabled();
+    expect(screen.getByText(`${itemCount} of ${itemCount} visible`)).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText("100 of 200 visible")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    flush();
+    expect(screen.getByText(`${itemCount} of ${itemCount} visible`)).toBeInTheDocument();
+  });
 });

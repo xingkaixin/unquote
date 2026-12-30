@@ -457,4 +457,96 @@ describe("codexRolloutAdapter: response-items", () => {
       { kind: "system", lane: "activity" },
     ]);
   });
+
+  it("skips JSON.parse on non-object shell outputs while detecting failed JSON object outputs", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    const builder = codexRolloutAdapter.createBuilder();
+    builder.push(
+      parsedLine(
+        {
+          type: "event_msg",
+          payload: { type: "task_started", turn_id: "turn-output-guard" },
+        },
+        1,
+      ),
+    );
+    const nonObjectOutputs = [
+      "   Command: pnpm test\nAll tests passed\n",
+      "[1, 2, 3]",
+      '  "plain json string"  ',
+      "{unterminated object",
+      "   ",
+    ];
+    nonObjectOutputs.forEach((output, index) => {
+      builder.push(
+        parsedLine(
+          {
+            type: "response_item",
+            payload: {
+              type: "function_call_output",
+              call_id: `call-shell-${index}`,
+              output,
+            },
+          },
+          index + 2,
+        ),
+      );
+    });
+
+    const sessionNonJson = builder.finish([]);
+    expect(parse).not.toHaveBeenCalled();
+    expect(
+      sessionNonJson.events.slice(1).map((event) => {
+        const evidence = event.sessionEvidence?.[0];
+        return evidence?.kind === "tool-lifecycle" && evidence.phase === "result"
+          ? evidence.status
+          : undefined;
+      }),
+    ).toEqual(["completed", "completed", "completed", "completed", "completed"]);
+
+    const jsonBuilder = codexRolloutAdapter.createBuilder();
+    jsonBuilder.push(
+      parsedLine(
+        {
+          type: "event_msg",
+          payload: { type: "task_started", turn_id: "turn-json-outputs" },
+        },
+        1,
+      ),
+    );
+    const jsonOutputs = [
+      '  \n {"metadata":{"exit_code":2}} \r\n ',
+      '{"exit_code":1}',
+      '{"success":false}',
+      '{"exit_code":0}',
+      "{ not valid json }",
+    ];
+    jsonOutputs.forEach((output, index) => {
+      jsonBuilder.push(
+        parsedLine(
+          {
+            type: "response_item",
+            payload: {
+              type: "function_call_output",
+              call_id: `call-json-${index}`,
+              output,
+            },
+          },
+          index + 2,
+        ),
+      );
+    });
+
+    const sessionJson = jsonBuilder.finish([]);
+    expect(parse).toHaveBeenCalledTimes(jsonOutputs.length);
+    expect(
+      sessionJson.events.slice(1).map((event) => {
+        const evidence = event.sessionEvidence?.[0];
+        return evidence?.kind === "tool-lifecycle" && evidence.phase === "result"
+          ? evidence.status
+          : undefined;
+      }),
+    ).toEqual(["failed", "failed", "failed", "completed", "completed"]);
+    expect(sessionJson.events[1]?.preview).toBe('{"metadata":{"exit_code":2}}');
+  });
 });

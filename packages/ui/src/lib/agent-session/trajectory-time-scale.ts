@@ -45,6 +45,190 @@ const linearTimeScale = (
   fromRatio: (ratio) => viewport.start + Math.min(1, Math.max(0, ratio)) * span,
 });
 
+const splitRangeWithPoints = (
+  rangeStart: number,
+  rangeEnd: number,
+  points: number[],
+  minGap: number,
+  out: AgentTrajectoryTimeRange[],
+) => {
+  points.sort((left, right) => left - right);
+  let cursor = rangeStart;
+  for (const point of points) {
+    if (point - cursor > minGap) {
+      out.push({ start: cursor, end: point });
+    }
+    if (point > cursor) {
+      cursor = point;
+    }
+  }
+  if (rangeEnd - cursor > minGap) {
+    out.push({ start: cursor, end: rangeEnd });
+  }
+};
+
+const collectTurnPoint = (
+  time: number | undefined,
+  active: AgentTrajectoryTimeRange,
+  visit: (point: number) => void,
+) => {
+  const point = finiteTrajectoryNumber(time);
+  if (point !== undefined && point >= active.start && point <= active.end) {
+    visit(point);
+  }
+};
+
+const findIdleGapsSortedFallback = (
+  presentation: AgentTrajectoryPresentation,
+  active: AgentTrajectoryTimeRange,
+  minGap: number,
+): AgentTrajectoryTimeRange[] => {
+  const covered: { start: number; end: number }[] = [];
+  for (const item of presentation.items) {
+    const interval = item.interval;
+    if (!interval || !trajectoryRangesOverlap(interval, active)) {
+      continue;
+    }
+    covered.push({
+      start: Math.max(active.start, interval.start),
+      end: Math.min(active.end, interval.end),
+    });
+  }
+  for (const group of presentation.groups) {
+    const turn = group.turn;
+    if (!turn) {
+      continue;
+    }
+    collectTurnPoint(turn.startedAt, active, (point) => covered.push({ start: point, end: point }));
+    collectTurnPoint(turn.endedAt, active, (point) => covered.push({ start: point, end: point }));
+  }
+  if (covered.length === 0) {
+    return [];
+  }
+
+  covered.sort((left, right) => left.start - right.start);
+  const gaps: AgentTrajectoryTimeRange[] = [];
+  let coveredUntil = active.start;
+  for (const range of covered) {
+    if (range.start - coveredUntil > minGap) {
+      gaps.push({ start: coveredUntil, end: range.start });
+    }
+    if (range.end > coveredUntil) {
+      coveredUntil = range.end;
+    }
+  }
+  if (active.end - coveredUntil > minGap) {
+    gaps.push({ start: coveredUntil, end: active.end });
+  }
+  return gaps;
+};
+
+const findIdleGaps = (
+  presentation: AgentTrajectoryPresentation,
+  active: AgentTrajectoryTimeRange,
+  minGap: number,
+): AgentTrajectoryTimeRange[] => {
+  let hasCovered = false;
+  let monotonic = true;
+  let prevStart = Number.NEGATIVE_INFINITY;
+  let coveredUntil = active.start;
+  const itemGaps: AgentTrajectoryTimeRange[] = [];
+
+  for (const item of presentation.items) {
+    const interval = item.interval;
+    if (!interval || interval.start > active.end || interval.end < active.start) {
+      continue;
+    }
+    const start = interval.start > active.start ? interval.start : active.start;
+    const end = interval.end < active.end ? interval.end : active.end;
+    hasCovered = true;
+    if (start < prevStart) {
+      monotonic = false;
+      break;
+    }
+    prevStart = start;
+    if (start - coveredUntil > minGap) {
+      itemGaps.push({ start: coveredUntil, end: start });
+    }
+    if (end > coveredUntil) {
+      coveredUntil = end;
+    }
+  }
+
+  if (!monotonic) {
+    return findIdleGapsSortedFallback(presentation, active, minGap);
+  }
+
+  if (!hasCovered) {
+    const turnPoints: number[] = [];
+    for (const group of presentation.groups) {
+      const turn = group.turn;
+      if (!turn) {
+        continue;
+      }
+      collectTurnPoint(turn.startedAt, active, (point) => turnPoints.push(point));
+      collectTurnPoint(turn.endedAt, active, (point) => turnPoints.push(point));
+    }
+    if (turnPoints.length === 0) {
+      return [];
+    }
+    const gaps: AgentTrajectoryTimeRange[] = [];
+    splitRangeWithPoints(active.start, active.end, turnPoints, minGap, gaps);
+    return gaps;
+  }
+
+  if (active.end - coveredUntil > minGap) {
+    itemGaps.push({ start: coveredUntil, end: active.end });
+  }
+  if (itemGaps.length === 0) {
+    return [];
+  }
+
+  // Zero-width turn boundaries can only split an existing gap, never open a new
+  // one, and minGap >= 0.25 * span bounds itemGaps to at most three entries.
+  let interiorPointsByGap: (number[] | undefined)[] | null = null;
+  const recordTurnPoint = (point: number) => {
+    for (let index = 0; index < itemGaps.length; index += 1) {
+      const gap = itemGaps[index]!;
+      if (point > gap.start && point < gap.end) {
+        interiorPointsByGap ??= [];
+        let bucket = interiorPointsByGap[index];
+        if (!bucket) {
+          bucket = [];
+          interiorPointsByGap[index] = bucket;
+        }
+        bucket.push(point);
+        return;
+      }
+    }
+  };
+
+  for (const group of presentation.groups) {
+    const turn = group.turn;
+    if (!turn) {
+      continue;
+    }
+    collectTurnPoint(turn.startedAt, active, recordTurnPoint);
+    collectTurnPoint(turn.endedAt, active, recordTurnPoint);
+  }
+
+  if (!interiorPointsByGap) {
+    return itemGaps;
+  }
+
+  const refinedGaps: AgentTrajectoryTimeRange[] = [];
+  for (let index = 0; index < itemGaps.length; index += 1) {
+    const gap = itemGaps[index]!;
+    const points = interiorPointsByGap[index];
+    if (!points) {
+      refinedGaps.push(gap);
+    } else {
+      splitRangeWithPoints(gap.start, gap.end, points, minGap, refinedGaps);
+    }
+  }
+  return refinedGaps;
+};
+
 /**
  * A piecewise-linear axis over the viewport: stretches with no observed
  * activity longer than a quarter of the viewport collapse to a sliver so the
@@ -63,41 +247,8 @@ export const createTrajectoryTimeScale = (
     return null;
   }
 
-  const covered: { start: number; end: number }[] = [];
-  for (const item of presentation.items) {
-    if (!item.interval || !trajectoryRangesOverlap(item.interval, active)) {
-      continue;
-    }
-    covered.push({
-      start: Math.max(active.start, item.interval.start),
-      end: Math.min(active.end, item.interval.end),
-    });
-  }
-  for (const group of presentation.groups) {
-    for (const time of [group.turn?.startedAt, group.turn?.endedAt]) {
-      const point = finiteTrajectoryNumber(time);
-      if (point !== undefined && point >= active.start && point <= active.end) {
-        covered.push({ start: point, end: point });
-      }
-    }
-  }
-  if (covered.length === 0) {
-    return linearTimeScale(active, span);
-  }
-
-  covered.sort((left, right) => left.start - right.start);
   const minGap = Math.max(span * TIME_SCALE_GAP_MIN_FRACTION, TIME_SCALE_GAP_MIN_MS);
-  const gaps: AgentTrajectoryTimeRange[] = [];
-  let coveredUntil = active.start;
-  for (const range of covered) {
-    if (range.start - coveredUntil > minGap) {
-      gaps.push({ start: coveredUntil, end: range.start });
-    }
-    coveredUntil = Math.max(coveredUntil, range.end);
-  }
-  if (active.end - coveredUntil > minGap) {
-    gaps.push({ start: coveredUntil, end: active.end });
-  }
+  const gaps = findIdleGaps(presentation, active, minGap);
   if (gaps.length === 0) {
     return linearTimeScale(active, span);
   }

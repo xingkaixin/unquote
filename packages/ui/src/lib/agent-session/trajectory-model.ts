@@ -1,6 +1,5 @@
 import type {
   AgentCanonicalSelection,
-  AgentConversationItem,
   AgentSession,
   AgentSessionEvidence,
   AgentTimelineEvent,
@@ -16,7 +15,12 @@ import type {
   AgentTrajectoryUserItem,
   AgentTrajectoryWarning,
 } from "./trajectory-types";
-import { canonicalizeAgentSession, type CanonicalAgentSession } from "./identity";
+import {
+  canonicalizeAgentSession,
+  findCanonicalConversationItem,
+  type CanonicalAgentEvent,
+  type CanonicalAgentSession,
+} from "./identity";
 import { createAgentToolLifecycleIndex, type AgentToolLifecycleIndex } from "./tool-lifecycle";
 import {
   mergeTokenUsage,
@@ -53,11 +57,14 @@ interface TrajectoryDraftState {
 }
 
 const selectionFor = (
-  event: AgentTimelineEvent,
+  canonicalEvent: CanonicalAgentEvent,
   conversationItemId: string | undefined,
-  canonicalConversationItemById: ReadonlyMap<string, AgentConversationItem>,
 ): AgentCanonicalSelection => {
-  if (conversationItemId && canonicalConversationItemById.has(conversationItemId)) {
+  const { event } = canonicalEvent;
+  if (
+    conversationItemId &&
+    findCanonicalConversationItem(canonicalEvent, conversationItemId) !== undefined
+  ) {
     return { kind: "conversation", id: conversationItemId, recordId: event.recordId };
   }
   return { kind: "event", id: event.id, recordId: event.recordId };
@@ -223,13 +230,11 @@ const collectEvidence = (
   tools: TrajectoryToolProjector,
   turns: TrajectoryTurnTracker,
 ) => {
-  for (const {
-    evidence: evidenceList,
-    canonicalEvent: { event, conversationItemById },
-  } of toolLifecycle.evidenceEvents) {
+  for (const { evidence: evidenceList, canonicalEvent } of toolLifecycle.evidenceEvents) {
+    const { event } = canonicalEvent;
     let evidenceIndex = 0;
     for (const evidence of evidenceList) {
-      const selection = selectionFor(event, conversationItemIdFor(evidence), conversationItemById);
+      const selection = selectionFor(canonicalEvent, conversationItemIdFor(evidence));
       const source = warningSourceFor(event, selection);
       const turn = turns.observe(event, evidence, source);
       appendEvidence(state, tools, turns, evidence, {

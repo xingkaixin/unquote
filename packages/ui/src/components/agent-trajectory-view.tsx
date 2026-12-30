@@ -1,5 +1,13 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, createDeferred, createEffect, createMemo } from "solid-js";
+import {
+  For,
+  Show,
+  createDeferred,
+  createEffect,
+  createMemo,
+  createSignal,
+  untrack,
+} from "solid-js";
 import { isFullRecord, isParsed, stringifyJsonNodeBounded } from "@unquote/core";
 import type { FullJsonNode, JsonlRecord } from "@unquote/core";
 import type { MessageKey } from "../i18n/i18n";
@@ -19,6 +27,7 @@ import {
   type AgentTrajectoryFilterKind,
   type AgentTrajectoryFilterStatus,
   type AgentTrajectoryPresentationSummary,
+  type AgentTrajectoryTimeRange,
 } from "../lib/agent-session/trajectory-presentation";
 import type { TrajectoryFilters } from "../lib/trajectory-filters";
 import { AgentTrajectoryDetail, type TrajectoryRawJson } from "./agent-trajectory-detail";
@@ -28,7 +37,10 @@ import {
   trajectoryKindMessageKey,
   trajectoryStatusMessageKey,
 } from "./agent-trajectory-format";
-import { AgentTrajectoryLedger } from "./agent-trajectory-ledger";
+import {
+  AgentTrajectoryLedger,
+  trajectoryLedgerVirtualizationThreshold,
+} from "./agent-trajectory-ledger";
 import { AgentTrajectoryOverview } from "./agent-trajectory-overview";
 import { AgentTrajectoryToolSummaryTable } from "./agent-trajectory-tool-summary";
 import { Button } from "./button";
@@ -311,6 +323,10 @@ const getCachedRawJson = (node: FullJsonNode): TrajectoryRawJson => {
   return cached;
 };
 
+// Coalesce range-slider pointer drags for virtualized ledgers so the Overview
+// stays responsive while the ledger settles once the thumb pauses.
+const LEDGER_TIME_RANGE_DEFER_MS = 80;
+
 export interface AgentTrajectoryViewProps {
   model: AgentSessionModel;
   // Streamed sources hold Preview Records; these swap in and request the
@@ -330,6 +346,33 @@ export const AgentTrajectoryView = (props: AgentTrajectoryViewProps) => {
   const isCompact = () => props.isCompact ?? false;
   const deferredQuery = createDeferred(() => props.filters.query);
   const presentation = createMemo(() => createAgentTrajectoryPresentation(props.model));
+  const shouldDeferTimeRange = createMemo(
+    () => presentation().items.length > trajectoryLedgerVirtualizationThreshold,
+  );
+  const [deferredTimeRange, setDeferredTimeRange] = createSignal<AgentTrajectoryTimeRange | null>(
+    untrack(() => props.filters.timeRange),
+  );
+  createEffect(
+    () => ({
+      range: props.filters.timeRange,
+      defer: shouldDeferTimeRange(),
+    }),
+    ({ range, defer }) => {
+      if (!defer || range === null) {
+        setDeferredTimeRange(range);
+        return;
+      }
+      const timer = globalThis.setTimeout(() => {
+        setDeferredTimeRange(range);
+      }, LEDGER_TIME_RANGE_DEFER_MS);
+      return () => globalThis.clearTimeout(timer);
+    },
+  );
+  const ledgerTimeRange = createMemo(() =>
+    !shouldDeferTimeRange() || props.filters.timeRange === null
+      ? props.filters.timeRange
+      : deferredTimeRange(),
+  );
   const itemsById = createMemo(
     () => new Map(presentation().items.map((item) => [item.item.id, item])),
   );
@@ -339,7 +382,7 @@ export const AgentTrajectoryView = (props: AgentTrajectoryViewProps) => {
       kind: props.filters.kind,
       status: props.filters.status,
       toolName: props.filters.toolName,
-      timeRange: props.filters.timeRange,
+      timeRange: ledgerTimeRange(),
     }),
   );
   const selectedItemId = createMemo(() =>
