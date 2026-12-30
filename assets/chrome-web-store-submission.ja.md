@@ -59,10 +59,10 @@ Unquote はアカウント不要で、広告や閲覧行動の追跡もありま
 
 次の 4 枚の日本語スクリーンショットを、この順序でアップロードします。
 
-1. [ダークテーマ：JSON の再帰展開](chrome-web-store-screenshot-ja-dark-json-tree-1280x800.jpg)
-2. [ダークテーマ：エージェントセッション](chrome-web-store-screenshot-ja-dark-agent-session-1280x800.jpg)
-3. [ライトテーマ：JSONL 検索](chrome-web-store-screenshot-ja-light-jsonl-search-1280x800.jpg)
-4. [ライトテーマ：エラー診断](chrome-web-store-screenshot-ja-light-error-diagnostics-1280x800.jpg)
+1. [ダークテーマ：JSON の再帰展開](chrome-web-store-screenshot-ja-dark-json-tree-1280x800.png)
+2. [ダークテーマ：エージェントセッション](chrome-web-store-screenshot-ja-dark-agent-session-1280x800.png)
+3. [ライトテーマ：JSONL 検索](chrome-web-store-screenshot-ja-light-jsonl-search-1280x800.png)
+4. [ライトテーマ：エラー診断](chrome-web-store-screenshot-ja-light-error-diagnostics-1280x800.png)
 
 共通の画像素材：
 
