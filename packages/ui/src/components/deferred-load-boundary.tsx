@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { Errored, Show } from "solid-js";
+import { Errored, Show, createSignal } from "solid-js";
 import { DeferredLoadError } from "./deferred-load-error";
 
 export interface DeferredLoadBoundaryProps {
@@ -7,16 +7,27 @@ export interface DeferredLoadBoundaryProps {
   resetKey: string;
 }
 
-const reloadApplication = () => {
-  window.location.reload();
-};
+export const DeferredLoadBoundary = (props: DeferredLoadBoundaryProps) => {
+  const [retryCount, setRetryCount] = createSignal(0);
 
-export const DeferredLoadBoundary = (props: DeferredLoadBoundaryProps) => (
-  <Show when={props.resetKey} keyed>
-    {(_resetKey) => (
-      <Errored fallback={() => <DeferredLoadError onRetry={reloadApplication} />}>
-        {props.children}
-      </Errored>
-    )}
-  </Show>
-);
+  return (
+    // Remount via the keyed Show so nested useDeferredComponent hooks restart
+    // cleanly from idle instead of re-reading their failed error state.
+    <Show when={props.resetKey ? `${props.resetKey}:${retryCount()}` : false} keyed>
+      {(_resetKey) => (
+        <Errored
+          fallback={(_error, reset) => (
+            <DeferredLoadError
+              onRetry={() => {
+                setRetryCount((count) => count + 1);
+                reset();
+              }}
+            />
+          )}
+        >
+          {props.children}
+        </Errored>
+      )}
+    </Show>
+  );
+};

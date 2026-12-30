@@ -18,4 +18,15 @@ describe("truncateAtCodePointBoundary", () => {
     expect(truncateAtCodePointBoundary("😀", 10)).toBe("😀");
     expect(truncateAtCodePointBoundary("😀", 0)).toBe("");
   });
+
+  it("preserves exact characters across detached slices above the chunk threshold", () => {
+    const shortInput = `${"a".repeat(159)}😀${"b".repeat(10_000)}`;
+    expect(truncateAtCodePointBoundary(shortInput, 160)).toBe("a".repeat(159));
+    expect(truncateAtCodePointBoundary(shortInput, 161)).toBe(`${"a".repeat(159)}😀`);
+
+    const longPrefix = `${"x".repeat(5_000)}😀`;
+    const longInput = `${longPrefix}${"y".repeat(20_000)}`;
+    expect(truncateAtCodePointBoundary(longInput, 5_001)).toBe("x".repeat(5_000));
+    expect(truncateAtCodePointBoundary(longInput, 5_002)).toBe(longPrefix);
+  });
 });

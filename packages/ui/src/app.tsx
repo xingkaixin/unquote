@@ -1,5 +1,5 @@
-import type { JSX } from "@solidjs/web";
-import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { Portal, type JSX } from "@solidjs/web";
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { AppHeader } from "./components/app-header";
 import { DeferredComponentLoadError, deferredComponent } from "./components/deferred-component";
 import { DeferredLoadBoundary } from "./components/deferred-load-boundary";
@@ -115,10 +115,17 @@ const WorkspaceShellSlot = (props: WorkspaceShellSlotProps) => {
 
 const noop = () => undefined;
 
+export interface PreRenderedShell {
+  shell: HTMLElement;
+  headerSlot: HTMLElement;
+  footerSlot: HTMLElement;
+}
+
 export interface UnquoteAppProps {
   initialInput?: string | undefined;
   initialMode?: SourceMode | undefined;
   toastHostActive?: boolean | undefined;
+  preRenderedShell?: PreRenderedShell | null | undefined;
   renderWelcome?:
     | ((
         controls: JSX.Element,
@@ -407,7 +414,7 @@ export const UnquoteApp = (props: UnquoteAppProps) => {
     onNextMatch: noop,
   };
 
-  const renderShellChrome = () => (
+  const renderShellTop = () => (
     <>
       <a
         href="#main-content"
@@ -439,16 +446,11 @@ export const UnquoteApp = (props: UnquoteAppProps) => {
         onExportJsonl={noop}
         onExportFormattedJson={noop}
       />
+    </>
+  );
 
-      <main
-        id="main-content"
-        tabindex={-1}
-        class="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
-      >
-        <Show when={hasData()} fallback={renderEmptyState()}>
-          <h1 class="sr-only">Unquote — {i18n.t("empty.headline")}</h1>
-        </Show>
-      </main>
+  const renderShellBottom = () => (
+    <>
       <StatusBar
         summary={hasData() ? "" : i18n.t("status.empty")}
         failedCount={0}
@@ -507,6 +509,22 @@ export const UnquoteApp = (props: UnquoteAppProps) => {
     </>
   );
 
+  const renderShellChrome = () => (
+    <>
+      {renderShellTop()}
+      <main
+        id="main-content"
+        tabindex={-1}
+        class="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+      >
+        <Show when={hasData()} fallback={renderEmptyState()}>
+          <h1 class="sr-only">Unquote — {i18n.t("empty.headline")}</h1>
+        </Show>
+      </main>
+      {renderShellBottom()}
+    </>
+  );
+
   const workspaceProps: Omit<LoadedWorkspaceShellProps, "handoffSearchFocusRef"> = {
     onShellDatasetChange: handleShellDatasetChange,
     get source() {
@@ -557,28 +575,67 @@ export const UnquoteApp = (props: UnquoteAppProps) => {
     },
   };
 
+  const activePreRenderedShell = createMemo(() =>
+    !workspaceActive() && !hasData() ? (props.preRenderedShell ?? null) : null,
+  );
+
+  // Keep pre-rendered shell dataset attributes synchronized while hydrated in place.
+  createEffect(
+    () => ({
+      shell: activePreRenderedShell()?.shell ?? null,
+      fileName: sourceView().streamedFileName ?? "",
+      dataset: shellDataset(),
+    }),
+    ({ shell, fileName, dataset }) => {
+      if (!shell) {
+        return;
+      }
+      shell.dataset.sourceFile = fileName;
+      shell.dataset.parseState = dataset.parseState;
+      shell.dataset.agentSession = dataset.agentSession;
+      shell.dataset.outputView = dataset.outputView;
+      shell.dataset.searchQuery = dataset.searchQuery;
+      shell.dataset.searchState = dataset.searchState;
+      shell.dataset.expandedNested = String(dataset.expandedNested);
+    },
+  );
+
+  const renderManagedShell = () => (
+    <div
+      class="uq-shell"
+      data-flow-scroll={!hasData() ? "" : undefined}
+      data-source-file={sourceView().streamedFileName ?? ""}
+      data-parse-state={shellDataset().parseState}
+      data-agent-session={shellDataset().agentSession}
+      data-output-view={shellDataset().outputView}
+      data-search-query={shellDataset().searchQuery}
+      data-search-state={shellDataset().searchState}
+      data-expanded-nested={shellDataset().expandedNested}
+    >
+      <Show when={workspaceActive()} fallback={renderShellChrome()}>
+        <DeferredLoadBoundary resetKey="workspace">
+          <WorkspaceShellSlot renderFallback={renderShellChrome} workspaceProps={workspaceProps} />
+        </DeferredLoadBoundary>
+      </Show>
+    </div>
+  );
+
   return (
     <TooltipProvider delay={600} closeDelay={0}>
-      <div
-        class="uq-shell"
-        data-flow-scroll={!hasData() ? "" : undefined}
-        data-source-file={sourceView().streamedFileName ?? ""}
-        data-parse-state={shellDataset().parseState}
-        data-agent-session={shellDataset().agentSession}
-        data-output-view={shellDataset().outputView}
-        data-search-query={shellDataset().searchQuery}
-        data-search-state={shellDataset().searchState}
-        data-expanded-nested={shellDataset().expandedNested}
-      >
-        <Show when={workspaceActive()} fallback={renderShellChrome()}>
-          <DeferredLoadBoundary resetKey="workspace">
-            <WorkspaceShellSlot
-              renderFallback={renderShellChrome}
-              workspaceProps={workspaceProps}
-            />
-          </DeferredLoadBoundary>
-        </Show>
-      </div>
+      <Show when={activePreRenderedShell()} keyed fallback={renderManagedShell()}>
+        {(preRendered) => {
+          onCleanup(() => {
+            preRendered.shell.remove();
+          });
+          return (
+            <>
+              <Portal mount={preRendered.headerSlot}>{renderShellTop()}</Portal>
+              {renderEmptyState()}
+              <Portal mount={preRendered.footerSlot}>{renderShellBottom()}</Portal>
+            </>
+          );
+        }}
+      </Show>
     </TooltipProvider>
   );
 };

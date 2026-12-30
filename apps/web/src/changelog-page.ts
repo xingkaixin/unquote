@@ -1,6 +1,7 @@
 import type { Locale } from "@unquote/ui";
 import { changelogLocales, changelogPaths } from "./changelog-routes.ts";
 import { SITE_ORIGIN, homePaths, localeMeta } from "./site-links.ts";
+import { themeBootstrapScript } from "./theme-bootstrap.ts";
 
 interface ReleaseCopy {
   version: string;
@@ -751,6 +752,7 @@ export const renderChangelogPage = (locale: Locale) => {
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f8" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0c0e12" />
     <meta name="color-scheme" content="light dark" />
+    ${themeBootstrapScript}
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="canonical" href="${canonicalUrl}" />

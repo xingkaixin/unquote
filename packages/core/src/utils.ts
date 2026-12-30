@@ -32,14 +32,54 @@ export const getJsonKind = (value: unknown): JsonKind => {
 };
 
 // oxlint-disable-next-line anti-slop/no-unknown-returns -- Parsed JSON has no application schema; callers narrow the decoded value.
-export const parseJson = (input: string, options: MaterializeOptions = {}): unknown =>
-  options.numbers === "approximate" || !hasNonCanonicalJsonNumber(input)
-    ? JSON.parse(input)
-    : materializeLosslessValue(parseLosslessJson(input), options);
+export const parseJson = (input: string, options: MaterializeOptions = {}): unknown => {
+  const value: unknown = JSON.parse(input);
+  if (
+    options.numbers === "approximate" ||
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    !hasNonCanonicalJsonNumber(input)
+  ) {
+    return value;
+  }
+  return materializeLosslessValue(parseLosslessJson(input), options);
+};
 
 const isHighSurrogate = (codeUnit: number) => codeUnit >= 0xd800 && codeUnit <= 0xdbff;
 
 const isLowSurrogate = (codeUnit: number) => codeUnit >= 0xdc00 && codeUnit <= 0xdfff;
+
+const detachChunkSize = 4096;
+
+export const detachStringSlice = (value: string, start: number, end: number) => {
+  const count = end - start;
+  if (count <= 0) {
+    return "";
+  }
+  // Copying code units allocates a flat string so short previews do not retain
+  // multi-megabyte backing strings through V8 SlicedString references.
+  if (count <= detachChunkSize) {
+    const codes = new Uint16Array(count);
+    for (let index = 0; index < count; index += 1) {
+      codes[index] = value.charCodeAt(start + index);
+    }
+    return String.fromCharCode(...codes);
+  }
+  let result = "";
+  const codes = new Uint16Array(detachChunkSize);
+  for (let offset = start; offset < end; offset += detachChunkSize) {
+    const length = Math.min(detachChunkSize, end - offset);
+    for (let index = 0; index < length; index += 1) {
+      codes[index] = value.charCodeAt(offset + index);
+    }
+    result +=
+      length === detachChunkSize
+        ? String.fromCharCode(...codes)
+        : String.fromCharCode(...codes.subarray(0, length));
+  }
+  return result;
+};
 
 export const truncateAtCodePointBoundary = (value: string, maxLength: number) => {
   if (value.length <= maxLength) {
@@ -51,7 +91,8 @@ export const truncateAtCodePointBoundary = (value: string, maxLength: number) =>
 
   const splitsSurrogatePair =
     isHighSurrogate(value.charCodeAt(maxLength - 1)) && isLowSurrogate(value.charCodeAt(maxLength));
-  return value.slice(0, splitsSurrogatePair ? maxLength - 1 : maxLength);
+  const end = splitsSurrogatePair ? maxLength - 1 : maxLength;
+  return value.length > maxLength * 2 ? detachStringSlice(value, 0, end) : value.slice(0, end);
 };
 
 export const resolveMaxDepth = (maxDepth: number | undefined) => {
@@ -76,22 +117,23 @@ export interface JsonlProbeResult {
  */
 export const probeJsonl = (input: string, sampleLimit = 8): JsonlProbeResult => {
   const lines: string[] = [];
+  const length = input.length;
   let start = 0;
 
-  // charCodeAt scan instead of split: avoids copying the whole (possibly
-  // huge) input just to look at the first few lines. Handles \r\n via the
-  // trailing-\r check.
-  for (let index = 0; index <= input.length && lines.length < sampleLimit; index += 1) {
-    if (index < input.length && input.charCodeAt(index) !== 10) {
-      continue;
-    }
-
+  while (start <= length && lines.length < sampleLimit) {
+    const newline = input.indexOf("\n", start);
+    const index = newline === -1 ? length : newline;
     const end = index > start && input.charCodeAt(index - 1) === 13 ? index - 1 : index;
-    const line = input.slice(start, end).trim();
-    if (line) {
-      lines.push(line);
+    if (end > start) {
+      const line = input.slice(start, end).trim();
+      if (line) {
+        lines.push(line);
+      }
     }
-    start = index + 1;
+    if (newline === -1) {
+      break;
+    }
+    start = newline + 1;
   }
 
   // A single line cannot be JSONL, so a minified document is never parsed

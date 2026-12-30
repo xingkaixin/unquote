@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deferredComponent } from "../src/components/deferred-component";
 import { DeferredLoadBoundary } from "../src/components/deferred-load-boundary";
@@ -23,14 +23,17 @@ describe("deferredComponent", () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it("reports a loader rejection to the deferred load boundary", async () => {
+  it("reports a loader rejection to the deferred load boundary and recovers in place on retry", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const Deferred = deferredComponent<{ label: string }>(() =>
-      Promise.reject(new Error("chunk unavailable")),
-    );
+    const load = vi
+      .fn<() => Promise<typeof LoadedView>>()
+      .mockRejectedValueOnce(new Error("chunk unavailable"))
+      .mockResolvedValueOnce(LoadedView);
+    const Deferred = deferredComponent<{ label: string }>(load);
 
     render(() => (
       <I18nProvider>
+        <div>Open workspace data</div>
         <DeferredLoadBoundary resetKey="view">
           <Deferred label="Loaded view" />
         </DeferredLoadBoundary>
@@ -39,5 +42,13 @@ describe("deferredComponent", () => {
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByText("Loaded view")).not.toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("Loaded view")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Open workspace data")).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });

@@ -35,12 +35,6 @@ interface SelectionHandoffStoreOptions {
   now?: () => number;
 }
 
-interface ReconcileResult {
-  claimedInput: string;
-  retainedHandoffIds: Set<string>;
-  retentionScheduled: boolean;
-}
-
 const isHandoffId = (value: unknown): value is string =>
   typeof value === "string" && handoffIdPattern.test(value);
 
@@ -87,6 +81,8 @@ export const createSelectionHandoffStore = (
   const now = options.now ?? Date.now;
   const createId = options.createId ?? (() => crypto.randomUUID());
   const claimedHandoffIds = new Set<string>();
+  const knownExpiries = new Map<string, number>();
+  let syncedWithStorage = false;
   // Every operation may replace the one cleanup alarm, so scheduling must follow storage order.
   let pendingOperation = Promise.resolve();
 
@@ -116,21 +112,65 @@ export const createSelectionHandoffStore = (
     }
   };
 
-  const reconcile = async (claimedHandoffId?: string): Promise<ReconcileResult> => {
+  const getEarliestKnownExpiry = () => {
+    let nextExpiry = Number.POSITIVE_INFINITY;
+    for (const expiresAt of knownExpiries.values()) {
+      if (expiresAt < nextExpiry) {
+        nextExpiry = expiresAt;
+      }
+    }
+    return nextExpiry;
+  };
+
+  const syncAlarm = async () => {
+    const nextExpiry = getEarliestKnownExpiry();
+    if (Number.isFinite(nextExpiry)) {
+      return scheduleCleanup(nextExpiry);
+    }
+    // Only clear the alarm once we know no other live handoffs exist in storage.
+    if (syncedWithStorage) {
+      await clearCleanup();
+    }
+    return true;
+  };
+
+  const pruneExpiredKnown = async (currentTime: number) => {
+    const expiredIds: string[] = [];
+    for (const [id, expiresAt] of knownExpiries) {
+      if (expiresAt <= currentTime) {
+        expiredIds.push(id);
+      }
+    }
+    if (expiredIds.length === 0) {
+      return true;
+    }
+    try {
+      await storage.remove(expiredIds.map(handoffKey));
+    } catch {
+      syncedWithStorage = false;
+      await scheduleCleanup(currentTime + cleanupRetryMs);
+      return false;
+    }
+    for (const id of expiredIds) {
+      knownExpiries.delete(id);
+    }
+    return true;
+  };
+
+  const reconcileAll = async () => {
     const currentTime = now();
     // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- Session storage may contain stale or malformed values; isSelectionHandoff validates each entry.
     let values: Record<string, unknown>;
     try {
       values = await storage.get(null);
     } catch {
+      syncedWithStorage = false;
       await scheduleCleanup(currentTime + cleanupRetryMs);
-      return { claimedInput: "", retainedHandoffIds: new Set(), retentionScheduled: false };
+      return false;
     }
 
     const keysToRemove: string[] = [];
-    let claimedInput = "";
-    let nextExpiry = Number.POSITIVE_INFINITY;
-    const retainedHandoffIds = new Set<string>();
+    const nextKnown = new Map<string, number>();
 
     for (const [key, value] of Object.entries(values)) {
       if (!key.startsWith(handoffKeyPrefix)) {
@@ -139,16 +179,10 @@ export const createSelectionHandoffStore = (
 
       const handoffId = key.slice(handoffKeyPrefix.length);
       const handoff = isHandoffId(handoffId) && isSelectionHandoff(value) ? value : null;
-      const isClaimed = handoffId === claimedHandoffId;
-      if (!handoff || handoff.expiresAt <= currentTime || isClaimed) {
+      if (!handoff || handoff.expiresAt <= currentTime) {
         keysToRemove.push(key);
       } else {
-        nextExpiry = Math.min(nextExpiry, handoff.expiresAt);
-        retainedHandoffIds.add(handoffId);
-      }
-
-      if (isClaimed && handoff && handoff.expiresAt > currentTime) {
-        claimedInput = handoff.input;
+        nextKnown.set(handoffId, handoff.expiresAt);
       }
     }
 
@@ -157,20 +191,67 @@ export const createSelectionHandoffStore = (
         await storage.remove(keysToRemove);
       }
     } catch {
+      syncedWithStorage = false;
       await scheduleCleanup(currentTime + cleanupRetryMs);
-      return { claimedInput: "", retainedHandoffIds: new Set(), retentionScheduled: false };
+      return false;
     }
 
-    if (Number.isFinite(nextExpiry)) {
-      const retentionScheduled = await scheduleCleanup(nextExpiry);
-      return { claimedInput, retainedHandoffIds, retentionScheduled };
+    knownExpiries.clear();
+    for (const [id, expiresAt] of nextKnown) {
+      knownExpiries.set(id, expiresAt);
     }
-
-    await clearCleanup();
-    return { claimedInput, retainedHandoffIds, retentionScheduled: true };
+    syncedWithStorage = true;
+    return syncAlarm();
   };
 
-  const sweep = () => runExclusive(() => reconcile()).then(() => undefined);
+  const claimById = async (handoffId: string): Promise<string> => {
+    const currentTime = now();
+    const key = handoffKey(handoffId);
+    // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- Session storage may contain stale or malformed values; isSelectionHandoff validates the entry.
+    let values: Record<string, unknown>;
+    try {
+      values = await storage.get(key);
+    } catch {
+      await scheduleCleanup(currentTime + cleanupRetryMs);
+      return "";
+    }
+
+    const expiredIds: string[] = [];
+    for (const [id, expiresAt] of knownExpiries) {
+      if (id !== handoffId && expiresAt <= currentTime) {
+        expiredIds.push(id);
+      }
+    }
+
+    const hasEntry = Object.hasOwn(values, key) && values[key] !== undefined;
+    const rawValue = hasEntry ? values[key] : undefined;
+    const handoff = isSelectionHandoff(rawValue) ? rawValue : null;
+    const claimedInput = handoff && handoff.expiresAt > currentTime ? handoff.input : "";
+
+    const keysToRemove = expiredIds.map(handoffKey);
+    if (hasEntry) {
+      keysToRemove.push(key);
+    }
+
+    try {
+      if (keysToRemove.length > 0) {
+        await storage.remove(keysToRemove);
+      }
+    } catch {
+      syncedWithStorage = false;
+      await scheduleCleanup(currentTime + cleanupRetryMs);
+      return "";
+    }
+
+    for (const id of expiredIds) {
+      knownExpiries.delete(id);
+    }
+    knownExpiries.delete(handoffId);
+    await syncAlarm();
+    return claimedInput;
+  };
+
+  const sweep = () => runExclusive(() => reconcileAll()).then(() => undefined);
 
   const create = (input: string) =>
     runExclusive(async () => {
@@ -179,28 +260,55 @@ export const createSelectionHandoffStore = (
         return null;
       }
 
-      const expiresAt = now() + selectionHandoffTtlMs;
+      const currentTime = now();
+      const expiresAt = currentTime + selectionHandoffTtlMs;
       if (!Number.isFinite(expiresAt)) {
         return null;
       }
-      await reconcile();
+
+      // Reconcile once on a cold store so stale entries from an earlier worker
+      // do not trigger quota errors; steady-state creates only prune known
+      // expiries instead of cloning every live payload back across IPC.
+      if (!syncedWithStorage) {
+        await reconcileAll();
+      } else {
+        await pruneExpiredKnown(currentTime);
+      }
+
+      const key = handoffKey(handoffId);
       try {
-        await storage.set({ [handoffKey(handoffId)]: { input, expiresAt } });
+        await storage.set({ [key]: { input, expiresAt } });
       } catch {
         return null;
       }
 
-      const { retainedHandoffIds, retentionScheduled } = await reconcile();
-      if (retentionScheduled && retainedHandoffIds.has(handoffId)) {
+      const afterWriteTime = now();
+      if (expiresAt <= afterWriteTime) {
+        try {
+          await storage.remove(key);
+        } catch {
+          syncedWithStorage = false;
+          await scheduleCleanup(afterWriteTime + cleanupRetryMs);
+          return null;
+        }
+        await syncAlarm();
+        return null;
+      }
+
+      const nextExpiry = Math.min(getEarliestKnownExpiry(), expiresAt);
+      const retentionScheduled = await scheduleCleanup(nextExpiry);
+      if (retentionScheduled) {
+        knownExpiries.set(handoffId, expiresAt);
         return handoffId;
       }
 
       try {
-        await storage.remove(handoffKey(handoffId));
+        await storage.remove(key);
       } catch {
+        syncedWithStorage = false;
         return null;
       }
-      await reconcile();
+      await syncAlarm();
       return null;
     });
 
@@ -215,9 +323,9 @@ export const createSelectionHandoffStore = (
     }
 
     claimedHandoffIds.add(handoffId);
-    return runExclusive(() => reconcile(handoffId))
-      .then(({ claimedInput }) => claimedInput)
-      .finally(() => claimedHandoffIds.delete(handoffId));
+    return runExclusive(() => claimById(handoffId)).finally(() =>
+      claimedHandoffIds.delete(handoffId),
+    );
   };
 
   const handleAlarm = (alarm: { name: string }) =>
