@@ -11,7 +11,12 @@ import type {
   AgentTrajectoryStatus,
   AgentTrajectoryTokenUsage,
 } from "./session-types";
-import { formatAgentBlockValue, truncateBlockText, truncatePreview } from "./agent-value-format";
+import {
+  formatAgentBlockValue,
+  truncateBlockText,
+  truncatePreview,
+  truncatePreviewSegments,
+} from "./agent-value-format";
 import {
   attachConversationItem,
   buildSession,
@@ -221,7 +226,7 @@ const attachBlockItems = (
 
 const claudeBlockPreview = (block: ClaudeContentBlock) => {
   if (block.type === "tool_use") {
-    return truncatePreview(`${block.toolName}: ${block.text}`);
+    return truncatePreviewSegments([block.toolName, ": ", block.text]);
   }
   return truncatePreview(block.text);
 };
@@ -257,12 +262,19 @@ const claudePreview = (
   blocks: ClaudeContentBlock[],
 ) => {
   if (type === "user") {
-    return truncatePreview(
-      blocks
-        .map((block) => block.text)
-        .filter(Boolean)
-        .join("\n"),
-    );
+    if (blocks.length === 0) {
+      return "";
+    }
+    if (blocks.length === 1) {
+      return truncatePreview(blocks[0]!.text);
+    }
+    const texts: string[] = [];
+    for (const block of blocks) {
+      if (block.text) {
+        texts.push(block.text);
+      }
+    }
+    return truncatePreviewSegments(texts, true);
   }
 
   if (type === "assistant") {

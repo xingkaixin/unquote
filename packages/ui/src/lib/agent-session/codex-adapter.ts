@@ -9,12 +9,7 @@ import type {
   AgentTimelineEvent,
   AgentSessionEvidence,
 } from "./session-types";
-import {
-  formatAgentBlockValue,
-  formatAgentPreviewValue,
-  truncateBlockText,
-  truncatePreview,
-} from "./agent-value-format";
+import { formatAgentBlockValue, truncateBlockText, truncatePreview } from "./agent-value-format";
 import {
   attachConversationItem,
   buildSession,
@@ -131,12 +126,31 @@ type NormalizedCodexResponseItem =
     }
   | { type: "unknown"; itemType: string };
 
+const isJsonWhitespace = (code: number) =>
+  code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+
+const looksLikeJsonObject = (value: string) => {
+  const length = value.length;
+  let start = 0;
+  while (start < length && isJsonWhitespace(value.charCodeAt(start))) {
+    start += 1;
+  }
+  if (start >= length || value.charCodeAt(start) !== 0x7b) {
+    return false;
+  }
+  let end = length - 1;
+  while (end > start && isJsonWhitespace(value.charCodeAt(end))) {
+    end -= 1;
+  }
+  return end > start && value.charCodeAt(end) === 0x7d;
+};
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Validate the external Codex field before exposing a normalized value.
 const parseObjectOutput = (output: unknown): Record<string, unknown> | undefined => {
   if (isRecord(output)) {
     return output;
   }
-  if (typeof output !== "string") {
+  if (typeof output !== "string" || !looksLikeJsonObject(output)) {
     return undefined;
   }
 
@@ -220,7 +234,7 @@ const normalizeCodexResponseItem = (
       callId,
       text,
       sourcePaths: hasOwn(payload, "output") ? ["$.payload.output"] : [],
-      preview: formatAgentPreviewValue(payload.output),
+      preview: truncatePreview(text),
       status,
       evidenceStatus:
         status === "failed" || text || payload.status === "completed" ? status : undefined,
