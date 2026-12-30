@@ -316,6 +316,61 @@ describe("selection handoff", () => {
     expect(storage.values.has(handoffStorageKey(secondHandoffId))).toBe(true);
   });
 
+  it("uses targeted storage reads on steady-state creates and claims without scanning live handoffs", async () => {
+    const storage = new MemoryStorage();
+    const getSpy = vi.spyOn(storage, "get");
+    const alarms = new MemoryAlarms();
+    const ids = [
+      firstHandoffId,
+      secondHandoffId,
+      "00000000-0000-4000-8000-000000000003",
+      "00000000-0000-4000-8000-000000000004",
+    ];
+    let nextId = 0;
+    const handoffs = createSelectionHandoffStore(storage, alarms, {
+      createId: () => ids[nextId++]!,
+      now: () => 100,
+    });
+
+    await handoffs.sweep();
+    getSpy.mockClear();
+
+    await handoffs.create("unclaimed-1");
+    await handoffs.create("unclaimed-2");
+    await handoffs.create("unclaimed-3");
+    const fourthId = await handoffs.create("target-payload");
+
+    expect(getSpy).not.toHaveBeenCalled();
+
+    await expect(handoffs.claim(claimMessage(fourthId!))).resolves.toBe("target-payload");
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledWith(handoffStorageKey(fourthId!));
+    expect(storage.values.size).toBe(3);
+  });
+
+  it("prunes expired known handoffs before writing in steady state without a full storage scan", async () => {
+    let currentTime = 100;
+    const storage = new MemoryStorage();
+    const getSpy = vi.spyOn(storage, "get");
+    const ids = [firstHandoffId, secondHandoffId];
+    let nextId = 0;
+    const handoffs = createSelectionHandoffStore(storage, new MemoryAlarms(), {
+      createId: () => ids[nextId++]!,
+      now: () => currentTime,
+    });
+
+    await handoffs.sweep();
+    await handoffs.create("stale");
+    getSpy.mockClear();
+
+    currentTime += selectionHandoffTtlMs + 1;
+    await expect(handoffs.create("fresh")).resolves.toBe(secondHandoffId);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(storage.values.has(handoffStorageKey(firstHandoffId))).toBe(false);
+    expect(storage.values.has(handoffStorageKey(secondHandoffId))).toBe(true);
+  });
+
   it("reads only a valid handoff ID from the options URL", () => {
     expect(getHandoffIdFromSearch(`?handoff=${firstHandoffId}`)).toBe(firstHandoffId);
     expect(getHandoffIdFromSearch("?handoff=selection-text")).toBeNull();
