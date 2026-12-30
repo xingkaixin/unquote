@@ -2,6 +2,7 @@ import type { JsonNode, JsonlRecord } from "@unquote/core";
 import { hasJsonNodeChildren, isParsed, isStringifiedNode } from "@unquote/core";
 import { emptyMatchLineIndex, isMatchLineIndex } from "./match-line-index";
 import type { MatchLineNumbers } from "./match-line-index";
+import type { RecordInsights } from "./record-derivation";
 import type { RecordInsight } from "./record-insight";
 
 export type RecordFilterMode =
@@ -51,11 +52,13 @@ const filterMatchedRecords = (records: JsonlRecord[], matchLineNumbers: MatchLin
   return matchedRecords;
 };
 
+type RecordInsightLookup = RecordInsights | Pick<ReadonlyMap<string, RecordInsight>, "get">;
+
 export const filterRecords = (
   records: JsonlRecord[],
   mode: RecordFilterMode,
   matchLineNumbers: MatchLineNumbers | null,
-  insights: Pick<ReadonlyMap<string, RecordInsight>, "get"> = new Map(),
+  insights: RecordInsightLookup = new Map(),
 ) => {
   if (mode === "all") {
     return records;
@@ -65,27 +68,38 @@ export const filterRecords = (
     return filterMatchedRecords(records, matchLineNumbers ?? emptyMatchLineIndex);
   }
 
+  const getForRecord = "getForRecord" in insights ? insights.getForRecord : undefined;
+  const matched: JsonlRecord[] = [];
+
   if (mode === "errors") {
-    return records.filter(
-      (record) => !isParsed(record) || insights.get(record.id)?.kind === "error",
-    );
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index]!;
+      const insight = getForRecord ? getForRecord(record, index) : insights.get(record.id);
+      if (!isParsed(record) || insight?.kind === "error") {
+        matched.push(record);
+      }
+    }
+    return matched;
   }
 
   if (mode === "nested") {
-    return records.filter((record) => (insights.get(record.id)?.nestedJsonCount ?? 0) > 0);
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index]!;
+      const insight = getForRecord ? getForRecord(record, index) : insights.get(record.id);
+      if ((insight?.nestedJsonCount ?? 0) > 0) {
+        matched.push(record);
+      }
+    }
+    return matched;
   }
 
-  if (mode === "tool") {
-    return records.filter((record) => insights.get(record.id)?.kind === "tool");
+  const expectedKind = mode === "events" ? "event" : mode;
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]!;
+    const insight = getForRecord ? getForRecord(record, index) : insights.get(record.id);
+    if (insight?.kind === expectedKind) {
+      matched.push(record);
+    }
   }
-
-  if (mode === "message") {
-    return records.filter((record) => insights.get(record.id)?.kind === "message");
-  }
-
-  if (mode === "events") {
-    return records.filter((record) => insights.get(record.id)?.kind === "event");
-  }
-
-  return records;
+  return matched;
 };

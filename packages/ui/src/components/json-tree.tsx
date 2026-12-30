@@ -27,6 +27,17 @@ const virtualizationRowThreshold = 180;
 
 const rowEstimateSize = 24;
 
+const emptyDisplayRows: DisplayTreeRow[] = [];
+
+const findInteractiveIndex = (rows: readonly DisplayTreeRow[], start: number, step: 1 | -1) => {
+  for (let index = start; index >= 0 && index < rows.length; index += step) {
+    if (rows[index]!.kind !== "close") {
+      return index;
+    }
+  }
+  return -1;
+};
+
 interface JsonTreeProps {
   record: JsonlRecord;
   expandedStringifiedPaths: ReadonlySet<string>;
@@ -49,28 +60,53 @@ export const JsonTree = (props: JsonTreeProps) => {
     ),
   );
   const displayRows = createMemo(() => buildDisplayRows(rows()));
-  const interactiveRows = createMemo(() => displayRows().filter((row) => row.kind !== "close"));
+  const interactiveCount = createMemo(() => {
+    const current = displayRows();
+    const lastIndex = findInteractiveIndex(current, current.length - 1, -1);
+    return lastIndex === -1 ? 0 : current[lastIndex]!.interactiveIndex + 1;
+  });
+  const firstInteractiveRowId = createMemo(() => {
+    const current = displayRows();
+    const firstIndex = findInteractiveIndex(current, 0, 1);
+    return firstIndex === -1 ? undefined : current[firstIndex]!.id;
+  });
   const [activeRowId, setActiveRowId] = createSignal<string | undefined>(undefined);
   let lastActivatedScrollIntent: ScrollIntent | null = null;
   let lastSyncedSelectedRowId: string | null = null;
-  // Keyboard navigation resolves a row id to its position on every keypress.
-  // Building the lookups once per row-set change keeps that O(1): the row set
-  // only changes on expand/collapse or a new search, far less often than keys.
-  const interactiveIndexById = createMemo(() => {
-    const indexById = new Map<string, number>();
-    interactiveRows().forEach((row, index) => indexById.set(row.id, index));
-    return indexById;
-  });
-  const displayIndexById = createMemo(() => {
-    const indexById = new Map<string, number>();
-    displayRows().forEach((row, index) => indexById.set(row.id, index));
-    return indexById;
-  });
+  // Avoid allocating O(N) id->index Maps on every Expand All; active navigation
+  // and clicks maintain a display-index hint for O(1) lookups with a linear
+  // fallback only after the row set shifts underneath an existing selection.
+  let hintDisplayIndex = -1;
+
+  const findInteractiveDisplayIndex = (
+    currentDisplayRows: readonly DisplayTreeRow[],
+    rowId: string | undefined,
+  ) => {
+    if (rowId === undefined) {
+      return -1;
+    }
+    const hinted = currentDisplayRows[hintDisplayIndex];
+    if (hinted && hinted.kind !== "close" && hinted.id === rowId) {
+      return hintDisplayIndex;
+    }
+    for (let index = 0; index < currentDisplayRows.length; index += 1) {
+      const candidate = currentDisplayRows[index]!;
+      if (candidate.kind !== "close" && candidate.id === rowId) {
+        hintDisplayIndex = index;
+        return index;
+      }
+    }
+    return -1;
+  };
+
   const resolvedActiveRowId = createMemo(() => {
     const current = activeRowId();
-    return current !== undefined && interactiveIndexById().has(current)
+    if (current === undefined) {
+      return firstInteractiveRowId();
+    }
+    return findInteractiveDisplayIndex(displayRows(), current) !== -1
       ? current
-      : interactiveRows()[0]?.id;
+      : firstInteractiveRowId();
   });
 
   const searchMatchMap = createMemo(() => {
@@ -122,7 +158,10 @@ export const JsonTree = (props: JsonTreeProps) => {
       estimateSize: () => rowEstimateSize,
       overscan: 12,
       scrollPaddingEnd: scrollPaddingEnd(),
-      measureElement: (element) => element?.getBoundingClientRect().height ?? rowEstimateSize,
+      measureElement: (element, entry) =>
+        entry?.borderBoxSize?.[0]?.blockSize ||
+        element.getBoundingClientRect().height ||
+        rowEstimateSize,
       enabled: !failedRecord() && shouldVirtualize(),
     };
   });
@@ -151,37 +190,50 @@ export const JsonTree = (props: JsonTreeProps) => {
     props.actions.selectNode(props.record, row);
   };
 
+  const activateRow = (row: DisplayTreeRow) => {
+    hintDisplayIndex = row.displayIndex;
+    setActiveRowId(row.id);
+  };
+
   const handleTreeKeyDown = (event: DomEvent<HTMLDivElement, KeyboardEvent>) => {
-    const currentInteractiveRows = interactiveRows();
+    const currentDisplayRows = displayRows();
     const currentActiveId = resolvedActiveRowId();
+    const resolvedIndex = findInteractiveDisplayIndex(currentDisplayRows, currentActiveId);
     const currentIndex =
-      currentActiveId === undefined ? 0 : (interactiveIndexById().get(currentActiveId) ?? 0);
-    const activeRow = currentInteractiveRows[currentIndex];
+      resolvedIndex === -1 ? findInteractiveIndex(currentDisplayRows, 0, 1) : resolvedIndex;
+    const activeRow = currentDisplayRows[currentIndex];
     if (!activeRow) {
       return;
     }
 
     let nextIndex: number | undefined;
     switch (event.key) {
-      case "ArrowDown":
-        nextIndex = Math.min(currentIndex + 1, currentInteractiveRows.length - 1);
+      case "ArrowDown": {
+        const next = findInteractiveIndex(currentDisplayRows, currentIndex + 1, 1);
+        nextIndex = next === -1 ? currentIndex : next;
         break;
-      case "ArrowUp":
-        nextIndex = Math.max(currentIndex - 1, 0);
+      }
+      case "ArrowUp": {
+        const prev = findInteractiveIndex(currentDisplayRows, currentIndex - 1, -1);
+        nextIndex = prev === -1 ? currentIndex : prev;
         break;
+      }
       case "Home":
-        nextIndex = 0;
+        nextIndex = findInteractiveIndex(currentDisplayRows, 0, 1);
         break;
       case "End":
-        nextIndex = currentInteractiveRows.length - 1;
+        nextIndex = findInteractiveIndex(currentDisplayRows, currentDisplayRows.length - 1, -1);
         break;
       case "ArrowRight":
         if (activeRow.showToggle && !activeRow.source.expanded) {
           toggleRow(activeRow);
         } else if (activeRow.kind === "open") {
-          const firstChild = currentInteractiveRows[currentIndex + 1];
-          if (firstChild && firstChild.depth > activeRow.depth) {
-            nextIndex = currentIndex + 1;
+          const firstChildIndex = findInteractiveIndex(currentDisplayRows, currentIndex + 1, 1);
+          if (
+            firstChildIndex !== -1 &&
+            currentDisplayRows[firstChildIndex]!.depth > activeRow.depth
+          ) {
+            nextIndex = firstChildIndex;
           }
         }
         break;
@@ -189,8 +241,9 @@ export const JsonTree = (props: JsonTreeProps) => {
         if (activeRow.showToggle && activeRow.source.expanded) {
           toggleRow(activeRow);
         } else {
-          for (let index = currentIndex - 1; index >= 0; index--) {
-            if (currentInteractiveRows[index]!.depth < activeRow.depth) {
+          for (let index = currentIndex - 1; index >= 0; index -= 1) {
+            const candidate = currentDisplayRows[index]!;
+            if (candidate.kind !== "close" && candidate.depth < activeRow.depth) {
               nextIndex = index;
               break;
             }
@@ -207,10 +260,11 @@ export const JsonTree = (props: JsonTreeProps) => {
 
     event.preventDefault();
     if (nextIndex !== undefined && nextIndex >= 0) {
-      const nextRowId = currentInteractiveRows[nextIndex]!.id;
+      const nextRowId = currentDisplayRows[nextIndex]!.id;
+      hintDisplayIndex = nextIndex;
       setActiveRowId(nextRowId);
       if (shouldVirtualize()) {
-        rowVirtualizer.scrollToIndex(displayIndexById().get(nextRowId) ?? -1, { align: "auto" });
+        rowVirtualizer.scrollToIndex(nextIndex, { align: "auto" });
       } else {
         document.getElementById(nextRowId)?.scrollIntoView({ block: "nearest" });
       }
@@ -221,17 +275,20 @@ export const JsonTree = (props: JsonTreeProps) => {
     () => ({
       recordId: props.record.id,
       selectedPath: props.selectedPath,
-      indexById: interactiveIndexById(),
+      currentDisplayRows: displayRows(),
     }),
-    ({ recordId, selectedPath, indexById }) => {
+    ({ recordId, selectedPath, currentDisplayRows }) => {
       const rowId = selectedPath ? `${recordId}:${selectedPath}` : null;
       if (!rowId) {
         lastSyncedSelectedRowId = null;
         return;
       }
-      if (rowId !== lastSyncedSelectedRowId && indexById.has(rowId)) {
-        lastSyncedSelectedRowId = rowId;
-        setActiveRowId(rowId);
+      if (rowId !== lastSyncedSelectedRowId) {
+        const index = findInteractiveDisplayIndex(currentDisplayRows, rowId);
+        if (index !== -1) {
+          lastSyncedSelectedRowId = rowId;
+          setActiveRowId(rowId);
+        }
       }
     },
   );
@@ -257,6 +314,7 @@ export const JsonTree = (props: JsonTreeProps) => {
       const targetRowId = currentDisplayRows[index]!.id;
       if (lastActivatedScrollIntent !== scrollIntent) {
         lastActivatedScrollIntent = scrollIntent;
+        hintDisplayIndex = index;
         setActiveRowId(targetRowId);
       }
 
@@ -296,7 +354,10 @@ export const JsonTree = (props: JsonTreeProps) => {
             when={shouldVirtualize()}
             fallback={
               <div role="presentation">
-                <For each={displayRows()} keyed={(row) => row.id}>
+                <For
+                  each={shouldVirtualize() ? emptyDisplayRows : displayRows()}
+                  keyed={(row) => row.id}
+                >
                   {(row) => (
                     <RowItem
                       row={row()}
@@ -316,7 +377,7 @@ export const JsonTree = (props: JsonTreeProps) => {
                       isSelectedAnchor={props.selectedPath === row().source.pathText}
                       isActiveDescendant={row().id === resolvedActiveRowId()}
                       onSelectNode={selectNode}
-                      onActivate={(rowId) => setActiveRowId(rowId)}
+                      onActivate={activateRow}
                       onTogglePath={toggleRow}
                     />
                   )}
@@ -337,8 +398,8 @@ export const JsonTree = (props: JsonTreeProps) => {
                         row={row()}
                         virtualized
                         virtualIndex={virtualRow.index}
-                        collectionSize={interactiveRows().length}
-                        positionInSet={(interactiveIndexById().get(row().id) ?? -1) + 1}
+                        collectionSize={interactiveCount()}
+                        positionInSet={(row().interactiveIndex ?? -1) + 1}
                         style={{ transform: `translateY(${virtualRow.start}px)` }}
                         measureRef={rowVirtualizer.measureElement}
                         searchMatch={
@@ -357,7 +418,7 @@ export const JsonTree = (props: JsonTreeProps) => {
                         isSelectedAnchor={props.selectedPath === row().source.pathText}
                         isActiveDescendant={row().id === resolvedActiveRowId()}
                         onSelectNode={selectNode}
-                        onActivate={(rowId) => setActiveRowId(rowId)}
+                        onActivate={activateRow}
                         onTogglePath={toggleRow}
                       />
                     )}
@@ -509,7 +570,7 @@ interface RowItemProps {
   isSelectedAnchor: boolean;
   isActiveDescendant: boolean;
   onSelectNode: (row: TreeRow) => void;
-  onActivate: (rowId: string) => void;
+  onActivate: (row: DisplayTreeRow) => void;
   onTogglePath: (row: DisplayTreeRow) => void;
   virtualized?: boolean | undefined;
   virtualIndex?: number | undefined;
@@ -520,28 +581,7 @@ interface RowItemProps {
 }
 
 const RowItem = (props: RowItemProps) => {
-  const [rowEl, setRowEl] = createSignal<HTMLDivElement | null>(null);
-
-  createEffect(
-    () => ({
-      el: rowEl(),
-      measureRef: props.measureRef,
-      virtualIndex: props.virtualIndex,
-      row: props.row,
-      searchMatch: props.searchMatch,
-    }),
-    ({ el, measureRef }) => {
-      if (!el || !measureRef) {
-        return;
-      }
-      measureRef(el);
-      return () => {
-        if (!el.isConnected) {
-          measureRef(null);
-        }
-      };
-    },
-  );
+  let rowEl: HTMLDivElement | null = null;
 
   const valueRanges = createMemo(() => {
     const row = props.row;
@@ -550,6 +590,34 @@ const RowItem = (props: RowItemProps) => {
       ? clampRanges(searchMatch.valueRanges, row.valueText.length)
       : [];
   });
+
+  createEffect(
+    () => {
+      const measureRef = props.measureRef;
+      if (!measureRef) {
+        return null;
+      }
+      // Only re-measure when this row's rendered content geometry can change,
+      // not on selection, active-match, or virtualIndex shifts.
+      return {
+        measureRef,
+        kind: props.row.kind,
+        valueText: props.row.valueText,
+        hasValueHighlight: valueRanges().length > 0,
+      };
+    },
+    (current) => {
+      if (!current || !rowEl) {
+        return;
+      }
+      current.measureRef(rowEl);
+      return () => {
+        if (rowEl && !rowEl.isConnected) {
+          current.measureRef(null);
+        }
+      };
+    },
+  );
   const rowTone = () =>
     props.isActiveMatch
       ? "bg-accent-soft"
@@ -577,21 +645,16 @@ const RowItem = (props: RowItemProps) => {
       ? "group-focus-visible/tree:outline group-focus-visible/tree:outline-1 group-focus-visible/tree:-outline-offset-1 group-focus-visible/tree:outline-accent"
       : "";
 
-  // `uq-row-in` stays off the virtualized branch: windowed rows remount on every
-  // scroll step, which would replay the entrance animation continuously.
   return (
     <div
-      ref={(el) => setRowEl(el)}
+      ref={(el) => {
+        rowEl = el;
+      }}
       id={props.row.id}
       data-index={props.virtualIndex}
-      class={[
-        "group flex min-h-[24px] w-full items-start px-4",
-        props.virtualized ? "absolute left-0 top-0" : "uq-row-in",
-        props.row.kind === "close" ? "cursor-default" : "cursor-pointer",
-        rowTone(),
-        railTone(),
-        activeDescendantTone(),
-      ]}
+      class={`group flex min-h-[24px] w-full items-start px-4 ${
+        props.virtualized ? "absolute left-0 top-0" : ""
+      } ${props.row.kind === "close" ? "cursor-default" : "cursor-pointer"} ${rowTone()} ${railTone()} ${activeDescendantTone()}`}
       style={props.style}
       onClick={(event) => {
         const row = props.row;
@@ -599,7 +662,7 @@ const RowItem = (props: RowItemProps) => {
           return;
         }
 
-        props.onActivate(row.id);
+        props.onActivate(row);
         if (event.target instanceof Element && event.target.closest("[data-tree-toggle]")) {
           props.onTogglePath(row);
           return;
@@ -624,18 +687,16 @@ const RowItem = (props: RowItemProps) => {
           <span
             data-tree-toggle=""
             aria-hidden="true"
-            class={[
-              "relative mr-1.5 mt-0.5 inline-flex size-[15px] shrink-0 items-center justify-center rounded-xs border before:absolute before:-inset-[5px] before:content-['']",
+            class={`relative mr-1.5 mt-0.5 inline-flex size-[15px] shrink-0 items-center justify-center rounded-xs border before:absolute before:-inset-[5px] before:content-[''] ${
               props.row.source.stringifiedDepth >= 2
                 ? "border-accent bg-accent-soft text-accent"
-                : "border-unquote bg-unquote-soft text-unquote",
-            ]}
+                : "border-unquote bg-unquote-soft text-unquote"
+            }`}
           >
             <CaretRightIcon
-              class={[
-                "uq-motion-transform size-2.5 transition-transform",
-                props.row.source.expanded ? "rotate-90" : "",
-              ]}
+              class={`uq-motion-transform size-2.5 transition-transform ${
+                props.row.source.expanded ? "rotate-90" : ""
+              }`}
             />
           </span>
         </Show>
@@ -669,10 +730,7 @@ const RowItem = (props: RowItemProps) => {
           )}
         </Show>
         <span
-          class={[
-            "min-w-0 break-all whitespace-pre-wrap font-mono text-[11.5px] leading-[1.85]",
-            getDisplayValueClassName(props.row),
-          ]}
+          class={`min-w-0 break-all whitespace-pre-wrap font-mono text-[11.5px] leading-[1.85] ${getDisplayValueClassName(props.row)}`}
         >
           <Show when={valueRanges().length > 0} fallback={props.row.valueText}>
             <HighlightText
@@ -694,12 +752,11 @@ const RowItem = (props: RowItemProps) => {
         >
           <span
             aria-hidden="true"
-            class={[
-              "ml-1.5 mt-0.5 shrink-0 rounded-xs border px-1 font-mono text-[10px] leading-4",
+            class={`ml-1.5 mt-0.5 shrink-0 rounded-xs border px-1 font-mono text-[10px] leading-4 ${
               props.row.source.stringifiedDepth >= 2
                 ? "border-accent bg-accent-soft text-accent"
-                : "border-unquote bg-unquote-soft text-unquote",
-            ]}
+                : "border-unquote bg-unquote-soft text-unquote"
+            }`}
           >
             {`L${props.row.source.stringifiedDepth}`}
           </span>

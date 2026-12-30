@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AgentTimelinePane,
@@ -134,5 +135,33 @@ describe("AgentTimelinePane", () => {
 
     fireEvent.click(buttons[0]!);
     expect(onSelectEvent).toHaveBeenCalled();
+  });
+
+  it("renders event timestamps and stays bounded when crossing above the virtualization threshold", () => {
+    const smallEvents = [
+      { ...buildEvent(0), timestamp: Date.parse("2026-04-01T10:20:30Z") },
+      ...Array.from({ length: 4 }, (_, index) => buildEvent(index + 1)),
+    ];
+    const largeEvents = Array.from({ length: timelineVirtualizationThreshold + 120 }, (_, index) =>
+      buildEvent(index),
+    );
+    const [events, setEvents] = createSignal(smallEvents);
+    render(() => (
+      <I18nProvider>
+        <AgentTimelinePane
+          events={events()}
+          highlightedRecordId={undefined}
+          onSelectEvent={vi.fn()}
+        />
+      </I18nProvider>
+    ));
+    flush();
+
+    expect(timelineButtons()[0]!.textContent).toMatch(/Line 1/);
+
+    setEvents(largeEvents);
+    flush();
+
+    expect(screen.getAllByRole("listitem").length).toBeLessThan(timelineVirtualizationThreshold);
   });
 });

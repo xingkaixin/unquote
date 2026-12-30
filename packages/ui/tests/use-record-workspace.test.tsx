@@ -506,4 +506,66 @@ describe("useRecordWorkspace", () => {
     flush();
     await waitFor(() => expect(workspace.model.active.expandedNestedCount).toBe(1));
   });
+
+  it("retains selection across ordered filtered records and resets when filtered out", () => {
+    const sourceText = [
+      '{"level":"error","message":"err-1"}',
+      '{"level":"info","message":"ok-2"}',
+      '{"level":"error","message":"err-3"}',
+      '{"level":"error","message":"err-4"}',
+      '{"level":"error","message":"err-5"}',
+    ].join("\n");
+    const result = parseInput(sourceText, { forcedFormat: "jsonl" });
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
+
+    workspace.testQuery.intent.setFilter("errors");
+    flush();
+
+    workspace.model.intent.selectRecord(result.records[0]!);
+    flush();
+    expect(workspace.model.active.id).toBe(result.records[0]!.id);
+
+    workspace.model.intent.selectRecord(result.records[4]!);
+    flush();
+    expect(workspace.model.active.id).toBe(result.records[4]!.id);
+
+    workspace.testQuery.intent.setFilter("all");
+    flush();
+    workspace.model.intent.selectRecord(result.records[1]!);
+    flush();
+    expect(workspace.model.active.id).toBe(result.records[1]!.id);
+
+    workspace.testQuery.intent.setFilter("errors");
+    flush();
+    expect(workspace.model.active.id).toBe(result.records[0]!.id);
+  });
+
+  it("ignores unknown record ids on Agent navigation and hydration capabilities", () => {
+    const sourceText = '{"value":1}';
+    const result = parseInput(sourceText, { forcedFormat: "jsonl" });
+    const { result: workspace } = renderWorkspace({
+      sourceRevision: 0,
+      resultRevision: 0,
+      sourceText,
+      result,
+      recordAppend: null,
+    });
+    const selection = {
+      kind: "trajectory",
+      id: "tool-call:evidence-0",
+      recordId: result.records[0]!.id,
+    } as const;
+
+    expect(workspace.agent.openRecord("record-999")).toBe(false);
+    expect(workspace.agent.openEndpoint(selection, "record-999")).toBe(false);
+    expect(workspace.agent.resolveRecordById("record-999")).toBeNull();
+    expect(() => workspace.agent.requestFullRecordById(result.records[0]!.id)).not.toThrow();
+    expect(() => workspace.agent.requestFullRecordById("record-999")).not.toThrow();
+  });
 });

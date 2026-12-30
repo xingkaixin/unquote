@@ -15,6 +15,17 @@ export const formatFileSize = (bytes: number) => {
   return `${formatted} ${fileSizeUnits[unitIndex]}`;
 };
 
+const clockTimeFormatters = new Map<Locale, Intl.DateTimeFormat>();
+
+const getClockTimeFormatter = (locale: Locale) => {
+  let formatter = clockTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { timeStyle: "medium" });
+    clockTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+};
+
 export const formatClockTime = (value: string | number | undefined, locale: Locale) => {
   if (value === undefined) {
     return "";
@@ -25,5 +36,5 @@ export const formatClockTime = (value: string | number | undefined, locale: Loca
     return String(value);
   }
 
-  return new Intl.DateTimeFormat(locale, { timeStyle: "medium" }).format(parsed);
+  return getClockTimeFormatter(locale).format(parsed);
 };

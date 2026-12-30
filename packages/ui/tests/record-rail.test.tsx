@@ -1,6 +1,7 @@
 import { parseInput } from "@unquote/core";
 import type { JsonlRecord } from "@unquote/core";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   railRowHeight,
@@ -152,5 +153,58 @@ describe("RecordRail", () => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
 
     expect(scrollIntoView.mock.instances[0]).toHaveAttribute("data-record-id", "record-4");
+  });
+
+  it("scrolls a virtualized rail to the record a scroll intent targets", async () => {
+    const total = recordRailVirtualizationThreshold + 40;
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo;
+    renderRail(buildRecords(total), {
+      scrollIntent: { kind: "record", recordId: `record-${total - 10}` },
+    });
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    expect(scrollTo).toHaveBeenCalled();
+  });
+
+  it("shows an empty state when no records are visible", () => {
+    renderRail([]);
+    expect(screen.queryByRole("list", { name: "Records" })).not.toBeInTheDocument();
+  });
+
+  it("does not mount non-virtualized rows when records cross above the virtualization threshold", () => {
+    const smallRecords = buildRecords(5);
+    const largeRecords = buildRecords(recordRailVirtualizationThreshold + 340);
+    const largeInsightsMap = insightsFor(largeRecords);
+    const queriedIds = new Set<string>();
+    const trackedInsights = {
+      get: (id: string) => {
+        queriedIds.add(id);
+        return largeInsightsMap.get(id);
+      },
+    };
+    const [records, setRecords] = createSignal(smallRecords);
+    render(() => (
+      <I18nProvider>
+        <RecordRail
+          records={records()}
+          recordInsights={trackedInsights}
+          turnIndexByRecordId={null}
+          activeRecordId={null}
+          scrollIntent={null}
+          onSelect={vi.fn()}
+        />
+      </I18nProvider>
+    ));
+    flush();
+    queriedIds.clear();
+
+    setRecords(largeRecords);
+    flush();
+
+    expect(screen.getAllByRole("listitem").length).toBeLessThan(recordRailVirtualizationThreshold);
+    expect(queriedIds.size).toBeLessThan(recordRailVirtualizationThreshold);
+    expect(queriedIds.has(`record-${largeRecords.length}`)).toBe(false);
   });
 });

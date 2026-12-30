@@ -33,6 +33,8 @@ export const trajectoryLedgerRowEstimateSize = 72;
 
 const trajectoryLedgerOverscan = 8;
 
+const emptyLedgerRows: readonly AgentTrajectoryLedgerRow[] = [];
+
 const statusTone: Record<AgentTrajectoryStatus, string> = {
   completed: "border-success text-success",
   running: "border-warning text-warning",
@@ -121,7 +123,7 @@ const LedgerTurnHeader = (props: LedgerRowLayout & { row: AgentTrajectoryLedgerT
         <h3 class="uq-label m-0">{label()}</h3>
         <Show when={turn()}>
           {(currentTurn) => (
-            <span class={["font-mono text-[10px]", statusTextTone[currentTurn().status]]}>
+            <span class={`font-mono text-[10px] ${statusTextTone[currentTurn().status]}`}>
               {i18n.t(trajectoryStatusMessageKey[currentTurn().status])}
             </span>
           )}
@@ -246,10 +248,9 @@ const LedgerItemRow = (
         data-trajectory-item-token={props.row.item.ordinal}
         aria-current={props.selected ? "true" : undefined}
         aria-label={`${kind()}: ${summary()}`}
-        class={[
-          "flex min-h-[72px] w-full min-w-0 flex-col gap-1.5 rounded-md border border-transparent px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
-          props.selected ? "border-accent bg-accent-soft" : "hover:bg-surface-200",
-        ]}
+        class={`flex min-h-[72px] w-full min-w-0 flex-col gap-1.5 rounded-md border border-transparent px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+          props.selected ? "border-accent bg-accent-soft" : "hover:bg-surface-200"
+        }`}
         onClick={() => props.onSelectItem(item().id)}
       >
         <span class="flex min-w-0 items-center gap-2">
@@ -281,10 +282,7 @@ const LedgerItemRow = (
           </Show>
           <span class="flex-1" />
           <span
-            class={[
-              "shrink-0 rounded-xs border px-1.5 py-0.5 font-mono text-[10px]",
-              statusTone[item().status],
-            ]}
+            class={`shrink-0 rounded-xs border px-1.5 py-0.5 font-mono text-[10px] ${statusTone[item().status]}`}
           >
             {status()}
           </span>
@@ -435,7 +433,7 @@ export const AgentTrajectoryLedger = (props: AgentTrajectoryLedgerProps) => {
     >
       <Switch
         fallback={
-          <For each={props.rows} keyed={rowIdentityKey}>
+          <For each={shouldVirtualize() ? emptyLedgerRows : props.rows} keyed={rowIdentityKey}>
             {(row) => (
               <LedgerRow
                 row={row()}

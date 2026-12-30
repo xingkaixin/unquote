@@ -14,7 +14,7 @@ import {
 } from "../lib/record-expansion";
 import { belongsToSourceRevision } from "../lib/source-revision";
 import type { SourceRevision, SourceRevisionUpdater } from "../lib/source-revision";
-import { collectStringifiedPaths } from "../lib/tree";
+import { collectAllStringifiedPaths } from "../lib/tree";
 import type { TreeRow } from "../lib/tree";
 import {
   createInitialWorkspaceSelectionState,
@@ -50,30 +50,6 @@ const createSelectionFromRow = (record: JsonlRecord, row: TreeRow): SelectedPath
   rawKey: row.keyLabel,
 });
 
-// collectStringifiedPaths only reaches the outermost stringified nodes of the
-// currently expanded frontier — descending further needs those paths to already
-// be expanded. Expand All means all, so drive it to a fixpoint. The set only
-// grows and is bounded by the record's stringified node count, so this
-// terminates; in practice it runs once per level of nesting.
-const collectAllStringifiedPaths = (record: JsonlRecord, seed: ReadonlySet<string>) => {
-  // `frontier` drives how deep the walk may descend; `collected` is the result.
-  // Keeping them separate preserves the previous behaviour of dropping seed
-  // paths that are no longer reachable in the record.
-  const frontier = new Set(seed);
-  const collected = new Set<string>();
-
-  for (;;) {
-    const sizeBefore = collected.size;
-    for (const path of collectStringifiedPaths(record, frontier)) {
-      collected.add(path);
-      frontier.add(path);
-    }
-    if (collected.size === sizeBefore) {
-      return collected;
-    }
-  }
-};
-
 export const useWorkspaceSession = (
   sourceRevision: Accessor<SourceRevision>,
   searchExpandedPaths: Accessor<ExpandedStringifiedPathsByRecord> = defaultSearchExpandedPaths,
@@ -81,17 +57,23 @@ export const useWorkspaceSession = (
 ) => {
   const [workspaceState, , replaceWorkspaceForRevision, updateWorkspaceForRevision] =
     useSourceRevisionState(sourceRevision, createWorkspaceSessionValue);
-  const displayedExpandedPaths = createMemo(() => {
-    const current = workspaceState();
-    return projectExpandedStringifiedPaths(
+  // Split fields into separate memos so selection-only updates preserve
+  // reference equality for expansion state and avoid rebuilding JsonTree.
+  const selection = createMemo(() => workspaceState().selection);
+  const expandedPaths = createMemo(() => workspaceState().expandedPaths);
+  const searchExpansionSuppressions = createMemo(
+    () => workspaceState().searchExpansionSuppressions,
+  );
+  const displayedExpandedPaths = createMemo(() =>
+    projectExpandedStringifiedPaths(
       {
-        expandedPaths: current.expandedPaths,
-        searchExpansionSuppressions: current.searchExpansionSuppressions,
+        expandedPaths: expandedPaths(),
+        searchExpansionSuppressions: searchExpansionSuppressions(),
       },
       searchExpandedPaths(),
       searchExpansionRevision(),
-    );
-  });
+    ),
+  );
 
   const setSampleExpansions = (
     revision: SourceRevision,
@@ -168,26 +150,16 @@ export const useWorkspaceSession = (
     };
 
     const expandAll = (records: readonly JsonlRecord[]) => {
-      const searchPaths = searchExpandedPaths();
-      const searchRev = searchExpansionRevision();
       updateWorkspace((current) => {
-        const displayedPaths = projectExpandedStringifiedPaths(current, searchPaths, searchRev);
-        const expandedPaths = measurePerfFn("expand:all:collect", () =>
+        const nextExpandedPaths = measurePerfFn("expand:all:collect", () =>
           replaceExpandedStringifiedPathsBatch(
             current.expandedPaths,
-            records.map(
-              (record) =>
-                [
-                  record.id,
-                  collectAllStringifiedPaths(
-                    record,
-                    getExpandedStringifiedPaths(displayedPaths, record.id),
-                  ),
-                ] as const,
-            ),
+            records.map((record) => [record.id, collectAllStringifiedPaths(record)] as const),
           ),
         );
-        return expandedPaths === current.expandedPaths ? current : { ...current, expandedPaths };
+        return nextExpandedPaths === current.expandedPaths
+          ? current
+          : { ...current, expandedPaths: nextExpandedPaths };
       });
       markPerf("expand:all:set-state");
     };
@@ -274,10 +246,10 @@ export const useWorkspaceSession = (
         return sourceRevision();
       },
       get selection() {
-        return workspaceState().selection;
+        return selection();
       },
       get expandedPaths() {
-        return workspaceState().expandedPaths;
+        return expandedPaths();
       },
     },
     get navigate() {

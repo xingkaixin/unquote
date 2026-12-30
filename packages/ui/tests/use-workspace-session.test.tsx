@@ -179,4 +179,31 @@ describe("useWorkspaceSession", () => {
 
     expect([...result.state.expandedPaths.get(records[0]!.id)!]).toEqual(["$.payload"]);
   });
+
+  it("preserves displayedExpandedPaths identity across selection updates while search is active", () => {
+    const searchExpanded = new Map<string, ReadonlySet<string>>([
+      ["record-1", new Set(["$.payload"])],
+    ]);
+    const { result } = renderHook(() =>
+      useWorkspaceSession(
+        () => 0,
+        () => searchExpanded,
+        () => 1,
+      ),
+    );
+    const initialDisplayed = result.displayedExpandedPaths;
+    expect(initialDisplayed.get("record-1")).toEqual(new Set(["$.payload"]));
+
+    result.selectPath(
+      { recordId: "record-1", pathText: "$.payload.answer", rawKey: "answer" },
+      [],
+      {
+        scroll: false,
+      },
+    );
+    flush();
+
+    expect(result.displayedExpandedPaths).toBe(initialDisplayed);
+    expect(result.state.selection.selectedPath?.pathText).toBe("$.payload.answer");
+  });
 });

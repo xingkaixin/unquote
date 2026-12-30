@@ -26,8 +26,11 @@ import {
   truncateTrajectoryDisplayText,
   type AgentTrajectoryFilterKind,
   type AgentTrajectoryFilterStatus,
+  type AgentTrajectoryPresentation,
+  type AgentTrajectoryPresentationItem,
   type AgentTrajectoryPresentationSummary,
   type AgentTrajectoryTimeRange,
+  type FilteredAgentTrajectoryPresentation,
 } from "../lib/agent-session/trajectory-presentation";
 import type { TrajectoryFilters } from "../lib/trajectory-filters";
 import { AgentTrajectoryDetail, type TrajectoryRawJson } from "./agent-trajectory-detail";
@@ -311,6 +314,28 @@ const RAW_JSON_CHARACTER_LIMIT = 20_000;
 
 const rawJsonPreviewCache = new WeakMap<FullJsonNode, TrajectoryRawJson>();
 
+interface CachedTrajectoryModelData {
+  presentation: AgentTrajectoryPresentation;
+  itemsById: ReadonlyMap<string, AgentTrajectoryPresentationItem>;
+  defaultFiltered: FilteredAgentTrajectoryPresentation | null;
+}
+
+const trajectoryDataByModel = new WeakMap<AgentSessionModel, CachedTrajectoryModelData>();
+
+const getCachedTrajectoryData = (model: AgentSessionModel): CachedTrajectoryModelData => {
+  let cached = trajectoryDataByModel.get(model);
+  if (!cached) {
+    const presentation = createAgentTrajectoryPresentation(model);
+    const itemsById = new Map<string, AgentTrajectoryPresentationItem>();
+    for (const item of presentation.items) {
+      itemsById.set(item.item.id, item);
+    }
+    cached = { presentation, itemsById, defaultFiltered: null };
+    trajectoryDataByModel.set(model, cached);
+  }
+  return cached;
+};
+
 const getCachedRawJson = (node: FullJsonNode): TrajectoryRawJson => {
   let cached = rawJsonPreviewCache.get(node);
   if (!cached) {
@@ -345,7 +370,9 @@ export const AgentTrajectoryView = (props: AgentTrajectoryViewProps) => {
   const i18n = useTranslation();
   const isCompact = () => props.isCompact ?? false;
   const deferredQuery = createDeferred(() => props.filters.query);
-  const presentation = createMemo(() => createAgentTrajectoryPresentation(props.model));
+  const trajectoryData = createMemo(() => getCachedTrajectoryData(props.model));
+  const presentation = () => trajectoryData().presentation;
+  const itemsById = () => trajectoryData().itemsById;
   const shouldDeferTimeRange = createMemo(
     () => presentation().items.length > trajectoryLedgerVirtualizationThreshold,
   );
@@ -373,18 +400,37 @@ export const AgentTrajectoryView = (props: AgentTrajectoryViewProps) => {
       ? props.filters.timeRange
       : deferredTimeRange(),
   );
-  const itemsById = createMemo(
-    () => new Map(presentation().items.map((item) => [item.item.id, item])),
-  );
-  const filteredPresentation = createMemo(() =>
-    filterAgentTrajectoryPresentation(presentation(), {
-      query: deferredQuery(),
-      kind: props.filters.kind,
-      status: props.filters.status,
-      toolName: props.filters.toolName,
-      timeRange: ledgerTimeRange(),
-    }),
-  );
+  const filteredPresentation = createMemo(() => {
+    const data = trajectoryData();
+    const query = deferredQuery();
+    const kind = props.filters.kind;
+    const status = props.filters.status;
+    const toolName = props.filters.toolName;
+    const timeRange = ledgerTimeRange();
+    if (
+      query === "" &&
+      kind === "all" &&
+      status === "all" &&
+      toolName === null &&
+      timeRange === null
+    ) {
+      data.defaultFiltered ??= filterAgentTrajectoryPresentation(data.presentation, {
+        query,
+        kind,
+        status,
+        toolName,
+        timeRange,
+      });
+      return data.defaultFiltered;
+    }
+    return filterAgentTrajectoryPresentation(data.presentation, {
+      query,
+      kind,
+      status,
+      toolName,
+      timeRange,
+    });
+  });
   const selectedItemId = createMemo(() =>
     props.detailSelection?.kind === "trajectory" ? props.detailSelection.id : undefined,
   );

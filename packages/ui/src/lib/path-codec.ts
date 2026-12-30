@@ -11,16 +11,15 @@ const arrayIndexPattern = /^(0|[1-9]\d*)$/;
 
 const quotePathKey = (key: string) => JSON.stringify(key);
 
+export const appendJsonPathKey = (path: string, key: string) =>
+  safeIdentifierPattern.test(key) ? `${path}.${key}` : `${path}[${quotePathKey(key)}]`;
+
 export const appendJsonPathSegment = (path: string, segment: TreePathSegment) => {
   if (segment.kind === "index") {
     return `${path}[${segment.value}]`;
   }
 
-  if (safeIdentifierPattern.test(segment.value)) {
-    return `${path}.${segment.value}`;
-  }
-
-  return `${path}[${quotePathKey(segment.value)}]`;
+  return appendJsonPathKey(path, segment.value);
 };
 
 export const appendJqSelectorSegment = (path: string, segment: TreePathSegment) => {

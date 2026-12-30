@@ -38,7 +38,12 @@ export interface RecordPipeline {
 }
 
 const getRecordStats = (records: JsonlRecord[]) => {
-  const success = records.filter(isParsed).length;
+  let success = 0;
+  for (let index = 0; index < records.length; index += 1) {
+    if (isParsed(records[index]!)) {
+      success += 1;
+    }
+  }
   return {
     total: records.length,
     success,

@@ -15,6 +15,33 @@ const BrokenView = () => {
 };
 
 describe("DeferredLoadBoundary", () => {
+  it("contains a render failure and resets when resetKey changes independently", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let shouldFail = true;
+    const ExternalRecoverableView = () => {
+      if (shouldFail) {
+        throw new Error("chunk unavailable");
+      }
+      return <div>Recovered via resetKey</div>;
+    };
+    const [resetKey, setResetKey] = createSignal<"agent" | "json">("agent");
+    render(() => (
+      <I18nProvider>
+        <DeferredLoadBoundary resetKey={resetKey()}>
+          <ExternalRecoverableView />
+        </DeferredLoadBoundary>
+      </I18nProvider>
+    ));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("This view couldn't be loaded");
+
+    shouldFail = false;
+    setResetKey("json");
+    flush();
+
+    await waitFor(() => expect(screen.getByText("Recovered via resetKey")).toBeInTheDocument());
+  });
+
   it("contains a render failure and resets when the owning view changes", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const [resetKey, setResetKey] = createSignal<"agent" | "json">("agent");
@@ -64,6 +91,31 @@ describe("DeferredLoadBoundary", () => {
 
     await waitFor(() => expect(screen.getByText("Recovered in place")).toBeInTheDocument());
     expect(screen.getByText("kept open workspace")).toBeInTheDocument();
+  });
+
+  it("keeps healthy children mounted when resetKey changes", () => {
+    let mounts = 0;
+    const TrackedView = () => {
+      mounts += 1;
+      return <div>Mounted {mounts}</div>;
+    };
+    const [resetKey, setResetKey] = createSignal("1:agent");
+
+    render(() => (
+      <I18nProvider>
+        <DeferredLoadBoundary resetKey={resetKey()}>
+          <TrackedView />
+        </DeferredLoadBoundary>
+      </I18nProvider>
+    ));
+
+    expect(screen.getByText("Mounted 1")).toBeInTheDocument();
+
+    setResetKey("1:trajectory");
+    flush();
+
+    expect(mounts).toBe(1);
+    expect(screen.getByText("Mounted 1")).toBeInTheDocument();
   });
 
   it("provides an explicit retry action", () => {
