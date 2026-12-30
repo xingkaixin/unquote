@@ -719,4 +719,53 @@ describe("useParser", () => {
     expect(MockWorker.instances).toHaveLength(1);
     expect(toastMocks.error).not.toHaveBeenCalled();
   });
+
+  it("falls back to main-thread parse when worker startup fails offline within budget", async () => {
+    renderAfterMount({
+      input: '{"id":1}\n{"id":2}\n{"id":3}',
+      forcedFormat: "jsonl",
+    });
+
+    MockWorker.instances[0]!.failStartup();
+    await vi.dynamicImportSettled();
+    flush();
+
+    expect(screen.getByTestId("stats")).toHaveTextContent("3");
+    expect(screen.getByTestId("progress")).toHaveTextContent("done");
+    expect(toastMocks.error).not.toHaveBeenCalled();
+  });
+
+  it("rejects oversized input cleanly when worker startup fails offline", () => {
+    const input = `{"pad":"${"x".repeat(mainThreadWorkBudgetBytes)}"}`;
+    renderAfterMount({ input, forcedFormat: "json" });
+
+    MockWorker.instances[0]!.failStartup();
+    flush();
+
+    expect(screen.getByTestId("stats")).toHaveTextContent("0");
+    expect(screen.getByTestId("progress")).toHaveTextContent("done");
+    expect(toastMocks.error).toHaveBeenCalledWith(
+      "This input is too large to parse without a background worker",
+    );
+  });
+
+  it("falls back to main-thread file parse when worker startup fails after posting a small file", async () => {
+    MockWorker.holdFileReads = true;
+    const file = new File(['{"id":1}\n{"id":2}\n'], "small.jsonl");
+    Object.defineProperty(file, "text", {
+      value: () => Promise.resolve('{"id":1}\n{"id":2}\n'),
+    });
+    renderProbe({ input: "", sourceFile: file });
+    await vi.advanceTimersByTimeAsync(1);
+    flush();
+
+    MockWorker.instances[0]!.failStartup();
+    await vi.dynamicImportSettled();
+    await Promise.resolve();
+    flush();
+
+    expect(screen.getByTestId("stats")).toHaveTextContent("2");
+    expect(screen.getByTestId("progress")).toHaveTextContent("done");
+    expect(toastMocks.error).not.toHaveBeenCalled();
+  });
 });

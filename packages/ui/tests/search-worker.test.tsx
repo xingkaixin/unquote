@@ -386,4 +386,110 @@ describe("search worker", () => {
     expect(response.message).not.toContain("leak-me");
     expect(response.message).not.toContain("secret");
   });
+
+  it("cooperatively cancels an in-flight file search without discarding sourceCache", async () => {
+    const contents = '{"a":"first"}\n{"a":"second"}\n';
+    const file = makeStreamedFile(contents);
+    const workerScope = await loadWorker();
+
+    // Populate sourceCache with an initial search on revision 1.
+    dispatch(workerScope, {
+      type: "search-file",
+      requestId: 1,
+      sourceRevision: 1,
+      file,
+      query: "second",
+      options: defaultOptions,
+    });
+    await vi.waitFor(() => expect(workerScope.postMessage).toHaveBeenCalledTimes(1));
+
+    // Pause the next read so we can cancel it cooperatively while in flight.
+    let resolveChunk: ((result: ReadableStreamReadResult<Uint8Array>) => void) | undefined;
+    const cancelSpy = vi.fn().mockResolvedValue(undefined);
+    const pausedFile = new File([contents], "paused.jsonl");
+    Object.defineProperty(pausedFile, "stream", {
+      configurable: true,
+      value: () => ({
+        getReader: () => ({
+          read: () =>
+            new Promise<ReadableStreamReadResult<Uint8Array>>((resolve) => {
+              resolveChunk = resolve;
+            }),
+          cancel: cancelSpy,
+        }),
+      }),
+    });
+
+    dispatch(workerScope, {
+      type: "search-file",
+      requestId: 2,
+      sourceRevision: 2,
+      file: pausedFile,
+      query: "first",
+      options: defaultOptions,
+    });
+    await vi.waitFor(() => expect(resolveChunk).toBeDefined());
+
+    dispatch(workerScope, { type: "cancel", requestId: 2 });
+    await vi.waitFor(() => expect(cancelSpy).toHaveBeenCalledOnce());
+    resolveChunk?.({ value: undefined, done: true });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Cancelled request never posts a result or error.
+    expect(workerScope.postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears retained sourceCache on clear-cache", async () => {
+    const scope = await loadWorker();
+    dispatch(scope, {
+      type: "search-text",
+      requestId: 1,
+      source: { kind: "content", sourceRevision: 1, text: '{"value":"needle"}' },
+      query: "needle",
+      options: defaultOptions,
+    });
+    expect(scope.postMessage).toHaveBeenCalledTimes(1);
+
+    dispatch(scope, { type: "clear-cache" });
+    dispatch(scope, {
+      type: "search-text",
+      requestId: 2,
+      source: { kind: "cached", sourceRevision: 1 },
+      query: "needle",
+      options: defaultOptions,
+    });
+
+    expect(scope.postMessage).toHaveBeenLastCalledWith({
+      type: "error",
+      requestId: 2,
+      message: "Error",
+    });
+  });
+
+  it("seeds the forwarded lineIndex snapshot during search-file", async () => {
+    const contents = '{"a":"first"}\n{"a":"second"}\n';
+    const file = makeStreamedFile(contents);
+    const scope = await loadWorker();
+
+    dispatch(scope, {
+      type: "search-file",
+      requestId: 1,
+      sourceRevision: 1,
+      file,
+      query: "second",
+      options: defaultOptions,
+      lineIndex: {
+        offsets: Uint32Array.from([0, 14, 29]),
+        complete: true,
+        unicodeEscapeTracked: true,
+        unicodeEscapeLines: null,
+      },
+    });
+
+    await vi.waitFor(() => expect(scope.postMessage).toHaveBeenCalledTimes(1));
+    const [response] = scope.postMessage.mock.calls[0]!;
+    expect(response).toMatchObject({ type: "result", requestId: 1 });
+    expect(response.result.total).toBe(1);
+  });
 });

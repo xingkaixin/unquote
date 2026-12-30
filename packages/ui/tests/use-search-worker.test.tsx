@@ -9,6 +9,7 @@ import {
 import { createLocalFileAccess } from "../src/lib/local-file-source";
 import type { LocalFileAccess } from "../src/lib/local-file-source";
 import { mainThreadWorkBudgetBytes } from "../src/lib/main-thread-budget";
+import { matchLineCount } from "../src/lib/match-line-index";
 import {
   createStreamingFileSourceRevision,
   createTextSourceRevision,
@@ -324,7 +325,9 @@ describe("useSearchWorker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load window" }));
     flush();
     const currentWorker = MockWorker.instances.at(-1)!;
-    expect(staleWorker.terminated).toBe(true);
+    expect(staleWorker.terminated).toBe(false);
+    expect(currentWorker).toBe(staleWorker);
+    expect(currentWorker.postMessage).toHaveBeenCalledWith({ type: "cancel", requestId: 2 });
 
     currentWorker.respond({ type: "window", requestId: 2, window: windowStub(128, "stale") });
     flush();
@@ -354,7 +357,12 @@ describe("useSearchWorker", () => {
 
     rerender({ query, text, sourceRevision });
     const currentWorker = MockWorker.instances.at(-1)!;
-    expect(staleWorker.terminated).toBe(true);
+    expect(staleWorker.terminated).toBe(false);
+    expect(currentWorker).toBe(staleWorker);
+    expect(currentWorker.postMessage).toHaveBeenCalledWith({ type: "cancel", requestId: 2 });
+    if (sourceRevision !== 0) {
+      expect(currentWorker.postMessage).toHaveBeenCalledWith({ type: "clear-cache" });
+    }
     currentWorker.respond({ type: "window", requestId: 2, window: windowStub(128, "stale") });
     flush();
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
@@ -405,34 +413,56 @@ describe("useSearchWorker", () => {
     },
   );
 
-  it("terminates a superseded worker and applies only the new query", () => {
+  it("cooperatively cancels a superseded non-regex worker and applies only the new query", () => {
     const { rerender } = renderProbe({ query: "a", text: "text" });
+    const worker = MockWorker.instances[0]!;
+    rerender({ query: "b", text: "text" });
+
+    expect(worker.terminated).toBe(false);
+    expect(MockWorker.instances).toHaveLength(1);
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: "cancel", requestId: 1 });
+    expect(worker.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: "b",
+        requestId: 2,
+        source: { kind: "cached", sourceRevision: 0 },
+      }),
+    );
+
+    worker.respond({ type: "result", requestId: 1, result: resultStub("stale") });
+    flush();
+    expect(screen.getByTestId("record-id")).toHaveTextContent("");
+
+    worker.respond({ type: "result", requestId: 2, result: resultStub("fresh") });
+    flush();
+    expect(screen.getByTestId("record-id")).toHaveTextContent("fresh");
+  });
+
+  it("terminates a superseded regex worker to guard against backtracking stalls", () => {
+    const { rerender } = renderProbe({
+      query: "(a+)+$",
+      text: "text",
+      options: { syntax: "regex", caseSensitive: false },
+    });
     const staleWorker = MockWorker.instances[0]!;
     rerender({ query: "b", text: "text" });
 
     expect(staleWorker.terminated).toBe(true);
     expect(MockWorker.instances).toHaveLength(2);
     const currentWorker = MockWorker.instances[1]!;
-    expect(currentWorker.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ query: "b", requestId: 2 }),
-    );
-
-    staleWorker.respond({ type: "result", requestId: 1, result: resultStub("stale") });
-    flush();
-    expect(screen.getByTestId("record-id")).toHaveTextContent("");
-
     currentWorker.respond({ type: "result", requestId: 2, result: resultStub("fresh") });
     flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("fresh");
   });
 
-  it("terminates the active worker when the query is cleared", () => {
+  it("cooperatively cancels the active non-regex worker when the query is cleared", () => {
     const { rerender } = renderProbe({ query: "a", text: "text" });
     const worker = MockWorker.instances[0]!;
 
     rerender({ query: "", text: "text" });
 
-    expect(worker.terminated).toBe(true);
+    expect(worker.terminated).toBe(false);
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: "cancel", requestId: 1 });
     expect(screen.getByTestId("status")).toHaveTextContent("idle");
   });
 
@@ -629,7 +659,7 @@ describe("useSearchWorker", () => {
     await vi.dynamicImportSettled();
     flush();
     const initialIndex = renderLog.at(-1)?.result?.matchLineNumbers;
-    expect(initialIndex).toHaveLength(200);
+    expect(initialIndex ? matchLineCount(initialIndex) : 0).toBe(200);
     expect(parseSpy).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Load window" }));
@@ -766,12 +796,12 @@ describe("useSearchWorker", () => {
     expect(screen.getByTestId("status")).toHaveTextContent("pending");
   });
 
-  it("terminates a superseded search-file worker", () => {
+  it("cooperatively cancels a superseded search-file worker while preserving the worker", () => {
     const file = new File(["{}"], "payload.jsonl");
     const { rerender } = renderProbe({ query: "a", text: "", sourceFile: file });
 
-    const staleWorker = MockWorker.instances[0]!;
-    expect(staleWorker.postMessage).toHaveBeenCalledWith({
+    const worker = MockWorker.instances[0]!;
+    expect(worker.postMessage).toHaveBeenCalledWith({
       type: "search-file",
       requestId: 1,
       sourceRevision: 0,
@@ -781,10 +811,11 @@ describe("useSearchWorker", () => {
     });
 
     rerender({ query: "b", text: "", sourceFile: file });
-    expect(staleWorker.terminated).toBe(true);
-    const currentWorker = MockWorker.instances[1]!;
+    expect(worker.terminated).toBe(false);
+    expect(MockWorker.instances).toHaveLength(1);
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: "cancel", requestId: 1 });
 
-    staleWorker.respond({
+    worker.respond({
       type: "result",
       requestId: 1,
       result: resultStub("stale-file"),
@@ -792,7 +823,7 @@ describe("useSearchWorker", () => {
     flush();
     expect(screen.getByTestId("record-id")).toHaveTextContent("");
 
-    currentWorker.respond({
+    worker.respond({
       type: "result",
       requestId: 2,
       result: resultStub("fresh-file"),
@@ -1003,5 +1034,105 @@ describe("useSearchWorker", () => {
     expect(search).not.toHaveBeenCalled();
     expect(screen.getByTestId("status")).toHaveTextContent("error");
     expect(screen.getByTestId("error-kind")).toHaveTextContent("regex-without-worker");
+  });
+
+  it("clears worker cache when the source revision changes to idle", () => {
+    const { rerender } = renderProbe({ query: "a", text: '{"a":1}', sourceRevision: 1 });
+    const worker = MockWorker.instances[0]!;
+    worker.respond({ type: "result", requestId: 1, result: resultStub("record-1") });
+    flush();
+
+    rerender({ query: "", text: "", sourceRevision: 2 });
+
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: "clear-cache" });
+    expect(screen.getByTestId("status")).toHaveTextContent("idle");
+  });
+
+  it("falls back to main-thread search on offline worker startup failure within budget", () => {
+    renderProbe({ query: "hello", text: '{"a":"hello"}' });
+    const worker = MockWorker.instances[0]!;
+
+    worker.failStartup();
+    flush();
+
+    expect(worker.terminated).toBe(true);
+    expect(screen.getByTestId("status")).toHaveTextContent("complete");
+    expect(screen.getByTestId("record-id")).toHaveTextContent("record-1");
+  });
+
+  it("rejects oversized search cleanly on offline worker startup failure", () => {
+    const text = `{"pad":"${"x".repeat(Math.floor(mainThreadWorkBudgetBytes / 2))}"}`;
+    renderProbe({ query: "pad", text });
+
+    MockWorker.instances[0]!.failStartup();
+    flush();
+
+    expect(screen.getByTestId("status")).toHaveTextContent("error");
+    expect(screen.getByTestId("error-kind")).toHaveTextContent("too-large");
+  });
+
+  it("refuses regex search cleanly on offline worker startup failure", () => {
+    renderProbe({
+      query: "^(a+)+$",
+      text: '{"a":"aaaaaaaa!"}',
+      options: { ...defaultOptions, syntax: "regex" },
+    });
+
+    MockWorker.instances[0]!.failStartup();
+    flush();
+
+    expect(screen.getByTestId("status")).toHaveTextContent("error");
+    expect(screen.getByTestId("error-kind")).toHaveTextContent("regex-without-worker");
+  });
+
+  it("skips doomed worker spawns while offline and retries cleanly when back online", () => {
+    let online = false;
+    const onLineSpy = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+
+    try {
+      const { rerender } = renderProbe({ query: "hello", text: '{"a":"hello","b":"world"}' });
+      expect(MockWorker.instances).toHaveLength(1);
+      MockWorker.instances[0]!.failStartup();
+      flush();
+      expect(screen.getByTestId("status")).toHaveTextContent("complete");
+      expect(screen.getByTestId("record-id")).toHaveTextContent("record-1");
+
+      // While still offline, subsequent searches go directly to main-thread fallback.
+      rerender({ query: "world", text: '{"a":"hello","b":"world"}' });
+      expect(MockWorker.instances).toHaveLength(1);
+      expect(screen.getByTestId("status")).toHaveTextContent("complete");
+      expect(screen.getByTestId("record-id")).toHaveTextContent("record-1");
+
+      // Once back online, a fresh worker is spawned cleanly.
+      online = true;
+      window.dispatchEvent(new Event("online"));
+      rerender({ query: "hello", text: '{"a":"hello","b":"world"}', sourceRevision: 1 });
+      expect(MockWorker.instances).toHaveLength(2);
+    } finally {
+      onLineSpy.mockRestore();
+    }
+  });
+
+  it("terminates cleanly if clear-cache control message fails to post, and removes offline listeners on unmount", () => {
+    const onLineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      const { rerender, unmount } = renderProbe({ query: "a", text: '{"a":1}', sourceRevision: 1 });
+      const worker = MockWorker.instances[0]!;
+      worker.respond({ type: "result", requestId: 1, result: resultStub("record-1") });
+      flush();
+
+      MockWorker.failPostMessage = true;
+      rerender({ query: "", text: "", sourceRevision: 2 });
+      expect(worker.terminated).toBe(true);
+      MockWorker.failPostMessage = false;
+
+      // Spawn a new worker while offline and trigger startup failure, then unmount before going online.
+      rerender({ query: "a", text: '{"a":1}', sourceRevision: 3 });
+      MockWorker.instances[1]!.failStartup();
+      flush();
+      unmount();
+    } finally {
+      onLineSpy.mockRestore();
+    }
   });
 });

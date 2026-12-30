@@ -31,6 +31,10 @@ export class MockWorkerEvents {
   }
 
   fail() {
+    this.dispatch("error", new ErrorEvent("error", { message: "Uncaught worker error" }));
+  }
+
+  failStartup() {
     this.dispatch("error", new Event("error"));
   }
 

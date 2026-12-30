@@ -1,4 +1,5 @@
 import { createLocalFileSearch } from "../lib/local-file-search";
+import { seedJsonlLineIndex, type JsonlLineIndexSnapshot } from "../lib/local-file-reader";
 import { parseInput } from "@unquote/core";
 import type { ParseResult } from "@unquote/core";
 import type { SourceRevision } from "../lib/source-revision";
@@ -34,6 +35,14 @@ export type SearchRequest =
       query: string;
       options: SearchOptions;
       windowIndexes?: Float64Array;
+      lineIndex?: JsonlLineIndexSnapshot;
+    }
+  | {
+      type: "cancel";
+      requestId: number;
+    }
+  | {
+      type: "clear-cache";
     };
 
 export type SearchWorkerResponse =
@@ -54,6 +63,15 @@ type SearchSourceCache =
     };
 
 let sourceCache: SearchSourceCache | null = null;
+
+let activeFileSearch: { requestId: number; controller: AbortController } | null = null;
+
+const abortActiveFileSearch = () => {
+  if (activeFileSearch) {
+    activeFileSearch.controller.abort();
+    activeFileSearch = null;
+  }
+};
 
 const searchForSource = (source: TextSearchSource) => {
   if (source.kind === "cached") {
@@ -80,19 +98,24 @@ const searchText = ({
 }: Extract<SearchRequest, { type: "search-text" }>): SearchResultSet | null =>
   searchForSource(source)(query, options, windowIndexes);
 
-// Cancellation is handled by the main thread terminating this worker on
-// timeout, so this signal never needs to fire.
-const searchFile = ({
-  file,
-  sourceRevision,
-  query,
-  options,
-  windowIndexes,
-}: Extract<SearchRequest, { type: "search-file" }>): Promise<SearchResultSet | null> => {
+const searchFile = (
+  {
+    file,
+    sourceRevision,
+    query,
+    options,
+    windowIndexes,
+    lineIndex,
+  }: Extract<SearchRequest, { type: "search-file" }>,
+  signal: AbortSignal,
+): Promise<SearchResultSet | null> => {
+  if (lineIndex) {
+    seedJsonlLineIndex(file, lineIndex);
+  }
   if (sourceCache?.kind !== "file" || sourceCache.sourceRevision !== sourceRevision) {
     sourceCache = { kind: "file", sourceRevision, search: createLocalFileSearch(file) };
   }
-  return sourceCache.search(query, options, new AbortController().signal, windowIndexes);
+  return sourceCache.search(query, options, signal, windowIndexes);
 };
 
 // Never include the raw error, input text, or query in the posted message —
@@ -100,7 +123,10 @@ const searchFile = ({
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
 const errorMessage = (error: unknown) => (error instanceof Error ? error.name : "search failed");
 
-const postResult = (request: SearchRequest, result: SearchResultSet | null) => {
+const postResult = (
+  request: Extract<SearchRequest, { type: "search-text" | "search-file" }>,
+  result: SearchResultSet | null,
+) => {
   const response: SearchWorkerResponse =
     request.windowIndexes && result
       ? { type: "window", requestId: request.requestId, window: result.window }
@@ -111,7 +137,21 @@ const postResult = (request: SearchRequest, result: SearchResultSet | null) => {
 self.onmessage = (event: MessageEvent<SearchRequest>) => {
   const message = event.data;
 
+  if (message.type === "cancel") {
+    if (activeFileSearch?.requestId === message.requestId) {
+      abortActiveFileSearch();
+    }
+    return;
+  }
+
+  if (message.type === "clear-cache") {
+    abortActiveFileSearch();
+    sourceCache = null;
+    return;
+  }
+
   if (message.type === "search-text") {
+    abortActiveFileSearch();
     try {
       const result = searchText(message);
       postResult(message, result);
@@ -125,12 +165,29 @@ self.onmessage = (event: MessageEvent<SearchRequest>) => {
     return;
   }
 
-  searchFile(message)
+  abortActiveFileSearch();
+  const controller = new AbortController();
+  const currentSearch = { requestId: message.requestId, controller };
+  activeFileSearch = currentSearch;
+
+  searchFile(message, controller.signal)
     .then((result) => {
+      if (activeFileSearch === currentSearch) {
+        activeFileSearch = null;
+      }
+      if (controller.signal.aborted) {
+        return;
+      }
       postResult(message, result);
     })
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
     .catch((error: unknown) => {
+      if (activeFileSearch === currentSearch) {
+        activeFileSearch = null;
+      }
+      if (controller.signal.aborted) {
+        return;
+      }
       self.postMessage({
         type: "error",
         requestId: message.requestId,

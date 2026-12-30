@@ -7,7 +7,7 @@ import { belongsToSourceRevision } from "./source-revision";
 import type { SourceRevision } from "./source-revision";
 import type { RecordAppend } from "./record-sequence";
 import { isWithinMainThreadBudget } from "./main-thread-budget";
-import { seedJsonlLineCheckpoints } from "./local-file-reader";
+import { seedJsonlLineCheckpoints, seedJsonlLineIndex } from "./local-file-reader";
 import { createStreamPublisher } from "./stream-publisher";
 import { createWorkerRequestRunner } from "./worker-lifecycle";
 import type { WorkerRun } from "./worker-lifecycle";
@@ -64,12 +64,25 @@ export const pendingParserSnapshot = (
   recordAppend: null,
 });
 
+const loadParseText = async () => {
+  try {
+    return (await import("./parse-text")).parseText;
+  } catch {
+    // Dynamic chunk fetches fail when offline after initial page load; fall
+    // back to core parseInitialText which is already loaded in this chunk.
+    return null;
+  }
+};
+
 const parseFileOnMainThread = async (
   file: File,
   onAgentSessionDetected: () => void,
 ): Promise<ParsedText> => {
   const text = await file.text();
-  const { parseText } = await import("./parse-text");
+  const parseText = await loadParseText();
+  if (!parseText) {
+    return parseInitialText(text, "jsonl");
+  }
   return parseText(text, {
     forcedFormat: "jsonl",
     fileName: file.name,
@@ -82,7 +95,10 @@ const parseTextOnMainThread = async (
   forcedFormat: ParseResult["format"] | undefined,
   onAgentSessionDetected: () => void,
 ) => {
-  const { parseText } = await import("./parse-text");
+  const parseText = await loadParseText();
+  if (!parseText) {
+    return parseInitialText(input, forcedFormat);
+  }
   return parseText(input, { forcedFormat, onAgentSessionDetected });
 };
 
@@ -133,10 +149,21 @@ export const createParserExecutor = (): ParserExecutor => {
     }) {
       const streamFormat = sourceFile ? "jsonl" : streamFormatFor(input, forcedFormat);
       const streamedResultFormat = streamFormat ?? "jsonl";
+      let cancelled = false;
+      let settled = false;
+
       const applyParsedText = ({ result, agentSession, progress }: ParsedText) => {
+        if (cancelled || settled) {
+          return;
+        }
+        settled = true;
         commit({ sourceRevision, result, agentSession, progress, recordAppend: null });
       };
       const reportUnparsedSource = (report: () => void) => {
+        if (cancelled || settled) {
+          return;
+        }
+        settled = true;
         commit({
           ...pendingParserSnapshot(sourceRevision, forcedFormat, sourceFile !== null),
           progress: idleParserProgress,
@@ -144,6 +171,9 @@ export const createParserExecutor = (): ParserExecutor => {
         report();
       };
       const parseOnMainThread = (run: WorkerRun) => {
+        if (cancelled || settled) {
+          return;
+        }
         if (sourceFile) {
           if (!isWithinMainThreadBudget(sourceFile.size)) {
             run.finish();
@@ -152,13 +182,15 @@ export const createParserExecutor = (): ParserExecutor => {
           }
           void parseFileOnMainThread(sourceFile, onAgentSessionDetected)
             .then((parsed) => {
-              if (run.finish()) {
+              if (!cancelled && !settled) {
+                run.finish();
                 applyParsedText(parsed);
               }
             })
             // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
             .catch((error: unknown) => {
-              if (run.finish()) {
+              if (!cancelled && !settled) {
+                run.finish();
                 reportDiagnostic("parser.main-thread-file", error);
                 reportUnparsedSource(onReadError);
               }
@@ -179,13 +211,15 @@ export const createParserExecutor = (): ParserExecutor => {
 
         void parseTextOnMainThread(input, forcedFormat, onAgentSessionDetected)
           .then((parsed) => {
-            if (run.finish()) {
+            if (!cancelled && !settled) {
+              run.finish();
               applyParsedText(parsed);
             }
           })
           // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
           .catch((error: unknown) => {
-            if (run.finish()) {
+            if (!cancelled && !settled) {
+              run.finish();
               reportDiagnostic("parser.main-thread-text", error);
               reportUnparsedSource(onReadError);
             }
@@ -207,12 +241,22 @@ export const createParserExecutor = (): ParserExecutor => {
         },
       );
 
-      const handleWorkerFailure = () => {
+      const stopPendingWorkerWork = () => {
         if (chunkTimeoutId !== null) {
           window.clearTimeout(chunkTimeoutId);
+          chunkTimeoutId = null;
         }
         publisher.cancel();
+      };
+
+      const handleWorkerFailure = () => {
+        stopPendingWorkerWork();
         reportUnparsedSource(onReadError);
+      };
+
+      const handleWorkerStartupFailure = () => {
+        stopPendingWorkerWork();
+        parseOnMainThread(workerRun);
       };
 
       let workerRun: WorkerRun;
@@ -262,9 +306,10 @@ export const createParserExecutor = (): ParserExecutor => {
           publisher.pushBatch(message.records, message.stats, message.progress);
           return;
         }
-        if (!workerRun.finish()) {
+        if (!workerRun.finish() || cancelled || settled) {
           return;
         }
+        settled = true;
 
         publisher.flush();
         if (message.type === "error") {
@@ -285,11 +330,21 @@ export const createParserExecutor = (): ParserExecutor => {
         markPerf("parse:complete");
         measurePerf("parse:complete", "parse:start", "parse:complete");
         if (message.type === "complete-result") {
-          applyParsedText(message);
+          commit({
+            sourceRevision,
+            result: message.result,
+            agentSession: message.agentSession,
+            progress: message.progress,
+            recordAppend: null,
+          });
           return;
         }
-        if (sourceFile && message.lineCheckpoints) {
-          seedJsonlLineCheckpoints(sourceFile, message.lineCheckpoints);
+        if (sourceFile) {
+          if (message.lineIndex) {
+            seedJsonlLineIndex(sourceFile, message.lineIndex);
+          } else if (message.lineCheckpoints) {
+            seedJsonlLineCheckpoints(sourceFile, message.lineCheckpoints);
+          }
         }
         commit((current) => ({
           sourceRevision,
@@ -300,11 +355,18 @@ export const createParserExecutor = (): ParserExecutor => {
         }));
       };
 
-      workerRun = workerRunner.begin({ onMessage, onFailure: handleWorkerFailure });
+      workerRun = workerRunner.begin({
+        onMessage,
+        onFailure: handleWorkerFailure,
+        onStartupFailure: handleWorkerStartupFailure,
+      });
       if (!workerRun.available) {
         publisher.cancel();
         parseOnMainThread(workerRun);
-        return () => void workerRun.cancel();
+        return () => {
+          cancelled = true;
+          workerRun.cancel();
+        };
       }
 
       commit(pendingParserSnapshot(sourceRevision, forcedFormat, sourceFile !== null));
@@ -326,11 +388,9 @@ export const createParserExecutor = (): ParserExecutor => {
       }, 0);
 
       return () => {
+        cancelled = true;
         window.clearTimeout(timeoutId);
-        if (chunkTimeoutId !== null) {
-          window.clearTimeout(chunkTimeoutId);
-        }
-        publisher.cancel();
+        stopPendingWorkerWork();
         workerRun.cancel();
       };
     },

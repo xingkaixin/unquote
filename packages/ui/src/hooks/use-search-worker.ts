@@ -165,6 +165,7 @@ export const useSearchWorker = (params: UseSearchWorkerParams): SearchWorkerResu
   };
 
   let pendingDispatch: (() => void) | null = null;
+  let lastSourceRevision = initialIdentity.sourceRevision;
   const flushDebounce = () => pendingDispatch?.();
 
   onSettled(() => () => executor.dispose());
@@ -184,6 +185,10 @@ export const useSearchWorker = (params: UseSearchWorkerParams): SearchWorkerResu
       debounceMs: currentDebounceMs,
       windowIndexes,
     }) => {
+      if (currentWork.sourceRevision !== lastSourceRevision) {
+        lastSourceRevision = currentWork.sourceRevision;
+        executor.clearCache(currentWork.sourceRevision);
+      }
       if (!identity.query) {
         executor.invalidate();
         setWindowRequest(null);
