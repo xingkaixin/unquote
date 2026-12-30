@@ -1,8 +1,8 @@
 import { hasJsonNodeChildren, isStringifiedNode } from "@unquote/core";
 import type { JsonNode, JsonlRecord, JsonlRecordPreview } from "@unquote/core";
 import { getPreviewMaxDepth, getPreviewPath, getPreviewPathSegments } from "./record-preview";
+import { formatJsonPath } from "./path-codec";
 import type { TreePathSegment } from "./path-codec";
-import { walkJsonNode } from "./json-walk";
 import { getPrimitiveValue, normalizeKey } from "./record-fields";
 
 // Shared traversal for record-insight / file-overview field extraction. Both
@@ -114,31 +114,28 @@ const walkNodeBranch = (
     return;
   }
 
-  walkJsonNode(
-    root,
-    (ctx) => {
-      metrics.maxDepth = Math.max(metrics.maxDepth, ctx.pathSegments.length);
-      if (isStringifiedNode(ctx.node)) {
-        metrics.nestedCount += 1;
-      }
+  const pathSegments: TreePathSegment[] = [];
 
-      const lastSegment = ctx.pathSegments.at(-1);
-      if (lastSegment?.kind !== "key") {
-        return;
-      }
+  const visit = (node: JsonNode, key: string | null) => {
+    if (pathSegments.length > metrics.maxDepth) {
+      metrics.maxDepth = pathSegments.length;
+    }
+    if (isStringifiedNode(node)) {
+      metrics.nestedCount += 1;
+    }
 
-      const key = lastSegment.value;
-      const primitiveValue = getPrimitiveValue(ctx.node);
+    if (key !== null) {
+      const primitiveValue = getPrimitiveValue(node);
       let resolvedPathText: string | undefined;
       const getPathText = () => {
-        resolvedPathText ??= ctx.resolvePath!().jsonPath;
+        resolvedPathText ??= formatJsonPath(pathSegments);
         return resolvedPathText;
       };
 
       if (onField) {
         onField({
           key,
-          pathSegments: ctx.pathSegments,
+          pathSegments,
           get pathText() {
             return getPathText();
           },
@@ -146,24 +143,43 @@ const walkNodeBranch = (
         });
       }
 
-      if (onContainer && (ctx.node.kind === "object" || ctx.node.kind === "array")) {
+      if (onContainer && (node.kind === "object" || node.kind === "array")) {
         onContainer({
           key,
-          pathSegments: ctx.pathSegments,
+          pathSegments,
           get pathText() {
             return getPathText();
           },
-          kind: ctx.node.kind,
-          getChildValue: (keys) => getDirectChildValue(ctx.node, keys),
+          kind: node.kind,
+          getChildValue: (keys) => getDirectChildValue(node, keys),
         });
       }
+    }
 
-      // Metrics collection and candidate dispatch must never prune the walk:
-      // maxDepth/nestedCount depend on visiting every descendant regardless of
-      // classification, so this visitor always implicitly returns `undefined`.
-    },
-    { lazyPath: true },
-  );
+    if (!hasJsonNodeChildren(node)) {
+      return;
+    }
+
+    if (Array.isArray(node.children)) {
+      for (let index = 0; index < node.children.length; index += 1) {
+        pathSegments.push({ kind: "index", value: String(index) });
+        visit(node.children[index]!, null);
+        pathSegments.pop();
+      }
+      return;
+    }
+
+    for (const childKey in node.children) {
+      if (!Object.hasOwn(node.children, childKey)) {
+        continue;
+      }
+      pathSegments.push({ kind: "key", value: childKey });
+      visit(node.children[childKey]!, childKey);
+      pathSegments.pop();
+    }
+  };
+
+  visit(root, null);
 };
 
 const walkPreviewBranch = (
