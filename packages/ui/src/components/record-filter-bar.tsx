@@ -36,16 +36,26 @@ export const RecordFilterBar = (props: RecordFilterBarProps) => {
   });
 
   return (
-    <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface-50 px-3.5 py-1">
-      <div class="flex min-w-0 basis-full items-center gap-2 overflow-x-auto py-0.5 sm:flex-1">
+    <div class="flex shrink-0 flex-col border-b border-border bg-surface-100">
+      <div class="flex h-9 items-center justify-between gap-2 border-b border-border px-3">
+        <span class="text-[12px] font-semibold text-text-primary">{t("rail.records")}</span>
+        <span class="truncate font-mono text-[10.5px] tabular-nums text-text-tertiary">
+          {t("filter.hint", { shown: props.shown, total: props.total })}
+        </span>
+      </div>
+      <div class="flex min-w-0 items-center gap-1 overflow-x-auto bg-surface-50 px-2.5 py-1.5">
         <For each={barFilters}>
           {(filter) => (
             <Button
               type="button"
-              variant={props.mode === filter.mode ? "selected" : "outline"}
+              variant={props.mode === filter.mode ? "selected" : "ghost"}
               size="xs"
-              radius="sm"
-              class="shrink-0 whitespace-nowrap"
+              radius="xs"
+              class={
+                props.mode === filter.mode
+                  ? "h-[22px] shrink-0 whitespace-nowrap border-border-medium bg-surface-100 px-2 text-text-primary shadow-[var(--shadow-sm)]"
+                  : "h-[22px] shrink-0 whitespace-nowrap px-2"
+              }
               aria-pressed={props.mode === filter.mode ? "true" : "false"}
               onClick={() => props.onChange(filter.mode)}
             >
@@ -63,8 +73,8 @@ export const RecordFilterBar = (props: RecordFilterBarProps) => {
               type="button"
               variant="selected"
               size="xs"
-              radius="sm"
-              class="shrink-0 whitespace-nowrap"
+              radius="xs"
+              class="h-[22px] shrink-0 whitespace-nowrap px-2"
               aria-pressed="true"
               onClick={() => props.onChange("all")}
             >
@@ -74,9 +84,6 @@ export const RecordFilterBar = (props: RecordFilterBarProps) => {
           )}
         </Show>
       </div>
-      <span class="shrink-0 whitespace-nowrap font-mono text-[10.5px] text-text-tertiary">
-        {t("filter.hint", { shown: props.shown, total: props.total })}
-      </span>
     </div>
   );
 };

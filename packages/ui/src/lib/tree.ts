@@ -12,6 +12,7 @@ export interface TreeRow {
   valueLabel: string;
   wasStringified: boolean;
   insideStringified: boolean;
+  stringifiedDepth: number;
   expanded: boolean;
   node: JsonNode;
 }
@@ -39,6 +40,7 @@ export const buildRecordRows = (
       // The chain ends with the row's own path when the row *is* a boundary, so
       // anything beyond that means the row was unwrapped out of a parent string.
       insideStringified: ctx.stringifiedChain.length > (wasStringified ? 1 : 0),
+      stringifiedDepth: ctx.stringifiedChain.length,
       expanded,
       node: ctx.node,
     });

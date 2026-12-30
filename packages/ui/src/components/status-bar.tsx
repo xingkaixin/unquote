@@ -58,11 +58,14 @@ export const StatusBar = (props: StatusBarProps) => {
   return (
     <footer
       class={cn(
-        "uq-safe-bottom h-8 shrink-0 items-center gap-4 overflow-hidden border-t border-border bg-surface-100 px-3.5 font-mono text-[10.5px] text-text-tertiary",
+        "uq-safe-bottom h-7 shrink-0 items-center gap-3.5 overflow-hidden border-t border-border bg-surface-100 px-3 font-mono text-[11px] tabular-nums text-text-tertiary",
         props.hideOnCompact ? "hidden sm:flex" : "flex",
       )}
     >
-      <span class="min-w-0 truncate">{props.summary}</span>
+      <span class="inline-flex min-w-0 items-center gap-1.5">
+        <span class="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
+        <span class="min-w-0 truncate">{props.summary}</span>
+      </span>
       <Show when={props.hasData}>
         <Show when={props.maxDepth !== null}>
           <span class="hidden shrink-0 sm:inline">

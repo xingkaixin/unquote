@@ -193,7 +193,7 @@ describe("JsonTree", () => {
 
   it("rails the unwrapped payload rather than the boundary row", () => {
     const { setExpandedPaths, record } = renderTree();
-    const rail = "shadow-[inset_3px_0_0_var(--color-border-medium)]";
+    const rail = "shadow-[inset_3px_0_0_var(--color-unquote)]";
 
     setExpandedPaths(new Set(["$.payload"]));
 

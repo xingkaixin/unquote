@@ -54,9 +54,9 @@ export const RecordTreePane = (props: RecordTreePaneProps) => {
       }
     >
       {(record) => (
-        <div id={record().id} class="flex min-h-0 flex-1 flex-col">
-          <div class="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface-100 px-4 py-2.5">
-            <span class="min-w-0 truncate font-mono text-[12px] text-text-secondary">
+        <div id={record().id} class="flex min-h-0 flex-1 flex-col bg-surface-100">
+          <div class="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-surface-100 px-3.5">
+            <span class="min-w-0 truncate font-mono text-[11.5px] text-text-secondary">
               {formatBreadcrumb(props.selectedPath)}
             </span>
             <span class="flex-1" />

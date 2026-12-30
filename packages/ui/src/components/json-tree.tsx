@@ -556,15 +556,21 @@ const RowItem = (props: RowItemProps) => {
       : props.searchMatch
         ? "bg-[color-mix(in_srgb,var(--color-accent)_6%,transparent)]"
         : props.isSelected
-          ? "bg-surface-50"
-          : "hover:bg-surface-50";
-  // The accent bar marks the active match; the muted bar marks the region an
-  // escaped payload was unwrapped into, so it reads as one attached block.
+          ? "bg-accent-soft/70"
+          : props.row.source.insideStringified
+            ? props.row.source.stringifiedDepth >= 2
+              ? "bg-accent-soft/45 hover:bg-accent-soft/70"
+              : "bg-unquote-soft hover:bg-surface-50"
+            : "hover:bg-surface-50";
+  // The accent bar marks the active match or deep L2+ unquoted seams; the teal
+  // unquote seam marks L1 payloads unwrapped out of escaped strings.
   const railTone = () =>
     props.isActiveMatch || props.isSelectedAnchor
       ? "shadow-[inset_3px_0_0_var(--color-accent)]"
       : props.row.source.insideStringified
-        ? "shadow-[inset_3px_0_0_var(--color-border-medium)]"
+        ? props.row.source.stringifiedDepth >= 2
+          ? "shadow-[inset_3px_0_0_var(--color-accent)]"
+          : "shadow-[inset_3px_0_0_var(--color-unquote)]"
         : "";
   const activeDescendantTone = () =>
     props.isActiveDescendant
@@ -618,7 +624,12 @@ const RowItem = (props: RowItemProps) => {
           <span
             data-tree-toggle=""
             aria-hidden="true"
-            class="relative mr-1.5 mt-[3px] inline-flex size-[15px] shrink-0 items-center justify-center border border-accent bg-accent/10 text-accent before:absolute before:-inset-[5px] before:content-['']"
+            class={[
+              "relative mr-1.5 mt-[3px] inline-flex size-[15px] shrink-0 items-center justify-center rounded-xs border before:absolute before:-inset-[5px] before:content-['']",
+              props.row.source.stringifiedDepth >= 2
+                ? "border-accent-border bg-accent-soft text-accent"
+                : "border-unquote-border bg-unquote-soft text-unquote",
+            ]}
           >
             <CaretRightIcon
               class={[
@@ -673,6 +684,25 @@ const RowItem = (props: RowItemProps) => {
         </span>
         <Show when={props.row.comma}>
           <span class="font-mono text-[11.5px] leading-[1.85] text-text-secondary">,</span>
+        </Show>
+        <Show
+          when={
+            props.row.source.wasStringified &&
+            props.row.source.expanded &&
+            props.row.kind === "open"
+          }
+        >
+          <span
+            aria-hidden="true"
+            class={[
+              "ml-2 mt-[3px] shrink-0 rounded-xs border px-1.5 py-0 font-mono text-[10px] leading-[15px]",
+              props.row.source.stringifiedDepth >= 2
+                ? "border-accent-border bg-accent-soft text-accent"
+                : "border-unquote-border bg-unquote-soft text-unquote",
+            ]}
+          >
+            {`L${props.row.source.stringifiedDepth}`}
+          </span>
         </Show>
       </div>
     </div>

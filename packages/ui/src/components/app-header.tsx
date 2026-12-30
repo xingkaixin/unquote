@@ -10,6 +10,7 @@ import { For, Show, createEffect, createSignal } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import { localeRegistry, supportedLocales } from "../i18n/i18n";
 import { isOutputView, type OutputView } from "../lib/output-view";
+import { BrandMark } from "./brand-mark";
 import { Button } from "./button";
 import {
   DropdownMenu,
@@ -97,13 +98,14 @@ export const AppHeader = (props: AppHeaderProps) => {
         render={(triggerProps) => (
           <Button
             {...triggerProps}
+            variant={props.enabled && !props.actionsDisabled ? "secondary" : "default"}
             size={props.isCompact ? "icon" : "sm"}
             class="uq-icon-button shrink-0 whitespace-nowrap"
             disabled={!props.enabled || Boolean(props.actionsDisabled)}
             aria-label={i18n.t("toolbar.export")}
             title={i18n.t("toolbar.export")}
           >
-            <DownloadSimpleIcon class="size-4 sm:hidden" aria-hidden="true" />
+            <DownloadSimpleIcon class="size-3.5" aria-hidden="true" />
             <span class="hidden sm:flex">{i18n.t("toolbar.export")}</span>
           </Button>
         )}
@@ -138,10 +140,34 @@ export const AppHeader = (props: AppHeaderProps) => {
     <Show
       when={props.isCompact}
       fallback={
-        <header class="uq-safe-top flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-100 px-3 py-2">
-          <div class="m-0 hidden shrink-0 font-mono text-[12.5px] font-bold tracking-[var(--tracking-tag)] text-text-primary sm:flex">
-            UNQUOTE
+        <header class="uq-safe-top flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-100 px-3 py-1.5">
+          <div class="m-0 hidden shrink-0 items-center gap-2 sm:flex">
+            <BrandMark class="size-5 shrink-0" />
+            <span class="text-[13.5px] font-semibold tracking-[-0.01em] text-text-primary">
+              UNQUOTE
+            </span>
           </div>
+          <button
+            type="button"
+            class="flex h-7 min-w-0 max-w-52 items-center gap-2 whitespace-nowrap rounded-md border border-border bg-surface-50 px-2.5 text-text-primary hover:border-border-medium hover:bg-surface-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            onClick={() => props.onOpenImport()}
+            // Names the button after what it shows: adjacent spans would otherwise
+            // run together into "payload.jsonlChange" (WCAG 2.5.3 Label in Name).
+            aria-label={`${sourceLabel()} ${i18n.t("source.change")}`}
+          >
+            <span
+              class={
+                props.enabled
+                  ? "size-[7px] shrink-0 rounded-full bg-accent"
+                  : "size-[7px] shrink-0 rounded-full bg-border-medium"
+              }
+              aria-hidden="true"
+            />
+            <span class="min-w-0 truncate font-mono text-[11.5px]">{sourceLabel()}</span>
+            <span class="hidden shrink-0 rounded-xs bg-surface-200 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary sm:flex">
+              {i18n.t("source.change")}
+            </span>
+          </button>
           <Show when={props.outputView}>
             {(view) => (
               <Tabs
@@ -168,7 +194,7 @@ export const AppHeader = (props: AppHeaderProps) => {
               </Tabs>
             )}
           </Show>
-          <div class="flex min-w-64 basis-full items-center gap-1.5 rounded-md border border-border-medium bg-surface-50 px-2.5 sm:flex-1">
+          <div class="flex min-w-56 basis-full items-center gap-1.5 rounded-md border border-border bg-surface-50 px-2.5 focus-within:border-accent focus-within:bg-surface-100 sm:max-w-[460px] sm:flex-1">
             <SearchField {...props.search} />
             <Tooltip>
               <TooltipTrigger
@@ -176,7 +202,7 @@ export const AppHeader = (props: AppHeaderProps) => {
                   <button
                     {...triggerProps}
                     type="button"
-                    class="shrink-0 rounded-xs border border-border px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40"
+                    class="shrink-0 rounded-xs border border-border-medium bg-surface-100 px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40"
                     onClick={() => props.onOpenCommandPalette()}
                     disabled={!props.enabled || Boolean(props.actionsDisabled)}
                     aria-label={i18n.t("command.openShort")}
@@ -188,51 +214,14 @@ export const AppHeader = (props: AppHeaderProps) => {
               <TooltipContent>{`${i18n.t("command.open")} · ${shortcut}`}</TooltipContent>
             </Tooltip>
           </div>
-          <div class="ml-auto flex min-w-0 basis-full items-center justify-between gap-2 sm:basis-auto">
-            <button
-              type="button"
-              class="flex h-7 min-w-0 max-w-40 flex-1 items-center gap-2 whitespace-nowrap rounded-md border border-border-medium bg-surface-50 px-2.5 text-text-secondary hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              onClick={() => props.onOpenImport()}
-              // Names the button after what it shows: adjacent spans would otherwise
-              // run together into "payload.jsonlChange" (WCAG 2.5.3 Label in Name).
-              aria-label={`${sourceLabel()} ${i18n.t("source.change")}`}
-            >
-              <span class="shrink-0 font-mono text-[11px] text-accent" aria-hidden="true">
-                ◍
-              </span>
-              <span class="min-w-0 truncate font-mono text-[11px]">{sourceLabel()}</span>
-              <span class="hidden shrink-0 font-mono text-[10px] text-text-tertiary sm:flex">
-                {i18n.t("source.change")}
-              </span>
-            </button>
-            <div class="hidden items-center gap-2 sm:flex">
-              <Button
-                class="shrink-0 whitespace-nowrap"
-                variant="outline"
-                size="sm"
-                disabled={tableDisabled()}
-                onClick={() => props.onOpenTable?.()}
-              >
-                {i18n.t("table.title")}
-              </Button>
-              <Show when={props.onOpenDiff}>
-                <Button
-                  class="shrink-0 whitespace-nowrap"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => props.onOpenDiff?.()}
-                >
-                  {i18n.t("diff.title")}
-                </Button>
-              </Show>
-            </div>
+          <div class="ml-auto flex min-w-0 items-center gap-1.5">
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={(triggerProps) => (
                   <Button
                     {...triggerProps}
                     size="icon"
-                    class="uq-icon-button shrink-0 sm:hidden"
+                    class="uq-icon-button shrink-0 lg:hidden"
                     aria-label={i18n.t("toolbar.more")}
                   >
                     <DotsThreeIcon class="size-4" />
@@ -263,8 +252,11 @@ export const AppHeader = (props: AppHeaderProps) => {
             when={props.enabled}
             fallback={
               <>
-                <div class="m-0 shrink-0 font-mono text-[12.5px] font-bold tracking-[var(--tracking-tag)] text-text-primary">
-                  UNQUOTE
+                <div class="m-0 flex shrink-0 items-center gap-2">
+                  <BrandMark class="size-5 shrink-0" />
+                  <span class="text-[13.5px] font-semibold tracking-[-0.01em] text-text-primary">
+                    UNQUOTE
+                  </span>
                 </div>
                 <span class="flex-1" />
               </>
