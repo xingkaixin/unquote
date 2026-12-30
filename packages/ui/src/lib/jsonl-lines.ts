@@ -3,8 +3,8 @@ export interface JsonlLineScanResult {
   stopped: boolean;
 }
 
-const stripLineEndCarriageReturn = (line: string) =>
-  line.endsWith("\r") ? line.slice(0, -1) : line;
+const stripTrailingCarriageReturn = (value: string) =>
+  value.length > 0 && value.charCodeAt(value.length - 1) === 13 ? value.slice(0, -1) : value;
 
 export const drainJsonlLines = (
   buffer: string,
@@ -17,8 +17,16 @@ export const drainJsonlLines = (
   let prefix = buffer;
 
   while (newlineIndex >= 0) {
-    const slice = chunk.slice(lineStart, newlineIndex);
-    const line = stripLineEndCarriageReturn(prefix ? prefix + slice : slice);
+    // Check for `\r` on the small tail chunk before concatenating with `prefix`
+    // so multi-chunk lines avoid flattening ConsStrings just to strip CRLF.
+    let line: string;
+    if (newlineIndex > lineStart) {
+      const sliceEnd = chunk.charCodeAt(newlineIndex - 1) === 13 ? newlineIndex - 1 : newlineIndex;
+      const slice = sliceEnd > lineStart ? chunk.slice(lineStart, sliceEnd) : "";
+      line = prefix ? (slice ? prefix + slice : prefix) : slice;
+    } else {
+      line = stripTrailingCarriageReturn(prefix);
+    }
     prefix = "";
     if (onLine(line) === false) {
       return { buffer: chunk.slice(newlineIndex + 1), stopped: true };
@@ -29,10 +37,18 @@ export const drainJsonlLines = (
   }
 
   const remainder = lineStart === 0 ? chunk : chunk.slice(lineStart);
-  const tail = prefix ? prefix + remainder : remainder;
-  if (done && tail) {
-    return { buffer: "", stopped: onLine(stripLineEndCarriageReturn(tail)) === false };
+  if (done) {
+    if (!prefix && !remainder) {
+      return { buffer: "", stopped: false };
+    }
+    const line = remainder
+      ? prefix
+        ? prefix + stripTrailingCarriageReturn(remainder)
+        : stripTrailingCarriageReturn(remainder)
+      : stripTrailingCarriageReturn(prefix);
+    return { buffer: "", stopped: onLine(line) === false };
   }
 
+  const tail = prefix ? (remainder ? prefix + remainder : prefix) : remainder;
   return { buffer: tail, stopped: false };
 };

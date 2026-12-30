@@ -179,6 +179,15 @@ Object.assign(globalThis, {
         return;
       }
 
+      if (payload.type === "cancel") {
+        return;
+      }
+
+      if (payload.type === "clear-cache") {
+        this.searchSource = null;
+        return;
+      }
+
       if (this.isSearchWorker) {
         return;
       }

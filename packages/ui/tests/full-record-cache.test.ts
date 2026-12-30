@@ -1,6 +1,10 @@
 import type { FullJsonlRecord, FullJsonNode } from "@unquote/core";
 import { expect, it } from "vitest";
-import { cacheFullRecords, fullRecordCacheBytesLimit } from "../src/lib/full-record-cache";
+import {
+  cacheFullRecords,
+  createFullRecordStore,
+  fullRecordCacheBytesLimit,
+} from "../src/lib/full-record-cache";
 
 const record = (lineNumber: number, node: FullJsonNode): FullJsonlRecord => ({
   id: `record-${lineNumber}`,
@@ -45,4 +49,18 @@ it("accounts for node overhead even when the source has no large strings", () =>
   const current = cacheFullRecords(new Map(), [record(1, node)]);
   const next = cacheFullRecords(current, [record(2, node)]);
   expect([...next.keys()]).toEqual([2]);
+});
+
+it("maintains incremental byte totals and FIFO eviction in createFullRecordStore", () => {
+  const store = createFullRecordStore();
+  const node = { kind: "string" as const, value: "x".repeat(fullRecordCacheBytesLimit / 5) };
+  expect(store.add([record(1, node), record(2, node)])).toBe(true);
+  expect(store.size).toBe(2);
+  expect(store.bytes).toBeGreaterThan(0);
+  expect(store.add([record(2, node)])).toBe(false);
+
+  expect(store.add([record(3, node)])).toBe(true);
+  expect(store.has(1)).toBe(false);
+  expect(store.has(2)).toBe(true);
+  expect(store.has(3)).toBe(true);
 });

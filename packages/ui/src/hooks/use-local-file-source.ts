@@ -10,7 +10,7 @@ import {
 import { toast } from "solid-sonner";
 import { useTranslation } from "../i18n/context";
 import { reportDiagnostic } from "../lib/diagnostics";
-import { cacheFullRecords, type FullRecordCacheEntries } from "../lib/full-record-cache";
+import { createFullRecordStore, type FullRecordStore } from "../lib/full-record-cache";
 import type { LocalFileAccess } from "../lib/local-file-source";
 import { belongsToSourceRevision } from "../lib/source-revision";
 import type { SourceRevision, SourceRevisionOwned } from "../lib/source-revision";
@@ -30,6 +30,7 @@ export interface LocalFileSource {
 interface FullRecordScope extends SourceRevisionOwned {
   access: LocalFileRecordAccess | null;
   controller: AbortController;
+  store: FullRecordStore;
   inFlightLines: Set<number>;
   // Lines queued by `requestFullRecord` calls in the current tick; merged into
   // one scan when the microtask flush runs. Lives on the scope (not a
@@ -38,11 +39,12 @@ interface FullRecordScope extends SourceRevisionOwned {
   flushScheduled: boolean;
 }
 
-interface FullRecordCache extends SourceRevisionOwned {
-  recordsByLine: FullRecordCacheEntries;
+interface FullRecordCacheState extends SourceRevisionOwned {
+  store: FullRecordStore;
+  version: number;
 }
 
-const emptyFullRecordsByLine: FullRecordCacheEntries = new Map();
+const emptyFullRecordStore = createFullRecordStore();
 
 const createFullRecordScope = (
   access: LocalFileRecordAccess | null,
@@ -51,14 +53,19 @@ const createFullRecordScope = (
   sourceRevision,
   access,
   controller: new AbortController(),
+  store: createFullRecordStore(),
   inFlightLines: new Set(),
   pendingLines: new Set(),
   flushScheduled: false,
 });
 
-const createFullRecordCache = (sourceRevision: SourceRevision): FullRecordCache => ({
+const createFullRecordCacheState = (
+  sourceRevision: SourceRevision,
+  store: FullRecordStore,
+): FullRecordCacheState => ({
   sourceRevision,
-  recordsByLine: new Map(),
+  store,
+  version: 0,
 });
 
 /**
@@ -76,20 +83,20 @@ export const useLocalFileSource = (
   sourceRevision: Accessor<SourceRevision>,
 ): LocalFileSource => {
   const { t } = useTranslation();
-  const [fullRecordCache, setFullRecordCache] = createSignal<FullRecordCache>(
-    createFullRecordCache(untrack(sourceRevision)),
-  );
-  // Reject the previous revision's cache on the read path before the effect reset runs.
-  const fullRecordsByLine = createMemo(() => {
-    const cache = fullRecordCache();
-    return belongsToSourceRevision(sourceRevision(), cache)
-      ? cache.recordsByLine
-      : emptyFullRecordsByLine;
-  });
   let fullRecordScope: FullRecordScope = createFullRecordScope(
     untrack(access),
     untrack(sourceRevision),
   );
+  const [fullRecordCache, setFullRecordCache] = createSignal<FullRecordCacheState>(
+    createFullRecordCacheState(fullRecordScope.sourceRevision, fullRecordScope.store),
+  );
+  // Reject the previous revision's cache on the read path before the effect reset runs.
+  const activeStoreSnapshot = createMemo(() => {
+    const cache = fullRecordCache();
+    return belongsToSourceRevision(sourceRevision(), cache)
+      ? { store: cache.store, version: cache.version }
+      : { store: emptyFullRecordStore, version: -1 };
+  });
 
   createEffect(
     () => ({ access: access(), sourceRevision: sourceRevision() }),
@@ -103,7 +110,7 @@ export const useLocalFileSource = (
 
       fullRecordScope.controller.abort();
       fullRecordScope = createFullRecordScope(nextAccess, nextRevision);
-      setFullRecordCache(createFullRecordCache(nextRevision));
+      setFullRecordCache(createFullRecordCacheState(nextRevision, fullRecordScope.store));
     },
   );
 
@@ -138,22 +145,23 @@ export const useLocalFileSource = (
           return;
         }
 
-        setFullRecordCache((current) => {
-          if (fullRecordScope !== scope) {
-            return current;
-          }
-
-          const currentCacheBelongsToScope = belongsToSourceRevision(scope.sourceRevision, current);
-          const currentRecords = currentCacheBelongsToScope
-            ? current.recordsByLine
-            : emptyFullRecordsByLine;
-          const next = cacheFullRecords(currentRecords, records.values());
-          if (currentCacheBelongsToScope && next === current.recordsByLine) {
-            return current;
-          }
-
-          return { sourceRevision: scope.sourceRevision, recordsByLine: next };
-        });
+        const changed = scope.store.add(records.values());
+        if (!changed) {
+          return;
+        }
+        setFullRecordCache((current) =>
+          fullRecordScope !== scope
+            ? current
+            : {
+                sourceRevision: scope.sourceRevision,
+                store: scope.store,
+                version:
+                  belongsToSourceRevision(scope.sourceRevision, current) &&
+                  current.store === scope.store
+                    ? current.version + 1
+                    : 1,
+              },
+        );
       })
       // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Thrown values and promise rejections are not restricted to Error instances.
       .catch((error: unknown) => {
@@ -185,7 +193,7 @@ export const useLocalFileSource = (
     if (
       !belongsToSourceRevision(currentRevision, scope) ||
       scope.access !== currentAccess ||
-      untrack(fullRecordsByLine).has(lineNumber) ||
+      scope.store.has(lineNumber) ||
       scope.inFlightLines.has(lineNumber) ||
       scope.pendingLines.has(lineNumber)
     ) {
@@ -200,7 +208,7 @@ export const useLocalFileSource = (
   };
 
   const resolveRecord = (record: JsonlRecord) =>
-    fullRecordsByLine().get(record.lineNumber)?.record ?? record;
+    activeStoreSnapshot().store.get(record.lineNumber) ?? record;
 
   const resolveRecords = async (
     records: JsonlRecord[],

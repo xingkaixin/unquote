@@ -1,6 +1,7 @@
 import { parseInput } from "@unquote/core";
 import { describe, expect, it } from "vitest";
 import { maxStringValueLabelLength } from "../src/lib/json-walk";
+import { expandMatchLineNumbers } from "../src/lib/match-line-index";
 import {
   buildSearchPattern,
   createSearchResultCollector,
@@ -125,7 +126,7 @@ describe("search pattern semantics", () => {
       collector.addRecord(record);
     }
 
-    expect([...collector.finish().matchLineNumbers]).toEqual([1, 2, 3]);
+    expect(expandMatchLineNumbers(collector.finish().matchLineNumbers)).toEqual([1, 2, 3]);
   });
 
   it("returns no matches for an invalid regex", () => {
@@ -223,7 +224,9 @@ describe("raw JSONL line search counting past the materialized window", () => {
     )!;
 
     expect(actual.total).toBe(expected.total);
-    expect([...actual.matchLineNumbers]).toEqual([...expected.matchLineNumbers]);
+    expect(expandMatchLineNumbers(actual.matchLineNumbers)).toEqual(
+      expandMatchLineNumbers(expected.matchLineNumbers),
+    );
   });
 
   it("handles numbers, non-canonical JSON numbers, booleans, null, and container counts", () => {
@@ -275,7 +278,9 @@ describe("raw JSONL line search counting past the materialized window", () => {
       )!;
 
       expect(actual.total).toBe(expected.total);
-      expect([...actual.matchLineNumbers]).toEqual([...expected.matchLineNumbers]);
+      expect(expandMatchLineNumbers(actual.matchLineNumbers)).toEqual(
+        expandMatchLineNumbers(expected.matchLineNumbers),
+      );
     }
   });
 
@@ -296,12 +301,61 @@ describe("raw JSONL line search counting past the materialized window", () => {
     const expected = searchRecords(records, query, options)!;
 
     expect(actual.total).toBe(expected.total);
-    expect([...actual.matchLineNumbers]).toEqual([...expected.matchLineNumbers]);
+    expect(expandMatchLineNumbers(actual.matchLineNumbers)).toEqual(
+      expandMatchLineNumbers(expected.matchLineNumbers),
+    );
 
     const tailCollector = createSearchResultCollector(pattern, options, [actual.total - 1], query);
     lines.forEach((line, index) => tailCollector.addRawJsonLine(line, index + 1));
     const tail = tailCollector.finish();
     expect(tail.window.matches).toHaveLength(1);
     expect([...tail.window.matchIndexes]).toEqual([actual.total - 1]);
+  });
+
+  it("materializes distant requested windows via raw counting without full-parsing non-window lines", () => {
+    const query = "needle";
+    const pattern = buildSearchPattern(query, defaultOptions)!;
+    const lines = Array.from({ length: 200 }, (_, index) =>
+      JSON.stringify({ index, msg: `needle-${index}`, payload: JSON.stringify({ nested: index }) }),
+    );
+    const collector = createSearchResultCollector(pattern, defaultOptions, [150, 199], query);
+    lines.forEach((line, index) => collector.addRawJsonLine(line, index + 1));
+    const actual = collector.finish();
+
+    const expected = searchRecords(
+      parseInput(lines.join("\n"), { forcedFormat: "jsonl" }).records,
+      query,
+      defaultOptions,
+      [150, 199],
+    )!;
+
+    expect(actual.total).toBe(200);
+    expect(expandMatchLineNumbers(actual.matchLineNumbers)).toEqual(
+      expandMatchLineNumbers(expected.matchLineNumbers),
+    );
+    expect(actual.window).toEqual(expected.window);
+  });
+
+  it("matches exact path via raw JSON traversal identically to parsed records", () => {
+    const query = "$.payload.items[0].deep";
+    const options: SearchOptions = { syntax: "path", caseSensitive: true };
+    const pattern = buildSearchPattern(query, options)!;
+    const lines = [
+      JSON.stringify({ payload: JSON.stringify({ items: [{ deep: JSON.stringify({ ok: 1 }) }] }) }),
+      JSON.stringify({ payload: { items: [{ other: 1 }] } }),
+      "{invalid-json",
+      JSON.stringify({ payload: JSON.stringify({ items: [{ deep: "leaf" }] }) }),
+    ];
+    const collector = createSearchResultCollector(pattern, options, undefined, query);
+    lines.forEach((line, index) => collector.addRawJsonLine(line, index + 1));
+    const actual = collector.finish();
+
+    const expected = searchRecords(
+      parseInput(lines.join("\n"), { forcedFormat: "jsonl" }).records,
+      query,
+      options,
+    )!;
+
+    expect(actual).toEqual(expected);
   });
 });

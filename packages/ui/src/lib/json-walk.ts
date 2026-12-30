@@ -18,7 +18,6 @@ interface JsonWalkMetadata {
   stringifiedChain: string[];
   // Shared walk-scoped view; copy before retaining it beyond the visitor call.
   pathSegments: readonly TreePathSegment[];
-  resolvePath?: (() => { jsonPath: string; stringifiedChain: string[] }) | undefined;
 }
 
 export type JsonWalkContext = JsonWalkValue & JsonWalkMetadata;
@@ -31,41 +30,17 @@ export interface JsonWalkStart {
   jsonPath?: string;
   stringifiedAncestors?: string[];
   pathSegments?: readonly TreePathSegment[];
-  lazyPath?: boolean;
 }
 
 export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: JsonWalkStart = {}) => {
   const pathSegments = [...(start.pathSegments ?? [])];
   const basePath = start.jsonPath ?? "$";
   const baseAncestors = start.stringifiedAncestors ?? [];
-  const lazyPath = start.lazyPath === true;
-  const baseSegmentCount = pathSegments.length;
-  const stringifiedDepths: number[] = [];
-
-  const formatPathAtDepth = (depth: number) => {
-    let path = basePath;
-    for (let index = baseSegmentCount; index < depth; index += 1) {
-      path = appendJsonPathSegment(path, pathSegments[index]!);
-    }
-    return path;
-  };
-  const resolveLazyPath = lazyPath
-    ? () => ({
-        jsonPath: formatPathAtDepth(pathSegments.length),
-        stringifiedChain: [...baseAncestors, ...stringifiedDepths.map(formatPathAtDepth)],
-      })
-    : undefined;
 
   function walk(node: JsonNode, jsonPath: string, stringifiedAncestors: string[]) {
-    const wasStringified = isStringifiedNode(node);
-    if (lazyPath && wasStringified) {
-      stringifiedDepths.push(pathSegments.length);
-    }
-    const stringifiedChain = lazyPath
-      ? baseAncestors
-      : wasStringified
-        ? [...stringifiedAncestors, jsonPath]
-        : stringifiedAncestors;
+    const stringifiedChain = isStringifiedNode(node)
+      ? [...stringifiedAncestors, jsonPath]
+      : stringifiedAncestors;
 
     let children: JsonNode[] | Record<string, JsonNode> | undefined;
     let objectKeys: string[] | undefined;
@@ -82,7 +57,6 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
           jsonPath,
           stringifiedChain,
           pathSegments,
-          resolvePath: resolveLazyPath,
         };
       } else {
         children = node.children;
@@ -95,7 +69,6 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
           jsonPath,
           stringifiedChain,
           pathSegments,
-          resolvePath: resolveLazyPath,
         };
       }
     } else if (node.kind === "object" || node.kind === "array") {
@@ -111,7 +84,6 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
         jsonPath,
         stringifiedChain,
         pathSegments,
-        resolvePath: resolveLazyPath,
       };
     } else if (node.kind === "string") {
       context =
@@ -125,7 +97,6 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
               jsonPath,
               stringifiedChain,
               pathSegments,
-              resolvePath: resolveLazyPath,
             }
           : {
               node,
@@ -135,7 +106,6 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
               jsonPath,
               stringifiedChain,
               pathSegments,
-              resolvePath: resolveLazyPath,
             };
     } else if (node.kind === "number") {
       context = {
@@ -146,7 +116,6 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
         jsonPath,
         stringifiedChain,
         pathSegments,
-        resolvePath: resolveLazyPath,
       };
     } else if (node.kind === "boolean") {
       context = {
@@ -157,7 +126,6 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
         jsonPath,
         stringifiedChain,
         pathSegments,
-        resolvePath: resolveLazyPath,
       };
     } else {
       context = {
@@ -168,7 +136,6 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
         jsonPath,
         stringifiedChain,
         pathSegments,
-        resolvePath: resolveLazyPath,
       };
     }
 
@@ -177,11 +144,7 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
         for (let index = 0; index < children.length; index += 1) {
           const segment = { kind: "index", value: String(index) } satisfies TreePathSegment;
           pathSegments.push(segment);
-          walk(
-            children[index]!,
-            lazyPath ? "" : appendJsonPathSegment(jsonPath, segment),
-            stringifiedChain,
-          );
+          walk(children[index]!, appendJsonPathSegment(jsonPath, segment), stringifiedChain);
           pathSegments.pop();
         }
       } else if (objectKeys) {
@@ -189,18 +152,10 @@ export const walkJsonNode = (root: JsonNode, visit: JsonNodeVisitor, start: Json
           const key = objectKeys[index]!;
           const segment = { kind: "key", value: key } satisfies TreePathSegment;
           pathSegments.push(segment);
-          walk(
-            children[key]!,
-            lazyPath ? "" : appendJsonPathSegment(jsonPath, segment),
-            stringifiedChain,
-          );
+          walk(children[key]!, appendJsonPathSegment(jsonPath, segment), stringifiedChain);
           pathSegments.pop();
         }
       }
-    }
-
-    if (lazyPath && wasStringified) {
-      stringifiedDepths.pop();
     }
   }
 
