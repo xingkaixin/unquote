@@ -7,6 +7,7 @@ import {
   seedJsonlLineCheckpoints,
   seedJsonlLineIndex,
   SourceReadLimitError,
+  streamJsonlSelectedLines,
 } from "../src/lib/local-file-reader";
 import { createStreamFile } from "./helpers/stub-file";
 import { describe, expect, it } from "vitest";
@@ -281,5 +282,83 @@ describe("exact line byte-offset indexing and gap-coalesced scattered reads", ()
     hugeIndex.markComplete(false);
     expect(hugeIndex.exportSnapshot().offsets).toBeInstanceOf(Float64Array);
     expect(hugeIndex.scanRange(2, 2).start.byteOffset).toBe(4_500_000_000);
+  });
+
+  it("streams dense, sparse, chunk-split CRLF, and non-stream selected lines with maxLineBytes enforcement", async () => {
+    const contents = ['{"i":1}', '{"i":2}', '{"i":3}', '{"i":4}', '{"i":5}', '{"i":6}'].join(
+      "\r\n",
+    );
+    const bytes = new TextEncoder().encode(contents);
+    const makeChunked = (chunkSize: number) => {
+      const file = new File([contents], "chunked.jsonl");
+      Object.defineProperty(file, "slice", {
+        value: (start = 0, end = bytes.byteLength) => ({
+          stream: () =>
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (let offset = start; offset < end; offset += chunkSize) {
+                  controller.enqueue(bytes.slice(offset, Math.min(end, offset + chunkSize)));
+                }
+                controller.close();
+              },
+            }),
+        }),
+      });
+      return file;
+    };
+
+    const dense: Array<[number, string]> = [];
+    await streamJsonlSelectedLines(
+      makeChunked(5),
+      Int32Array.from([1, 2, 3, 4, 5, 6]),
+      (num, txt) => {
+        dense.push([num, txt]);
+      },
+    );
+    expect(dense).toEqual([
+      [1, '{"i":1}'],
+      [2, '{"i":2}'],
+      [3, '{"i":3}'],
+      [4, '{"i":4}'],
+      [5, '{"i":5}'],
+      [6, '{"i":6}'],
+    ]);
+
+    const sparse: Array<[number, string]> = [];
+    await streamJsonlSelectedLines(makeChunked(5), Int32Array.from([6]), (num, txt) => {
+      sparse.push([num, txt]);
+    });
+    expect(sparse).toEqual([[6, '{"i":6}']]);
+
+    await expect(
+      streamJsonlSelectedLines(makeChunked(5), Int32Array.from([1, 2]), () => {}, {
+        maxLineBytes: 4,
+      }),
+    ).rejects.toBeInstanceOf(SourceReadLimitError);
+
+    await expect(
+      streamJsonlSelectedLines(makeChunked(5), Int32Array.from([6]), () => {}, {
+        maxLineBytes: 4,
+      }),
+    ).rejects.toBeInstanceOf(SourceReadLimitError);
+
+    const nonStreamFile = createLineFile('{"a":1}\n{"b":2}', false);
+    const nonStreamed: Array<[number, string]> = [];
+    await streamJsonlSelectedLines(nonStreamFile, Int32Array.from([2]), (num, txt) => {
+      nonStreamed.push([num, txt]);
+    });
+    expect(nonStreamed).toEqual([[2, '{"b":2}']]);
+
+    await expect(
+      streamJsonlSelectedLines(nonStreamFile, Int32Array.from([1]), () => {}, { maxLineBytes: 3 }),
+    ).rejects.toBeInstanceOf(SourceReadLimitError);
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      streamJsonlSelectedLines(makeChunked(5), Int32Array.from([1]), () => {}, {
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
   });
 });

@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createLocalFileAccess, readFileHead } from "../src/lib/local-file-source";
 import { isMatchLineIndex, matchLineCount } from "../src/lib/match-line-index";
 import { searchRecords } from "../src/lib/record-search";
+import type { RecordParserRequest } from "../src/worker/record-parser-worker";
+import { MockWorkerEvents } from "./helpers/mock-worker-events";
 
 const makeStreamedFile = (contents: string, name = "payload.jsonl") => {
   const file = new File([contents], name, { type: "application/jsonl" });
@@ -445,5 +447,161 @@ describe("local-file-source", () => {
     expect(text).toBe('{"pasted":true}');
     // FileReader reports progress through onprogress and finishes with onProgress(1).
     expect(progress.at(-1)).toBe(1);
+  });
+
+  it("offloads exportRecords and scanTable to the worker when Worker is available", async () => {
+    const contents = '{"id":1,"k":"a"}\ninvalid\n{"id":2,"k":"b"}';
+    const file = makeStreamedFile(contents);
+    const worker = new (class extends MockWorkerEvents {
+      postMessage = vi.fn((payload: RecordParserRequest) => {
+        if (payload.type === "export-file") {
+          const chunk = new TextEncoder().encode('{"id":1,"k":"a"}\n{"id":2,"k":"b"}');
+          queueMicrotask(() =>
+            this.respond({
+              type: "export-file-result",
+              requestId: payload.requestId,
+              chunks: [chunk],
+              exportedCount: 2,
+              bytesWritten: chunk.byteLength,
+            }),
+          );
+        } else if (payload.type === "table-file") {
+          queueMicrotask(() =>
+            this.respond({
+              type: "table-result",
+              requestId: payload.requestId,
+              projection: {
+                rows: [
+                  {
+                    recordId: "record-1",
+                    lineNumber: 1,
+                    cells: [{ kind: "number", text: "1" }],
+                  },
+                  {
+                    recordId: "record-3",
+                    lineNumber: 3,
+                    cells: [{ kind: "number", text: "2" }],
+                  },
+                ],
+                profiles: [
+                  {
+                    total: 2,
+                    present: 2,
+                    counts: {
+                      missing: 0,
+                      empty: 0,
+                      null: 0,
+                      string: 0,
+                      number: 2,
+                      boolean: 0,
+                      object: 0,
+                      array: 0,
+                    },
+                  },
+                ],
+                scanned: 2,
+                failed: 0,
+                bytesUsed: 256,
+              },
+            }),
+          );
+        }
+      });
+      terminate = vi.fn(() => this.clearListeners());
+    })();
+
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          return worker;
+        }
+      },
+    );
+    const access = createLocalFileAccess(file);
+    try {
+      const exported = await access.exportRecords!(
+        new Set([1, 3]),
+        "jsonl",
+        1024,
+        new AbortController().signal,
+        [1, 3],
+      );
+      expect(exported).toHaveLength(1);
+
+      const records = contents
+        .split("\n")
+        .map((line, i) => parsePreviewJsonlRecordLine(line, i + 1));
+      const table = await access.scanTable!(
+        records,
+        [{ path: "$.id", operator: "any", value: "" }],
+        new AbortController().signal,
+        () => {},
+      );
+      expect(table.rows).toHaveLength(2);
+      expect(table.scanned).toBe(3);
+      expect(table.failed).toBe(1);
+
+      expect(
+        await access.exportRecords!(new Set(), "array", 10, new AbortController().signal),
+      ).toEqual(["[]"]);
+      expect(
+        await access.exportRecords!(new Set(), "json", 10, new AbortController().signal),
+      ).toEqual(["null"]);
+      expect(
+        await access.exportRecords!(new Set(), "jsonl", 10, new AbortController().signal),
+      ).toEqual([]);
+      await expect(
+        access.exportRecords!(new Set(), "array", 1, new AbortController().signal),
+      ).rejects.toThrow();
+
+      worker.postMessage.mockImplementation((payload: RecordParserRequest) => {
+        queueMicrotask(() => worker.respond({ type: "error", requestId: payload.requestId }));
+      });
+      await expect(
+        access.exportRecords!(new Set([1]), "jsonl", 1024, new AbortController().signal, [1]),
+      ).rejects.toThrow("Full record export failed");
+      await expect(
+        access.scanTable!(
+          records,
+          [{ path: "$.id", operator: "any", value: "" }],
+          new AbortController().signal,
+          () => {},
+        ),
+      ).rejects.toThrow("Full record table scan failed");
+    } finally {
+      access.dispose();
+      vi.unstubAllGlobals();
+    }
+
+    vi.stubGlobal(
+      "Worker",
+      class {
+        constructor() {
+          throw new Error("worker unavailable");
+        }
+      },
+    );
+    const fallbackAccess = createLocalFileAccess(file);
+    try {
+      const fallbackExport = await fallbackAccess.exportRecords!(
+        new Set([1]),
+        "jsonl",
+        1024,
+        new AbortController().signal,
+        [1],
+      );
+      expect(fallbackExport).toHaveLength(1);
+      const fallbackTable = await fallbackAccess.scanTable!(
+        contents.split("\n").map((line, i) => parsePreviewJsonlRecordLine(line, i + 1)),
+        [{ path: "$.id", operator: "any", value: "" }],
+        new AbortController().signal,
+        () => {},
+      );
+      expect(fallbackTable.rows).toHaveLength(2);
+    } finally {
+      fallbackAccess.dispose();
+      vi.unstubAllGlobals();
+    }
   });
 });

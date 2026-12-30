@@ -84,13 +84,19 @@ export const RecordTableDialog = (props: RecordTableDialogProps) => {
     setProgress(0);
     setPage(0);
     return execute(async (signal) => {
+      let lastProgressUpdate = 0;
       const next = await scanRecordTable(
         props.source,
         props.records,
         nextColumns,
         signal,
         (count) => {
-          if (!signal.aborted) setProgress(count);
+          if (signal.aborted) return;
+          const now = performance.now();
+          if (now - lastProgressUpdate >= 80 || count >= props.records.length) {
+            lastProgressUpdate = now;
+            setProgress(count);
+          }
         },
       );
       signal.throwIfAborted();

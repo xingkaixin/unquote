@@ -1,3 +1,4 @@
+import { utf8ByteLength } from "./copy-limits";
 import { drainJsonlLines } from "./jsonl-lines";
 
 const lineCheckpointLimit = 64;
@@ -630,6 +631,7 @@ const emptyBytes = new Uint8Array(0);
 interface ScanJsonlLinesOptions {
   signal?: AbortSignal | undefined;
   maxBytes?: number | undefined;
+  maxLineBytes?: number | undefined;
   batchMaxLines?: number | undefined;
   batchMaxBytes?: number | undefined;
   onBatch?: ((lines: Map<number, string>) => void | Promise<void>) | undefined;
@@ -641,6 +643,7 @@ const scanJsonlLinesByNumber = async (
   {
     signal,
     maxBytes = Number.POSITIVE_INFINITY,
+    maxLineBytes = Number.POSITIVE_INFINITY,
     batchMaxLines = Number.POSITIVE_INFINITY,
     batchMaxBytes = Number.POSITIVE_INFINITY,
     onBatch,
@@ -675,22 +678,30 @@ const scanJsonlLinesByNumber = async (
     signal?.throwIfAborted();
   };
 
-  const pushMatchedLine = async (lineNumber: number, text: string, byteLength: number) => {
-    if (collectedBytes + byteLength > maxBytes) {
-      await flushBatch();
+  const pushMatchedLineSync = (lineNumber: number, text: string, byteLength: number) => {
+    if (byteLength > maxLineBytes || collectedBytes + byteLength > maxBytes) {
       throw new SourceReadLimitError();
     }
     collectedBytes += byteLength;
     matchedCount += 1;
+    batch.set(lineNumber, text);
+    batchBytes += byteLength;
+    return matchedCount < lineNumbers.size;
+  };
+
+  const pushMatchedLine = async (lineNumber: number, text: string, byteLength: number) => {
+    if (byteLength > maxLineBytes || collectedBytes + byteLength > maxBytes) {
+      await flushBatch();
+      throw new SourceReadLimitError();
+    }
     if (onBatch && batch.size > 0 && batchBytes + byteLength > batchMaxBytes) {
       await flushBatch();
     }
-    batch.set(lineNumber, text);
-    batchBytes += byteLength;
+    const more = pushMatchedLineSync(lineNumber, text, byteLength);
     if (onBatch && (batch.size >= batchMaxLines || batchBytes >= batchMaxBytes)) {
       await flushBatch();
     }
-    return matchedCount < lineNumbers.size;
+    return more;
   };
 
   const probeSlice = file.slice(ranges[0]!.startByte, ranges[0]!.endByte ?? file.size);
@@ -756,7 +767,7 @@ const scanJsonlLinesByNumber = async (
         lineChunkBytes = 0;
       }
       const trimmed = raw.at(-1) === 13 ? raw.subarray(0, -1) : raw;
-      if (collectedBytes + trimmed.byteLength > maxBytes) {
+      if (trimmed.byteLength > maxLineBytes || collectedBytes + trimmed.byteLength > maxBytes) {
         await flushBatch();
         throw new SourceReadLimitError();
       }
@@ -808,8 +819,11 @@ const scanJsonlLinesByNumber = async (
           range.lineNumbers.has(lineNumber)
         ) {
           const segment = value.subarray(segmentStart);
-          // Check against the cumulative budget before buffering an oversized partial line.
-          if (collectedBytes + lineChunkBytes + segment.byteLength > maxBytes + 1) {
+          // Check against the cumulative and per-line budgets before buffering an oversized partial line.
+          if (
+            lineChunkBytes + segment.byteLength > maxLineBytes + 1 ||
+            collectedBytes + lineChunkBytes + segment.byteLength > maxBytes + 1
+          ) {
             await flushBatch();
             throw new SourceReadLimitError();
           }
@@ -848,9 +862,291 @@ export const streamJsonlLineBatches = async (
   options: {
     signal?: AbortSignal | undefined;
     maxBytes?: number | undefined;
+    maxLineBytes?: number | undefined;
     batchMaxLines?: number | undefined;
     batchMaxBytes?: number | undefined;
   } = {},
 ) => {
   await scanJsonlLinesByNumber(file, lineNumbers, { ...options, onBatch });
+};
+
+export const streamJsonlSelectedLines = async (
+  file: File,
+  sortedLineNumbers: Int32Array,
+  onLine: (lineNumber: number, line: string) => boolean | void,
+  options: {
+    signal?: AbortSignal | undefined;
+    maxLineBytes?: number | undefined;
+    onChunk?: (() => void) | undefined;
+  } = {},
+) => {
+  const { signal, maxLineBytes = Number.POSITIVE_INFINITY, onChunk } = options;
+  signal?.throwIfAborted();
+  const targetCount = sortedLineNumbers.length;
+  if (targetCount === 0) {
+    return;
+  }
+
+  const firstRequestedLine = sortedLineNumbers[0]!;
+  const lastRequestedLine = sortedLineNumbers[targetCount - 1]!;
+  const lineIndex = lineIndexFor(file);
+  const scanRange = lineIndex.scanRange(firstRequestedLine, lastRequestedLine);
+  const slicedFile = file.slice(scanRange.start.byteOffset, scanRange.end?.byteOffset ?? file.size);
+
+  let targetIndex = 0;
+  let nextTargetLine = sortedLineNumbers[0]!;
+
+  if (typeof slicedFile.stream !== "function") {
+    await readJsonlFileLines(
+      file,
+      (line, currentLineNumber) => {
+        if (currentLineNumber !== nextTargetLine) {
+          return true;
+        }
+        if (
+          Number.isFinite(maxLineBytes) &&
+          (line.length > maxLineBytes ||
+            (line.length * 3 > maxLineBytes && utf8ByteLength(line) > maxLineBytes))
+        ) {
+          throw new SourceReadLimitError();
+        }
+        if (onLine(currentLineNumber, line) === false) {
+          return false;
+        }
+        onChunk?.();
+        targetIndex += 1;
+        if (targetIndex >= targetCount) {
+          return false;
+        }
+        nextTargetLine = sortedLineNumbers[targetIndex]!;
+        return true;
+      },
+      signal,
+    );
+    signal?.throwIfAborted();
+    return;
+  }
+
+  const reader = slicedFile.stream().getReader();
+  const decoder = new TextDecoder();
+  let lineNumber = scanRange.start.lineNumber;
+  let stopped = false;
+  let readerCanceled = false;
+
+  const cancelReader = () => {
+    readerCanceled = true;
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", cancelReader, { once: true });
+
+  const spanLines = Math.max(1, lastRequestedLine - scanRange.start.lineNumber + 1);
+  const useBulkDecode = targetCount * 4 >= spanLines;
+
+  if (useBulkDecode) {
+    const safeFastCharLimit = Number.isFinite(maxLineBytes)
+      ? Math.floor(maxLineBytes / 3)
+      : Number.POSITIVE_INFINITY;
+    let carry = "";
+    let carryBytes = 0;
+
+    const deliverStringLine = (line: string) => {
+      if (
+        Number.isFinite(maxLineBytes) &&
+        (line.length > maxLineBytes ||
+          (line.length > safeFastCharLimit && utf8ByteLength(line) > maxLineBytes))
+      ) {
+        throw new SourceReadLimitError();
+      }
+      const keepGoing = onLine(lineNumber, line) !== false;
+      targetIndex += 1;
+      if (!keepGoing || targetIndex >= targetCount) {
+        return false;
+      }
+      nextTargetLine = sortedLineNumbers[targetIndex]!;
+      return true;
+    };
+
+    try {
+      while (!stopped && !signal?.aborted) {
+        const { value, done } = await reader.read();
+        signal?.throwIfAborted();
+        if (done) {
+          const tail = decoder.decode();
+          const finalLine = carry + tail;
+          if (finalLine.length > 0 && lineNumber === nextTargetLine) {
+            const trimmed =
+              finalLine.charCodeAt(finalLine.length - 1) === 13
+                ? finalLine.slice(0, -1)
+                : finalLine;
+            deliverStringLine(trimmed);
+          }
+          break;
+        }
+        if (!value || value.byteLength === 0) {
+          continue;
+        }
+        if (
+          Number.isFinite(maxLineBytes) &&
+          lineNumber === nextTargetLine &&
+          value.indexOf(10) === -1 &&
+          carryBytes + value.byteLength > maxLineBytes + 1
+        ) {
+          throw new SourceReadLimitError();
+        }
+        const chunkText = decoder.decode(value, { stream: true });
+        let start = 0;
+        let newline = chunkText.indexOf("\n", 0);
+        if (newline === -1) {
+          if (lineNumber === nextTargetLine) {
+            carry += chunkText;
+            carryBytes += value.byteLength;
+          }
+          onChunk?.();
+          continue;
+        }
+        if (lineNumber === nextTargetLine) {
+          let firstLine = carry + chunkText.slice(0, newline);
+          if (firstLine.length > 0 && firstLine.charCodeAt(firstLine.length - 1) === 13) {
+            firstLine = firstLine.slice(0, -1);
+          }
+          if (!deliverStringLine(firstLine)) {
+            stopped = true;
+          }
+        }
+        carry = "";
+        carryBytes = 0;
+        lineNumber += 1;
+        start = newline + 1;
+
+        while (!stopped) {
+          newline = chunkText.indexOf("\n", start);
+          if (newline === -1) {
+            break;
+          }
+          if (lineNumber === nextTargetLine) {
+            const end =
+              newline > start && chunkText.charCodeAt(newline - 1) === 13 ? newline - 1 : newline;
+            if (!deliverStringLine(chunkText.slice(start, end))) {
+              stopped = true;
+              break;
+            }
+          }
+          lineNumber += 1;
+          start = newline + 1;
+        }
+
+        if (!stopped && start < chunkText.length && lineNumber === nextTargetLine) {
+          carry = chunkText.slice(start);
+          const lastNewlineByte = value.lastIndexOf(10);
+          carryBytes =
+            lastNewlineByte === -1 ? value.byteLength : value.byteLength - lastNewlineByte - 1;
+        }
+        onChunk?.();
+      }
+    } catch (error) {
+      stopped = true;
+      throw signal?.aborted ? signal.reason : error;
+    } finally {
+      signal?.removeEventListener("abort", cancelReader);
+      if ((stopped || signal?.aborted) && !readerCanceled) {
+        await reader.cancel().catch(() => undefined);
+      }
+    }
+
+    signal?.throwIfAborted();
+    return;
+  }
+
+  let absoluteOffset = scanRange.start.byteOffset;
+  let lineChunks: Uint8Array[] = [];
+  let lineChunkBytes = 0;
+
+  const deliverLine = (trailing: Uint8Array) => {
+    let raw = trailing;
+    if (lineChunks.length > 0) {
+      raw = new Uint8Array(lineChunkBytes + trailing.byteLength);
+      let writeOffset = 0;
+      for (let index = 0; index < lineChunks.length; index += 1) {
+        const chunk = lineChunks[index]!;
+        raw.set(chunk, writeOffset);
+        writeOffset += chunk.byteLength;
+      }
+      raw.set(trailing, writeOffset);
+      lineChunks = [];
+      lineChunkBytes = 0;
+    }
+    const trimmed =
+      raw.byteLength > 0 && raw[raw.byteLength - 1] === 13
+        ? raw.subarray(0, raw.byteLength - 1)
+        : raw;
+    if (trimmed.byteLength > maxLineBytes) {
+      throw new SourceReadLimitError();
+    }
+    const keepGoing = onLine(lineNumber, decoder.decode(trimmed)) !== false;
+    targetIndex += 1;
+    if (!keepGoing || targetIndex >= targetCount) {
+      return false;
+    }
+    nextTargetLine = sortedLineNumbers[targetIndex]!;
+    return true;
+  };
+
+  try {
+    while (!stopped && !signal?.aborted) {
+      const { value, done } = await reader.read();
+      signal?.throwIfAborted();
+      if (done) {
+        if (lineChunks.length > 0 && lineNumber === nextTargetLine) {
+          deliverLine(emptyBytes);
+        }
+        break;
+      }
+      if (!value) {
+        continue;
+      }
+
+      let segmentStart = 0;
+      let newlinePos = value.indexOf(10, 0);
+      while (newlinePos !== -1) {
+        if (lineNumber === nextTargetLine) {
+          if (!deliverLine(value.subarray(segmentStart, newlinePos))) {
+            stopped = true;
+            break;
+          }
+        }
+        lineNumber += 1;
+        if (!lineIndex.isComplete()) {
+          lineIndex.addCheckpoint(lineNumber, absoluteOffset + newlinePos + 1);
+        }
+        segmentStart = newlinePos + 1;
+        newlinePos = value.indexOf(10, segmentStart);
+      }
+
+      if (
+        !stopped &&
+        !signal?.aborted &&
+        segmentStart < value.byteLength &&
+        lineNumber === nextTargetLine
+      ) {
+        const segment = value.subarray(segmentStart);
+        if (lineChunkBytes + segment.byteLength > maxLineBytes + 1) {
+          throw new SourceReadLimitError();
+        }
+        lineChunks.push(segment.slice());
+        lineChunkBytes += segment.byteLength;
+      }
+      absoluteOffset += value.byteLength;
+      onChunk?.();
+    }
+  } catch (error) {
+    stopped = true;
+    throw signal?.aborted ? signal.reason : error;
+  } finally {
+    signal?.removeEventListener("abort", cancelReader);
+    if ((stopped || signal?.aborted) && !readerCanceled) {
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+
+  signal?.throwIfAborted();
 };

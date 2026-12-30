@@ -6,6 +6,7 @@ import {
   recordParserTimeoutMs,
   type RecordParser,
 } from "../src/lib/record-parser";
+import { ExportSizeLimitError } from "../src/lib/record-export-core";
 import { mainThreadWorkBudgetBytes } from "../src/lib/main-thread-budget";
 import type { RecordParserRequest } from "../src/worker/record-parser-worker";
 import { MockWorkerEvents } from "./helpers/mock-worker-events";
@@ -228,5 +229,86 @@ describe("requested record parsing", () => {
     }
     expect(ControlledWorker.instances).toHaveLength(1);
     expect(latestWorker().postMessage).toHaveBeenCalledOnce();
+  });
+
+  it("disposes cleanly while an idle timer is armed even without window", async () => {
+    const first = parser.parse(lines);
+    complete(1);
+    await expect(first).resolves.toEqual(expected);
+
+    const originalWindow = globalThis.window;
+    vi.stubGlobal("window", undefined);
+    try {
+      expect(() => parser.dispose()).not.toThrow();
+    } finally {
+      vi.stubGlobal("window", originalWindow);
+    }
+  });
+
+  it("handles worker exportFile and scanTableFile responses, progress, errors, and limits", async () => {
+    const chunk = new TextEncoder().encode('{"ok":true}');
+    const file = new File(['{"a":1}'], "f.jsonl");
+    const ef = parser.exportFile(file, Int32Array.from([1]), "jsonl", 1024, Int32Array.from([1]));
+    latestWorker().respond({ type: "export-progress", requestId: 1 });
+    latestWorker().respond({
+      type: "export-file-result",
+      requestId: 1,
+      chunks: [chunk],
+      exportedCount: 1,
+      bytesWritten: chunk.byteLength,
+    });
+    await expect(ef).resolves.toMatchObject({ exportedCount: 1 });
+
+    const efTypeErr = parser.exportFile(file, Int32Array.from([1]), "jsonl", 1024, null);
+    latestWorker().respond({ type: "export-type-error", requestId: 2, message: "missing" });
+    await expect(efTypeErr).rejects.toThrow(TypeError);
+
+    const efLimit = parser.exportFile(file, Int32Array.from([1]), "jsonl", 4, null);
+    latestWorker().respond({ type: "export-limit", requestId: 3 });
+    await expect(efLimit).rejects.toBeInstanceOf(ExportSizeLimitError);
+
+    const efErr = parser.exportFile(file, Int32Array.from([1]), "jsonl", 1024, null);
+    latestWorker().respond({ type: "error", requestId: 4 });
+    await expect(efErr).rejects.toThrow("Full record export failed");
+
+    const progress: number[] = [];
+    const tf = parser.scanTableFile(
+      file,
+      Int32Array.from([1]),
+      [{ path: "$", operator: "any", value: "" }],
+      1024,
+      10,
+      (count) => progress.push(count),
+    );
+    latestWorker().respond({ type: "table-progress", requestId: 5, scanned: 1 });
+    latestWorker().respond({
+      type: "table-result",
+      requestId: 5,
+      projection: { rows: [], profiles: [], scanned: 1, failed: 0, bytesUsed: 0 },
+    });
+    await expect(tf).resolves.toMatchObject({ scanned: 1 });
+    expect(progress).toEqual([1]);
+
+    const tfLimit = parser.scanTableFile(
+      file,
+      Int32Array.from([1]),
+      [{ path: "$", operator: "any", value: "" }],
+      1,
+      1,
+      () => {},
+    );
+    latestWorker().respond({ type: "table-limit", requestId: 6, reason: "table-record-limit" });
+    await expect(tfLimit).rejects.toThrow(RangeError);
+
+    const tfErr = parser.scanTableFile(
+      file,
+      Int32Array.from([1]),
+      [{ path: "$", operator: "any", value: "" }],
+      1024,
+      10,
+      () => {},
+    );
+    latestWorker().respond({ type: "error", requestId: 7 });
+    await expect(tfErr).rejects.toThrow("Full record table scan failed");
   });
 });
