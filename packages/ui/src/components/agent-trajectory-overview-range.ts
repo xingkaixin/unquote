@@ -149,6 +149,41 @@ const fractionalSecondDigitsFor = (domain: AgentTrajectoryTimeRange) => {
   return 3;
 };
 
+const preciseTimestampFormatters = new Map<string, Intl.DateTimeFormat>();
+
+const getPreciseTimestampFormatter = (locale: Locale, fractionalSecondDigits: 1 | 2 | 3) => {
+  const key = `${locale}:${fractionalSecondDigits}`;
+  let formatter = preciseTimestampFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+      fractionalSecondDigits,
+    });
+    preciseTimestampFormatters.set(key, formatter);
+  }
+  return formatter;
+};
+
+const rangeNumberFormatters = new Map<string, Intl.NumberFormat>();
+
+const getRangeNumberFormatter = (
+  key: string,
+  locale: Locale,
+  options: Intl.NumberFormatOptions,
+) => {
+  let formatter = rangeNumberFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, options);
+    rangeNumberFormatters.set(key, formatter);
+  }
+  return formatter;
+};
+
 const formatPreciseTimestamp = (
   value: number,
   locale: Locale,
@@ -161,26 +196,20 @@ const formatPreciseTimestamp = (
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-  return new Intl.DateTimeFormat(locale, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-    fractionalSecondDigits,
-  }).format(date);
+  return getPreciseTimestampFormatter(locale, fractionalSecondDigits).format(date);
 };
 
-const formatSubMillisecondOffset = (offset: number, locale: Locale) =>
-  new Intl.NumberFormat(locale, {
+const formatSubMillisecondOffset = (offset: number, locale: Locale) => {
+  const notation = offset !== 0 && Math.abs(offset) < 0.001 ? "scientific" : "standard";
+  return getRangeNumberFormatter(`subms:${notation}:${locale}`, locale, {
     style: "unit",
     unit: "millisecond",
     unitDisplay: "short",
     signDisplay: "always",
-    notation: offset !== 0 && Math.abs(offset) < 0.001 ? "scientific" : "standard",
+    notation,
     maximumSignificantDigits: 15,
   }).format(offset);
+};
 
 export const formatTrajectoryRangeValue = (
   value: number,
@@ -195,7 +224,7 @@ export const formatTrajectoryRangeValue = (
   );
   const readable =
     timestamp ||
-    new Intl.NumberFormat(locale, {
+    getRangeNumberFormatter(`sci17:${locale}`, locale, {
       notation: "scientific",
       maximumSignificantDigits: 17,
     }).format(value);
@@ -211,7 +240,7 @@ const HUGE_TICK_OFFSET_MS = 1e15;
 
 export const trajectoryTickTimeLabel = (value: number, locale: Locale) => {
   if (Number.isNaN(new Date(value).getTime())) {
-    return new Intl.NumberFormat(locale, {
+    return getRangeNumberFormatter(`sci6:${locale}`, locale, {
       notation: "scientific",
       maximumSignificantDigits: 6,
     }).format(value);
@@ -221,7 +250,7 @@ export const trajectoryTickTimeLabel = (value: number, locale: Locale) => {
 
 export const trajectoryTickOffsetLabel = (offsetMs: number, locale: Locale) => {
   if (!Number.isFinite(offsetMs) || offsetMs > HUGE_TICK_OFFSET_MS) {
-    return `+${new Intl.NumberFormat(locale, {
+    return `+${getRangeNumberFormatter(`offset4:${locale}`, locale, {
       style: "unit",
       unit: "millisecond",
       unitDisplay: "short",

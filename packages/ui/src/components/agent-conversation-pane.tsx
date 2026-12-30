@@ -33,6 +33,38 @@ const conversationItemEstimateSize = 96;
 
 const conversationItemGap = 24;
 
+const emptyEntries: readonly AgentConversationEntry[] = [];
+
+interface CachedConversationIndexes {
+  indexById: ReadonlyMap<string, number>;
+  turnStartById: ReadonlyMap<string, number>;
+}
+
+const conversationIndexesCache = new WeakMap<
+  readonly AgentConversationEntry[],
+  CachedConversationIndexes
+>();
+
+const getConversationIndexes = (entries: readonly AgentConversationEntry[]) => {
+  let cached = conversationIndexesCache.get(entries);
+  if (!cached) {
+    const indexById = new Map<string, number>();
+    const turnStartById = new Map<string, number>();
+    let previousTurn: number | undefined;
+    for (let index = 0; index < entries.length; index += 1) {
+      const { item, event } = entries[index]!;
+      indexById.set(item.id, index);
+      if (event.turnIndex !== undefined && event.turnIndex !== previousTurn) {
+        turnStartById.set(item.id, event.turnIndex);
+        previousTurn = event.turnIndex;
+      }
+    }
+    cached = { indexById, turnStartById };
+    conversationIndexesCache.set(entries, cached);
+  }
+  return cached;
+};
+
 const statusLabel: Record<AgentToolStatus, MessageKey> = {
   pending: "agent.status.pending",
   completed: "agent.status.completed",
@@ -98,10 +130,7 @@ const ToolCard = (props: {
           {props.block.text}
         </span>
         <span
-          class={[
-            "shrink-0 whitespace-nowrap rounded-xs border px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
-            statusTone[props.status],
-          ]}
+          class={`shrink-0 whitespace-nowrap rounded-xs border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${statusTone[props.status]}`}
         >
           {i18n.t(statusLabel[props.status])}
         </span>
@@ -220,16 +249,15 @@ const ConversationTurn = (props: {
         when={toolBlock()}
         fallback={
           <div
-            class={[
-              "w-full select-text whitespace-pre-wrap break-words rounded-md border border-border bg-surface-100 px-3.5 py-2.5 text-left text-sm leading-[23px]",
+            class={`w-full select-text whitespace-pre-wrap break-words rounded-md border border-border bg-surface-100 px-3.5 py-2.5 text-left text-sm leading-[23px] ${
               props.selected
                 ? "border-l-[3px] border-l-accent text-text-primary"
                 : props.entry.item.role === "user"
                   ? "border-l-[3px] border-l-code-boolean text-text-primary"
                   : props.entry.item.role === "assistant"
                     ? "border-l-[3px] border-l-success text-text-primary"
-                    : "bg-surface-50 text-text-secondary",
-            ]}
+                    : "bg-surface-50 text-text-secondary"
+            }`}
             onClick={() => {
               if (!window.getSelection?.()?.toString()) {
                 props.onSelect(props.entry.item.id);
@@ -340,22 +368,9 @@ export const AgentConversationPane = (props: AgentConversationPaneProps) => {
   const shouldVirtualize = createMemo(
     () => props.entries.length > conversationVirtualizationThreshold,
   );
-  const indexById = createMemo(() => {
-    const map = new Map<string, number>();
-    props.entries.forEach(({ item }, index) => map.set(item.id, index));
-    return map;
-  });
-  const turnStartById = createMemo(() => {
-    const starts = new Map<string, number>();
-    let previous: number | undefined;
-    for (const { item, event } of props.entries) {
-      if (event.turnIndex !== undefined && event.turnIndex !== previous) {
-        starts.set(item.id, event.turnIndex);
-        previous = event.turnIndex;
-      }
-    }
-    return starts;
-  });
+  const conversationIndexes = createMemo(() => getConversationIndexes(props.entries));
+  const indexById = () => conversationIndexes().indexById;
+  const turnStartById = () => conversationIndexes().turnStartById;
   const conversationVirtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>(() => {
     const entries = props.entries;
     const enabled = shouldVirtualize();
@@ -427,7 +442,10 @@ export const AgentConversationPane = (props: AgentConversationPaneProps) => {
           <Switch
             fallback={
               <div role="presentation" class="flex flex-col gap-6">
-                <For each={props.entries} keyed={(entry) => entry.item.id}>
+                <For
+                  each={shouldVirtualize() ? emptyEntries : props.entries}
+                  keyed={(entry) => entry.item.id}
+                >
                   {(entry) => {
                     const turn = createMemo(() => turnStartById().get(entry().item.id));
                     let itemEl: HTMLDivElement | undefined;

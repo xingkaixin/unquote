@@ -1,7 +1,7 @@
 import type { JsonlRecord } from "@unquote/core";
 import { isParsed } from "@unquote/core";
 import type { JSX } from "@solidjs/web";
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import type { MessageKey } from "../i18n/i18n";
 import { formatClockTime } from "../lib/format";
@@ -16,6 +16,8 @@ export const recordRailVirtualizationThreshold = 160;
 // Rows are three truncated lines, so the virtualizer runs without measuring
 // them — which only holds while the rendered row is exactly this tall.
 export const railRowHeight = 76;
+
+const emptyRecords: readonly JsonlRecord[] = [];
 
 // The rail always paints the four real RecordInsight kinds plus `error` for
 // records that never parsed; the agent-only six-way category split is not
@@ -49,14 +51,19 @@ interface RailRowProps {
 
 const RailRow = (props: RailRowProps) => {
   const i18n = useTranslation();
+  // Memoize derived lookups so streaming wrapper updates do not re-run formatting for unchanged rows.
+  const insight = createMemo(() => props.insight);
+  const turnIndex = createMemo(() => props.turnIndex);
+  const active = createMemo(() => props.active);
   const parsed = () => isParsed(props.record);
-  const kind = (): RecordInsightKind => (parsed() ? (props.insight?.kind ?? "event") : "error");
+  const kind = (): RecordInsightKind => (parsed() ? (insight()?.kind ?? "event") : "error");
   const meta = createMemo(() => {
-    const time = formatClockTime(props.insight?.timestamp, i18n.locale);
+    const time = formatClockTime(insight()?.timestamp, i18n.locale);
+    const turn = turnIndex();
     return [
       i18n.t("rail.line", { line: props.record.lineNumber }),
       time,
-      props.turnIndex === undefined ? "" : i18n.t("rail.turn", { turn: props.turnIndex }),
+      turn === undefined ? "" : i18n.t("rail.turn", { turn }),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -65,7 +72,7 @@ const RailRow = (props: RailRowProps) => {
   return (
     <div
       role="listitem"
-      aria-current={props.active ? "true" : undefined}
+      aria-current={active() ? "true" : undefined}
       aria-setsize={props.collectionSize}
       aria-posinset={props.positionInSet}
       data-index={props.virtualized ? props.virtualIndex : undefined}
@@ -77,44 +84,34 @@ const RailRow = (props: RailRowProps) => {
         data-record-id={props.record.id}
         onClick={() => props.onSelect(props.record)}
         style={{ height: `${railRowHeight}px` }}
-        class={[
-          "flex w-full gap-2 overflow-hidden border-b border-l-[3px] border-b-border px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
-          props.active
-            ? "border-l-accent bg-accent-soft"
-            : "border-l-transparent hover:bg-surface-50",
-        ]}
+        class={`flex w-full gap-2 overflow-hidden border-b border-l-[3px] border-b-border px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+          active() ? "border-l-accent bg-accent-soft" : "border-l-transparent hover:bg-surface-50"
+        }`}
       >
         <span
-          class={[
-            "min-w-[2.25rem] shrink-0 whitespace-nowrap pt-px font-mono text-[11px] tabular-nums",
-            props.active
-              ? "font-medium text-accent"
-              : parsed()
-                ? "text-text-tertiary"
-                : "text-error",
-          ]}
+          class={`min-w-[2.25rem] shrink-0 whitespace-nowrap pt-px font-mono text-[11px] tabular-nums ${
+            active() ? "font-medium text-accent" : parsed() ? "text-text-tertiary" : "text-error"
+          }`}
         >
           #{props.record.lineNumber}
         </span>
         <span class="flex min-w-0 flex-1 flex-col gap-0.5">
           <span class="flex items-center justify-between gap-2">
-            <Show when={props.insight?.event}>
+            <Show when={insight()?.event}>
               {(eventName) => (
                 <span
-                  class={[
-                    "min-w-0 truncate font-mono text-[11.5px] font-medium",
-                    props.active ? "text-text-primary" : "text-text-secondary",
-                  ]}
+                  class={`min-w-0 truncate font-mono text-[11.5px] font-medium ${
+                    active() ? "text-text-primary" : "text-text-secondary"
+                  }`}
                 >
                   {eventName()}
                 </span>
               )}
             </Show>
             <span
-              class={[
-                "ml-auto flex shrink-0 items-center gap-1.5 text-[10.5px] font-medium",
-                parsed() ? "text-text-tertiary" : "text-error",
-              ]}
+              class={`ml-auto flex shrink-0 items-center gap-1.5 text-[10.5px] font-medium ${
+                parsed() ? "text-text-tertiary" : "text-error"
+              }`}
             >
               <span
                 class="size-[7px] shrink-0 rounded-full"
@@ -124,7 +121,7 @@ const RailRow = (props: RailRowProps) => {
             </span>
           </span>
           <span class="truncate text-[12px] text-text-secondary">
-            {props.insight?.title ?? props.record.summary}
+            {insight()?.title ?? props.record.summary}
           </span>
           <span class="truncate font-mono text-[10.5px] text-text-tertiary">{meta()}</span>
         </span>
@@ -178,17 +175,13 @@ export const RecordRail = (props: RecordRailProps) => {
         return;
       }
 
-      if (virtualized) {
-        rowVirtualizer.scrollToIndex(index, { align: "center" });
-        return;
-      }
-
-      const record = records[index];
-      if (!record) {
-        return;
-      }
-
       const frame = requestAnimationFrame(() => {
+        if (virtualized) {
+          rowVirtualizer.scrollToIndex(index, { align: "center" });
+          return;
+        }
+
+        const record = records[index]!;
         scrollElement
           .querySelector<HTMLElement>(`[data-record-id="${record.id}"]`)
           ?.scrollIntoView({ block: "center", behavior: preferredScrollBehavior() });
@@ -200,28 +193,31 @@ export const RecordRail = (props: RecordRailProps) => {
 
   return (
     <div ref={(el) => setScrollEl(el)} data-record-rail="" class="min-h-0 flex-1 overflow-y-auto">
-      <Show
-        when={props.records.length > 0}
-        fallback={<p class="m-0 px-3.5 py-4 text-[12px] text-text-tertiary">{t("rail.empty")}</p>}
+      <Switch
+        fallback={
+          <div role="list" aria-label={t("rail.records")}>
+            {/* Guard against Solid 2 updating the child For before Switch swaps to the virtual branch. */}
+            <For
+              each={shouldVirtualize() ? emptyRecords : props.records}
+              keyed={(record) => record.id}
+            >
+              {(record) => (
+                <RailRow
+                  record={record()}
+                  insight={props.recordInsights.get(record().id)}
+                  turnIndex={props.turnIndexByRecordId?.get(record().id)}
+                  active={record().id === props.activeRecordId}
+                  onSelect={(nextRecord) => props.onSelect(nextRecord)}
+                />
+              )}
+            </For>
+          </div>
+        }
       >
-        <Show
-          when={shouldVirtualize()}
-          fallback={
-            <div role="list" aria-label={t("rail.records")}>
-              <For each={props.records} keyed={(record) => record.id}>
-                {(record) => (
-                  <RailRow
-                    record={record()}
-                    insight={props.recordInsights.get(record().id)}
-                    turnIndex={props.turnIndexByRecordId?.get(record().id)}
-                    active={record().id === props.activeRecordId}
-                    onSelect={(nextRecord) => props.onSelect(nextRecord)}
-                  />
-                )}
-              </For>
-            </div>
-          }
-        >
+        <Match when={props.records.length === 0}>
+          <p class="m-0 px-3.5 py-4 text-[12px] text-text-tertiary">{t("rail.empty")}</p>
+        </Match>
+        <Match when={shouldVirtualize()}>
           <div
             role="list"
             aria-label={t("rail.records")}
@@ -249,8 +245,8 @@ export const RecordRail = (props: RecordRailProps) => {
               )}
             </For>
           </div>
-        </Show>
-      </Show>
+        </Match>
+      </Switch>
     </div>
   );
 };

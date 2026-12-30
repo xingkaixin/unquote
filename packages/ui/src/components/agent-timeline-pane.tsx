@@ -10,6 +10,8 @@ export const timelineVirtualizationThreshold = 160;
 
 const timelineEventEstimateSize = 44;
 
+const emptyEvents: readonly AgentTimelineEvent[] = [];
+
 const TimelineEvent = (props: {
   event: AgentTimelineEvent;
   selected: boolean;
@@ -39,10 +41,9 @@ const TimelineEvent = (props: {
       <button
         type="button"
         aria-label={`${i18n.t("agent.timeline")}: ${config().label} · ${props.event.label}`}
-        class={[
-          "flex h-11 w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
-          props.selected ? "bg-accent-soft" : "hover:bg-surface-200",
-        ]}
+        class={`flex h-11 w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+          props.selected ? "bg-accent-soft" : "hover:bg-surface-200"
+        }`}
         onClick={() => props.onSelect(props.event.id)}
       >
         <span class="flex shrink-0 flex-col items-center gap-1 pt-1">
@@ -106,7 +107,7 @@ export const AgentTimelinePane = (props: AgentTimelinePaneProps) => {
         <Show
           when={shouldVirtualize()}
           fallback={
-            <For each={props.events} keyed={(event) => event.id}>
+            <For each={shouldVirtualize() ? emptyEvents : props.events} keyed={(event) => event.id}>
               {(event) => (
                 <TimelineEvent
                   event={event()}
