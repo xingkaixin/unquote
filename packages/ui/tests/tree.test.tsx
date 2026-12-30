@@ -8,7 +8,11 @@ import { createRecordInsightMap } from "../src/lib/record-insight";
 import { isMatchLineIndex, matchLineCount } from "../src/lib/match-line-index";
 import { searchRecords } from "../src/lib/record-search";
 import type { SearchResultSet } from "../src/lib/record-search";
-import { buildRecordRows, collectStringifiedPaths } from "../src/lib/tree";
+import {
+  buildRecordRows,
+  collectAllStringifiedPaths,
+  collectStringifiedPaths,
+} from "../src/lib/tree";
 import { resolveTreePath } from "../src/lib/tree-path";
 
 const oversizedMatchCount = 130_000;
@@ -43,6 +47,7 @@ describe("tree paths", () => {
       "expanded",
       "id",
       "insideStringified",
+      "isArrayElement",
       "keyLabel",
       "kind",
       "node",
@@ -156,6 +161,19 @@ describe("tree paths", () => {
     const record = result.records[0]!;
 
     expect(collectStringifiedPaths(record, new Set())).toEqual(["$.payload.items[0]"]);
+  });
+
+  it("collects multi-level nested stringified paths in a single pass", () => {
+    const level3 = JSON.stringify({ leaf: 1 });
+    const level2 = JSON.stringify({ "a.b": [level3] });
+    const level1 = JSON.stringify({ inner: level2 });
+    const record = parseInput(JSON.stringify({ payload: level1 })).records[0]!;
+
+    expect(collectAllStringifiedPaths(record)).toEqual([
+      "$.payload",
+      "$.payload.inner",
+      '$.payload.inner["a.b"][0]',
+    ]);
   });
 
   it("collects a Preview Record's nested fields", () => {

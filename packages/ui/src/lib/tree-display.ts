@@ -13,12 +13,14 @@ export interface DisplayTreeRow {
   valueText: string;
   comma: boolean;
   showToggle: boolean;
+  displayIndex?: number | undefined;
+  interactiveIndex?: number | undefined;
 }
 
 const isContainer = (row: TreeRow) => row.kind === "object" || row.kind === "array";
 
 export const getDisplayKeyLabel = (row: TreeRow) => {
-  if (row.pathText === "$" || isArrayElementPath(row.pathText)) {
+  if (row.pathText === "$" || (row.isArrayElement ?? isArrayElementPath(row.pathText))) {
     return null;
   }
 
@@ -46,6 +48,7 @@ export const getCollapsedValue = (row: TreeRow) => {
 export const buildDisplayRows = (rows: TreeRow[]): DisplayTreeRow[] => {
   const displayRows: DisplayTreeRow[] = [];
   const openStack: TreeRow[] = [];
+  let nextInteractiveIndex = 0;
 
   const closeUntilSiblingScope = (currentDepth: number) => {
     while (openStack.length > 0 && openStack[openStack.length - 1]!.depth >= currentDepth) {
@@ -59,16 +62,22 @@ export const buildDisplayRows = (rows: TreeRow[]): DisplayTreeRow[] => {
         valueText: getContainerClose(source),
         comma: source.depth === currentDepth,
         showToggle: false,
+        displayIndex: displayRows.length,
+        interactiveIndex: -1,
       });
     }
   };
 
-  rows.forEach((row, index) => {
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
     closeUntilSiblingScope(row.depth);
 
     const nextRow = rows[index + 1];
     const hasVisibleChildren = isContainer(row) && row.expanded && nextRow?.depth === row.depth + 1;
     const comma = nextRow?.depth === row.depth;
+    const displayIndex = displayRows.length;
+    const interactiveIndex = nextInteractiveIndex;
+    nextInteractiveIndex += 1;
 
     if (hasVisibleChildren) {
       displayRows.push({
@@ -80,9 +89,11 @@ export const buildDisplayRows = (rows: TreeRow[]): DisplayTreeRow[] => {
         valueText: getContainerOpen(row),
         comma: false,
         showToggle: row.wasStringified,
+        displayIndex,
+        interactiveIndex,
       });
       openStack.push(row);
-      return;
+      continue;
     }
 
     if (isContainer(row) && row.wasStringified && !row.expanded) {
@@ -95,8 +106,10 @@ export const buildDisplayRows = (rows: TreeRow[]): DisplayTreeRow[] => {
         valueText: getCollapsedValue(row),
         comma,
         showToggle: true,
+        displayIndex,
+        interactiveIndex,
       });
-      return;
+      continue;
     }
 
     if (isContainer(row)) {
@@ -109,8 +122,10 @@ export const buildDisplayRows = (rows: TreeRow[]): DisplayTreeRow[] => {
         valueText: getEmptyContainer(row),
         comma,
         showToggle: row.wasStringified,
+        displayIndex,
+        interactiveIndex,
       });
-      return;
+      continue;
     }
 
     displayRows.push({
@@ -122,8 +137,10 @@ export const buildDisplayRows = (rows: TreeRow[]): DisplayTreeRow[] => {
       valueText: row.valueLabel,
       comma,
       showToggle: false,
+      displayIndex,
+      interactiveIndex,
     });
-  });
+  }
 
   while (openStack.length > 0) {
     const source = openStack.pop()!;
@@ -136,6 +153,8 @@ export const buildDisplayRows = (rows: TreeRow[]): DisplayTreeRow[] => {
       valueText: getContainerClose(source),
       comma: false,
       showToggle: false,
+      displayIndex: displayRows.length,
+      interactiveIndex: -1,
     });
   }
 
