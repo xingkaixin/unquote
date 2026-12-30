@@ -18,17 +18,24 @@ export const deferredComponent = <TProps extends object>(
   let pending: Promise<DeferredRenderComponent<TProps>> | null = null;
 
   const preload = () => {
-    pending ??= load().then(
-      (component) => {
-        loaded = component;
-        return component;
-      },
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Loader rejections are not restricted to Error instances.
-      (error: unknown) => {
+    if (!pending) {
+      try {
+        pending = load().then(
+          (component) => {
+            loaded = component;
+            return component;
+          },
+          // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Loader rejections are not restricted to Error instances.
+          (error: unknown) => {
+            pending = null;
+            throw error;
+          },
+        );
+      } catch (error) {
         pending = null;
-        throw error;
-      },
-    );
+        return Promise.reject(error);
+      }
+    }
     return pending;
   };
 

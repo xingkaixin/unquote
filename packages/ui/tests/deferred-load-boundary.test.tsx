@@ -36,6 +36,36 @@ describe("DeferredLoadBoundary", () => {
     await waitFor(() => expect(screen.getByText("Recovered view")).toBeInTheDocument());
   });
 
+  it("retries in place without reloading the page when Try again is clicked", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let shouldFail = true;
+    const RecoverableView = () => {
+      if (shouldFail) {
+        throw new Error("chunk unavailable");
+      }
+      return <div>Recovered in place</div>;
+    };
+    const [workspaceText] = createSignal("kept open workspace");
+
+    render(() => (
+      <I18nProvider>
+        <div>{workspaceText()}</div>
+        <DeferredLoadBoundary resetKey="diff">
+          <RecoverableView />
+        </DeferredLoadBoundary>
+      </I18nProvider>
+    ));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("This view couldn't be loaded");
+    expect(screen.getByText("kept open workspace")).toBeInTheDocument();
+
+    shouldFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(screen.getByText("Recovered in place")).toBeInTheDocument());
+    expect(screen.getByText("kept open workspace")).toBeInTheDocument();
+  });
+
   it("provides an explicit retry action", () => {
     const onRetry = vi.fn();
     render(() => (
