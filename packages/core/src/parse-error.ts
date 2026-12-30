@@ -1,5 +1,5 @@
 import type { ParseErrorMeta } from "./types.js";
-import { truncateAtCodePointBoundary } from "./utils.js";
+import { detachStringSlice, truncateAtCodePointBoundary } from "./utils.js";
 
 interface SourceLineBounds {
   readonly number: number;
@@ -80,11 +80,10 @@ const scanSourceLocation = (
   let rawLine = "";
   const contextLines: SourceLineBounds[] = [];
 
-  for (let index = 0; index <= input.length; index += 1) {
-    const atEnd = index === input.length;
-    if (!atEnd && input.charCodeAt(index) !== 10) {
-      continue;
-    }
+  while (lineStart <= input.length) {
+    const newline = input.indexOf("\n", lineStart);
+    const atEnd = newline === -1;
+    const index = atEnd ? input.length : newline;
 
     const currentLine = lineBounds(input, lineNumber, lineStart, index);
     if (targetLine === undefined && safePosition <= index) {
@@ -105,10 +104,11 @@ const scanSourceLocation = (
     }
 
     previousLine = currentLine;
-    if (!atEnd) {
-      lineNumber += 1;
-      lineStart = index + 1;
+    if (atEnd) {
+      break;
     }
+    lineNumber += 1;
+    lineStart = index + 1;
   }
 
   return {
@@ -139,10 +139,12 @@ const getContextLine = (line: string, column?: number) => {
   const startsInsideSurrogatePair =
     initialStart > 0 && (line.codePointAt(initialStart - 1) ?? 0) > 0xffff;
   const start = startsInsideSurrogatePair ? initialStart + 1 : initialStart;
-  const visibleLine = truncateAtCodePointBoundary(
-    line.slice(start, start + contextLineLength + 1),
-    contextLineLength,
-  );
+  const snippetEnd = Math.min(line.length, start + contextLineLength + 1);
+  const windowSlice =
+    line.length > contextLineLength * 2
+      ? detachStringSlice(line, start, snippetEnd)
+      : line.slice(start, snippetEnd);
+  const visibleLine = truncateAtCodePointBoundary(windowSlice, contextLineLength);
   const end = start + visibleLine.length;
   const prefix = start > 0 ? "..." : "";
   const suffix = end < line.length ? "..." : "";

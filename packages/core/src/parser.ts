@@ -9,6 +9,7 @@ import type {
   ParseResult,
   PreviewJsonlRecord,
 } from "./types.js";
+import { mightBeJsonRange } from "./json-probe.js";
 import {
   hasNonCanonicalJsonNumber,
   materializeLosslessValue,
@@ -68,24 +69,65 @@ const isBlankLine = (line: string) => {
   return (first <= 32 || first >= 0x80) && line.trim().length === 0;
 };
 
-const splitLinesFast = (input: string): string[] => {
-  const lines: string[] = [];
-  const length = input.length;
-  let start = 0;
-
-  while (start <= length) {
-    const newline = input.indexOf("\n", start);
-    if (newline === -1) {
-      lines.push(input.slice(start));
-      break;
+const isBlankRange = (input: string, start: number, end: number) => {
+  if (start >= end) {
+    return true;
+  }
+  for (let index = start; index < end; index += 1) {
+    const code = input.charCodeAt(index);
+    if (code > 32 && code < 0x80) {
+      return false;
     }
-    const end = newline > start && input.charCodeAt(newline - 1) === 13 ? newline - 1 : newline;
-    lines.push(input.slice(start, end));
-    start = newline + 1;
+    if (code >= 0x80) {
+      return input.slice(start, end).trim().length === 0;
+    }
+  }
+  return true;
+};
+
+interface PhysicalLineSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly lineNumber: number;
+  readonly nextOffset: number;
+  readonly nextLineNumber: number;
+}
+
+const nextNonBlankLine = (
+  input: string,
+  fromOffset: number,
+  fromLineNumber: number,
+): PhysicalLineSpan | null => {
+  const length = input.length;
+  let offset = fromOffset;
+  let lineNumber = fromLineNumber;
+
+  while (offset <= length) {
+    const newline = input.indexOf("\n", offset);
+    const rawEnd = newline === -1 ? length : newline;
+    const end = rawEnd > offset && input.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
+    const nextOffset = newline === -1 ? length + 1 : newline + 1;
+    if (!isBlankRange(input, offset, end)) {
+      return {
+        start: offset,
+        end,
+        lineNumber,
+        nextOffset,
+        nextLineNumber: lineNumber + 1,
+      };
+    }
+    if (newline === -1) {
+      return null;
+    }
+    offset = nextOffset;
+    lineNumber += 1;
   }
 
-  return lines;
+  return null;
 };
+
+const needsLosslessNumberScan = (value: NativeJsonValue) =>
+  value !== null && typeof value !== "string" && typeof value !== "boolean";
 
 const parseJsonlRecordLineWith = <T extends FullJsonlRecord | PreviewJsonlRecord>(
   line: string,
@@ -94,8 +136,8 @@ const parseJsonlRecordLineWith = <T extends FullJsonlRecord | PreviewJsonlRecord
   createFromLossless: (value: LosslessJsonValue) => T,
 ): JsonlRecordLineSourceResult<T> => {
   try {
-    if (!hasNonCanonicalJsonNumber(line)) {
-      const value = parseNativeJson(line);
+    const value = parseNativeJson(line);
+    if (!needsLosslessNumberScan(value) || !hasNonCanonicalJsonNumber(line)) {
       return { record: createFromNative(value), native: true, value };
     }
     const source = parseLosslessJson(line);
@@ -194,60 +236,113 @@ type StrictJsonlAttempt<TLine> =
   | {
       kind: "complete";
       lines: TLine[];
-      nextLineIndex: number;
     }
   | {
       kind: "failed";
       lines: TLine[];
-      nextLineIndex: number;
+      nextOffset: number;
+      nextLineNumber: number;
     };
 
 // Strict pass: every non-empty line must parse, otherwise the input is not
 // clean JSONL. Preserve the parsed prefix so loose fallback can resume without
 // rebuilding records.
 const parseStrictJsonlLines = <TLine>(
-  lines: string[],
+  input: string,
+  first: PhysicalLineSpan,
+  second: PhysicalLineSpan,
   parseLine: (line: string, lineNumber: number) => TLine,
   getRecord: (line: TLine) => FullJsonlRecord | FailedJsonlRecord,
 ): StrictJsonlAttempt<TLine> => {
   const parsedLines: TLine[] = [];
+  let current: PhysicalLineSpan | null = first;
+  let queuedSecond: PhysicalLineSpan | null = second;
 
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    if (isBlankLine(line)) {
-      continue;
-    }
-
-    const parsedLine = parseLine(line, index + 1);
+  while (current) {
+    const parsedLine = parseLine(input.slice(current.start, current.end), current.lineNumber);
     parsedLines.push(parsedLine);
 
     if (isFailedRecord(getRecord(parsedLine))) {
-      return { kind: "failed", lines: parsedLines, nextLineIndex: index + 1 };
+      return {
+        kind: "failed",
+        lines: parsedLines,
+        nextOffset: current.nextOffset,
+        nextLineNumber: current.nextLineNumber,
+      };
+    }
+
+    if (queuedSecond) {
+      current = queuedSecond;
+      queuedSecond = null;
+    } else {
+      current = nextNonBlankLine(input, current.nextOffset, current.nextLineNumber);
     }
   }
 
-  return { kind: "complete", lines: parsedLines, nextLineIndex: lines.length };
+  return { kind: "complete", lines: parsedLines };
 };
 
-// Loose pass: keep every line, failed ones become error records.
-const parseLooseJsonlLines = <TLine>(
-  lines: string[],
+// Loose pass: resume parsing every remaining non-blank line as a JSONL record.
+const appendLooseJsonlLines = <TLine>(
+  input: string,
+  parsedLines: TLine[],
+  fromOffset: number,
+  fromLineNumber: number,
   parseLine: (line: string, lineNumber: number) => TLine,
-  progress?: StrictJsonlAttempt<TLine>,
 ): TLine[] => {
-  const parsedLines = progress?.lines ?? [];
-  const startIndex = progress?.nextLineIndex ?? 0;
+  let current = nextNonBlankLine(input, fromOffset, fromLineNumber);
+  while (current) {
+    parsedLines.push(parseLine(input.slice(current.start, current.end), current.lineNumber));
+    current = nextNonBlankLine(input, current.nextOffset, current.nextLineNumber);
+  }
+  return parsedLines;
+};
 
-  for (let index = startIndex; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (!line || isBlankLine(line)) {
-      continue;
+// Only build loose-JSONL error records after confirming at least one line in
+// the document actually parses as JSON; otherwise malformed pretty-printed JSON
+// would spend O(lines) allocating and discarding failed records.
+const tryParseLooseJsonlAfterFirstFailure = <TLine>(
+  input: string,
+  first: PhysicalLineSpan,
+  second: PhysicalLineSpan,
+  firstFailure: TLine | null,
+  parseLine: (line: string, lineNumber: number) => TLine,
+  getRecord: (line: TLine) => FullJsonlRecord | FailedJsonlRecord,
+): TLine[] | null => {
+  const testedFailures = new Map<number, TLine>();
+  let current: PhysicalLineSpan | null = second;
+
+  while (current) {
+    if (mightBeJsonRange(input, current.start, current.end)) {
+      const parsed = parseLine(input.slice(current.start, current.end), current.lineNumber);
+      if (isParsed(getRecord(parsed))) {
+        const lines: TLine[] = [
+          firstFailure ?? parseLine(input.slice(first.start, first.end), first.lineNumber),
+        ];
+        let replay: PhysicalLineSpan | null = second;
+        while (replay && replay.lineNumber < current.lineNumber) {
+          lines.push(
+            testedFailures.get(replay.lineNumber) ??
+              parseLine(input.slice(replay.start, replay.end), replay.lineNumber),
+          );
+          replay = nextNonBlankLine(input, replay.nextOffset, replay.nextLineNumber);
+        }
+        lines.push(parsed);
+        return appendLooseJsonlLines(
+          input,
+          lines,
+          current.nextOffset,
+          current.nextLineNumber,
+          parseLine,
+        );
+      }
+      testedFailures.set(current.lineNumber, parsed);
     }
 
-    parsedLines.push(parseLine(line, index + 1));
+    current = nextNonBlankLine(input, current.nextOffset, current.nextLineNumber);
   }
 
-  return parsedLines;
+  return null;
 };
 
 const parseForcedJsonlText = <TLine>(
@@ -312,9 +407,11 @@ const buildJsonlResult = (records: JsonlRecord[]): ParseResult => {
 
 const parseSingleJsonResult = (input: string, maxDepth: number): ParseResult => {
   try {
-    const record = !hasNonCanonicalJsonNumber(input)
-      ? createFullJsonlRecordFromNative(parseNativeJson(input), 1, maxDepth)
-      : createFullJsonlRecord(parseLosslessJson(input), 1, maxDepth);
+    const value = parseNativeJson(input);
+    const record =
+      !needsLosslessNumberScan(value) || !hasNonCanonicalJsonNumber(input)
+        ? createFullJsonlRecordFromNative(value, 1, maxDepth)
+        : createFullJsonlRecord(parseLosslessJson(input), 1, maxDepth);
     return {
       format: "json",
       records: [record],
@@ -387,37 +484,47 @@ const parseInputWithJsonlLines = <TLine>(
     };
   }
 
-  // Auto: strict JSONL → single JSON → loose JSONL → the JSON error result.
-  const lines = splitLinesFast(input);
-  const strict = parseStrictJsonlLines(
-    lines,
-    (line, lineNumber) => parseLine(line, lineNumber, maxDepth),
-    getRecord,
-  );
-  if (strict.kind === "complete") {
-    if (strict.lines.length > 1) {
+  // Auto: single-line JSON fast path → strict JSONL → single JSON → loose JSONL → JSON error.
+  const first = nextNonBlankLine(input, 0, 1);
+  if (!first) {
+    return {
+      format: "json",
+      result: { format: "json", records: [], stats: { total: 0, success: 0, failed: 0 } },
+    };
+  }
+  const second = nextNonBlankLine(input, first.nextOffset, first.nextLineNumber);
+  if (!second) {
+    return { format: "json", result: parseSingleJsonResult(input, maxDepth) };
+  }
+
+  let firstFailure: TLine | null = null;
+  if (mightBeJsonRange(input, first.start, first.end)) {
+    const strict = parseStrictJsonlLines(
+      input,
+      first,
+      second,
+      (line, lineNumber) => parseLine(line, lineNumber, maxDepth),
+      getRecord,
+    );
+    if (strict.kind === "complete") {
       return { format: "jsonl", lines: strict.lines };
     }
-
-    // A complete strict pass over a single non-empty line means the whole input
-    // is one JSON document that already has a full node tree, so only the
-    // JSON-mode record identity is left to normalize.
-    const [only] = strict.lines;
-    if (only) {
-      const record = getRecord(only);
-      if (isParsed(record)) {
-        return {
-          format: "json",
-          result: {
-            format: "json",
-            records: [
-              record.lineNumber === 1 ? record : { ...record, id: "record-1", lineNumber: 1 },
-            ],
-            stats: { total: 1, success: 1, failed: 0 },
-          },
-        };
-      }
+    // Once line 1 parsed as a complete JSON value and another non-blank line
+    // follows, the full input cannot be valid single JSON and loose JSONL
+    // already has at least one parsed record.
+    if (strict.lines.length > 1) {
+      return {
+        format: "jsonl",
+        lines: appendLooseJsonlLines(
+          input,
+          strict.lines,
+          strict.nextOffset,
+          strict.nextLineNumber,
+          (line, lineNumber) => parseLine(line, lineNumber, maxDepth),
+        ),
+      };
     }
+    firstFailure = strict.lines[0] ?? null;
   }
 
   const single = parseSingleJsonResult(input, maxDepth);
@@ -425,12 +532,15 @@ const parseInputWithJsonlLines = <TLine>(
     return { format: "json", result: single };
   }
 
-  const loose = parseLooseJsonlLines(
-    lines,
+  const loose = tryParseLooseJsonlAfterFirstFailure(
+    input,
+    first,
+    second,
+    firstFailure,
     (line, lineNumber) => parseLine(line, lineNumber, maxDepth),
-    strict,
+    getRecord,
   );
-  if (loose.length > 1 && loose.some((line) => isParsed(getRecord(line)))) {
+  if (loose) {
     return { format: "jsonl", lines: loose };
   }
 
@@ -462,45 +572,168 @@ export const parseInput = (input: string, options: ParseOptions = {}): ParseResu
   return parsed.format === "jsonl" ? buildJsonlResult(parsed.lines) : parsed.result;
 };
 
-const restoreNodeAtPath = (
-  node: JsonNode,
-  paths: string[][] | undefined,
-  path: string[],
-): JsonNode => {
-  const rawString = node.rawString;
-  const shouldRestore = rawString !== undefined && (!paths || matchesPath(path, paths));
+interface RestorePathTrie {
+  restore: boolean;
+  children?: Map<string, RestorePathTrie>;
+}
 
-  if (shouldRestore) {
-    return {
-      kind: "string",
-      value: rawString,
-    };
+const setOwnChild = (target: Record<string, JsonNode>, key: string, value: JsonNode) => {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value,
+    });
+  } else {
+    target[key] = value;
+  }
+};
+
+const cloneObjectChildren = (children: Record<string, JsonNode>) => {
+  const cloned: Record<string, JsonNode> = {};
+  for (const key in children) {
+    if (Object.hasOwn(children, key)) {
+      setOwnChild(cloned, key, children[key]!);
+    }
+  }
+  return cloned;
+};
+
+const parseArrayIndex = (segment: string, length: number) => {
+  if (segment.length === 0) {
+    return -1;
+  }
+  const first = segment.charCodeAt(0);
+  if (first === 48) {
+    return segment.length === 1 && length > 0 ? 0 : -1;
+  }
+  if (first < 49 || first > 57) {
+    return -1;
+  }
+  let index = first - 48;
+  for (let position = 1; position < segment.length; position += 1) {
+    const code = segment.charCodeAt(position);
+    if (code < 48 || code > 57) {
+      return -1;
+    }
+    index = index * 10 + (code - 48);
+  }
+  return index < length ? index : -1;
+};
+
+const buildRestorePathTrie = (paths: string[][]): RestorePathTrie => {
+  const root: RestorePathTrie = { restore: false };
+  for (let pathIndex = 0; pathIndex < paths.length; pathIndex += 1) {
+    const candidate = paths[pathIndex];
+    if (!candidate || candidate.length === 0 || candidate[0] !== "$") {
+      continue;
+    }
+    let cursor = root;
+    for (let segmentIndex = 1; segmentIndex < candidate.length; segmentIndex += 1) {
+      const segment = candidate[segmentIndex]!;
+      cursor.children ??= new Map();
+      let next = cursor.children.get(segment);
+      if (!next) {
+        next = { restore: false };
+        cursor.children.set(segment, next);
+      }
+      cursor = next;
+    }
+    cursor.restore = true;
+  }
+  return root;
+};
+
+const restoreAllNodes = (node: JsonNode): JsonNode => {
+  if (node.rawString !== undefined) {
+    return { kind: "string", value: node.rawString };
   }
 
   if (node.kind === "object" && node.children) {
-    const children = Object.fromEntries(
-      Object.entries(node.children).map(([key, child]) => [
-        key,
-        restoreNodeAtPath(child, paths, [...path, key]),
-      ]),
-    );
-    return { ...node, children };
+    let nextChildren: Record<string, JsonNode> | null = null;
+    for (const key in node.children) {
+      if (!Object.hasOwn(node.children, key)) {
+        continue;
+      }
+      const currentChild = node.children[key]!;
+      const restoredChild = restoreAllNodes(currentChild);
+      if (restoredChild !== currentChild) {
+        nextChildren ??= cloneObjectChildren(node.children);
+        setOwnChild(nextChildren, key, restoredChild);
+      }
+    }
+    return nextChildren ? { ...node, children: nextChildren } : node;
   }
 
   if (node.kind === "array" && node.children) {
-    return {
-      ...node,
-      children: node.children.map((child, index) =>
-        restoreNodeAtPath(child, paths, [...path, String(index)]),
-      ),
-    };
+    let nextChildren: JsonNode[] | null = null;
+    for (let index = 0; index < node.children.length; index += 1) {
+      const currentChild = node.children[index]!;
+      const restoredChild = restoreAllNodes(currentChild);
+      if (restoredChild !== currentChild) {
+        nextChildren ??= node.children.slice();
+        nextChildren[index] = restoredChild;
+      }
+    }
+    return nextChildren ? { ...node, children: nextChildren } : node;
   }
 
   return node;
 };
 
-export const restoreNode = (node: JsonNode, paths?: string[][]): JsonNode =>
-  restoreNodeAtPath(node, paths, ["$"]);
+const restoreNodeWithTrie = (node: JsonNode, trie: RestorePathTrie): JsonNode => {
+  if (trie.restore && node.rawString !== undefined) {
+    return { kind: "string", value: node.rawString };
+  }
+
+  if (!trie.children) {
+    return node;
+  }
+
+  if (node.kind === "object" && node.children) {
+    let nextChildren: Record<string, JsonNode> | null = null;
+    for (const [key, childTrie] of trie.children) {
+      if (!Object.hasOwn(node.children, key)) {
+        continue;
+      }
+      const currentChild = node.children[key]!;
+      const restoredChild = restoreNodeWithTrie(currentChild, childTrie);
+      if (restoredChild !== currentChild) {
+        nextChildren ??= cloneObjectChildren(node.children);
+        setOwnChild(nextChildren, key, restoredChild);
+      }
+    }
+    return nextChildren ? { ...node, children: nextChildren } : node;
+  }
+
+  if (node.kind === "array" && node.children) {
+    let nextChildren: JsonNode[] | null = null;
+    for (const [segment, childTrie] of trie.children) {
+      const index = parseArrayIndex(segment, node.children.length);
+      if (index === -1) {
+        continue;
+      }
+      const currentChild = node.children[index]!;
+      const restoredChild = restoreNodeWithTrie(currentChild, childTrie);
+      if (restoredChild !== currentChild) {
+        nextChildren ??= node.children.slice();
+        nextChildren[index] = restoredChild;
+      }
+    }
+    return nextChildren ? { ...node, children: nextChildren } : node;
+  }
+
+  return node;
+};
+
+export const restoreNode = (node: JsonNode, paths?: string[][]): JsonNode => {
+  if (!paths) {
+    return restoreAllNodes(node);
+  }
+  const trie = buildRestorePathTrie(paths);
+  return trie.restore || trie.children ? restoreNodeWithTrie(node, trie) : node;
+};
 
 export const formatResult = (result: ParseResult, options: FormatOptions = {}) => {
   if (result.records.some(isPreviewRecord)) {
@@ -516,10 +749,3 @@ export const formatResult = (result: ParseResult, options: FormatOptions = {}) =
     .map((record) => (isParsed(record) ? stringifyJsonNode(record.node) : "null"))
     .join("\n");
 };
-
-const matchesPath = (path: string[], paths: string[][]) =>
-  paths.some(
-    (candidate) =>
-      candidate.length === path.length &&
-      candidate.every((segment, index) => segment === path[index]),
-  );

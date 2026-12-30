@@ -175,6 +175,35 @@ describe("parseInput", () => {
     expect(record?.errorMeta).toMatchObject({ line: 1, column: input.length + 1 });
   });
 
+  it("recovers loose jsonl when the first line is malformed without reparsing tested lines", () => {
+    const lines = ["{bad}", "{also bad}", '{"ok":3}', '{"ok":4}'];
+    const input = lines.join("\n");
+    const expected = parseInput(input, { forcedFormat: "jsonl" });
+    const parseSpy = vi.spyOn(JSON, "parse");
+
+    const result = parseInput(input);
+
+    expect(result).toEqual(expected);
+    for (const line of lines) {
+      const lineCalls = parseSpy.mock.calls.filter(([text]) => text === line);
+      expect(lineCalls.length).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("keeps malformed multi-line pretty JSON as a single JSON error without per-line parses", () => {
+    const body = Array.from({ length: 50 }, (_, index) => `  "k${index}": ${index},`).join("\n");
+    const input = `{\n${body}\n  "last": bad\n}`;
+    const parseSpy = vi.spyOn(JSON, "parse");
+
+    const result = parseInput(input);
+
+    expect(result.format).toBe("json");
+    expect(result.stats).toEqual({ total: 1, success: 0, failed: 1 });
+    expect(result.records[0]?.errorMeta?.line).toBe(52);
+    expect(parseSpy.mock.calls.filter(([text]) => text === input)).toHaveLength(1);
+    expect(parseSpy.mock.calls).toHaveLength(1);
+  });
+
   it("parses each physical line once when auto mode falls back to loose jsonl", () => {
     const lines = Array.from({ length: 5 }, (_, index) => `{"index":${index}}`);
     const invalidLine = "{bad}";
@@ -473,6 +502,44 @@ describe("parseInput", () => {
     expect(isStringifiedNode(restoredArray.children["items[0]"]!)).toBe(true);
   });
 
+  it("shares untouched subtrees in restoreNode and ignores malformed array indices", () => {
+    const result = parseInput(
+      JSON.stringify({
+        target: JSON.stringify({ restored: true }),
+        untouched: { deep: [1, 2, 3] },
+        items: [JSON.stringify({ a: 1 }), JSON.stringify({ b: 2 })],
+      }),
+    );
+    const root = result.records[0]?.node;
+    if (!root?.children || Array.isArray(root.children)) {
+      throw new Error("Expected an object root");
+    }
+
+    expect(restoreNode(root, [])).toBe(root);
+    expect(
+      restoreNode(root, [
+        ["$", "items", "01"],
+        ["$", "items", "-1"],
+        ["other", "target"],
+      ]),
+    ).toBe(root);
+
+    const restored = restoreNode(root, [["$", "target"]]);
+    if (!restored.children || Array.isArray(restored.children)) {
+      throw new Error("Expected a restored object root");
+    }
+    expect(restored.children.target).toEqual({ kind: "string", value: '{"restored":true}' });
+    expect(restored.children.untouched).toBe(root.children.untouched);
+    expect(restored.children.items).toBe(root.children.items);
+
+    const restoredAll = restoreNode(root);
+    if (!restoredAll.children || Array.isArray(restoredAll.children)) {
+      throw new Error("Expected a restored object root");
+    }
+    expect(restoredAll.children.untouched).toBe(root.children.untouched);
+    expect(restoredAll.children.target).toEqual({ kind: "string", value: '{"restored":true}' });
+  });
+
   it("formats back to json", () => {
     const result = parseInput('{"payload":"{\\"ok\\":true}"}');
     expect(formatResult(result)).toContain('"ok": true');
@@ -618,12 +685,16 @@ describe("mightBeStringifiedJson", () => {
     expect(mightBeStringifiedJson("[2026-11-19] INFO starting server")).toBe(false);
     expect(mightBeStringifiedJson("[tool_result] ok")).toBe(false);
     expect(mightBeStringifiedJson("{note} trailing text")).toBe(false);
+    expect(mightBeStringifiedJson("{ user: 'alice', action: 'login' }")).toBe(false);
+    expect(mightBeStringifiedJson("{ return x + y; }")).toBe(false);
+    expect(mightBeStringifiedJson("{ 1: 2 }")).toBe(false);
     expect(mightBeStringifiedJson('"quoted" trailing')).toBe(false);
     expect(mightBeStringifiedJson("{")).toBe(false);
     expect(mightBeStringifiedJson("[")).toBe(false);
     expect(mightBeStringifiedJson('"')).toBe(false);
 
     expect(mightBeStringifiedJson("{}")).toBe(true);
+    expect(mightBeStringifiedJson("{  \n }")).toBe(true);
     expect(mightBeStringifiedJson('  {"a":1} \n')).toBe(true);
     expect(mightBeStringifiedJson("[1, 2]")).toBe(true);
     expect(mightBeStringifiedJson('""')).toBe(true);
