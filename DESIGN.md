@@ -20,14 +20,17 @@ fonts, or component rules from another product without an explicit migration dec
 
 ## Product character
 
-Unquote is a dense developer tool for reading JSON, JSONL, and agent sessions. Its interface should
-feel precise, quiet, and operational:
+Unquote is a precision developer instrument for reading JSON, JSONL, SSE streams, and agent
+sessions. Its interface should feel calibrated, crisp, and layered:
 
-- cool neutral surfaces keep syntax and status colors legible;
-- orange marks action, active selection, attention, and the product identity;
-- compact type and small radii support information density;
-- full-height panes separated by borders hold the workspace; rounded panels group content inside
-  a pane;
+- cool mineral neutral surfaces keep syntax, status, and unquoted-depth cues legible;
+- signal vermilion-amber marks primary action, active selection, and the product identity;
+- teal (`unquote`) marks expanded stringified-JSON seams so unwrapped payloads stand apart from
+  native JSON structure;
+- compact sentence-case typography and nested radii support high information density without
+  visual clutter;
+- a unified 44px header and desktop 44px activity rail separate global tools from full-height
+  data panes;
 - motion communicates state changes and never delays work.
 
 The visual system is not a marketing-site theme. Readability, scanning speed, keyboard use, and
@@ -45,21 +48,24 @@ not a color inversion.
 | --- | --- | --- |
 | Canvas | `--background`, `--foreground` | Page background and default text |
 | Surfaces | `surface-100` | Panes, panels, dialogs, menus |
-| | `surface-50` | Inputs and raised emphasis |
-| | `surface-200` | Hover fills and grouped controls |
+| | `surface-50` | Inputs, inset code blocks, and filter strips |
+| | `surface-200` | Hover fills, segmented tracks, and subtle badges |
+| | `rail` | Desktop 44px left activity rail |
 | Text | `text-primary` | Main content |
 | | `text-secondary` | Labels and supporting content |
-| | `text-tertiary` | Metadata, placeholders, section labels |
-| Borders | `border` | Default separation |
+| | `text-tertiary` | Metadata, placeholders, line numbers (4.5:1+) |
+| Borders | `border` | Default hairline separation |
 | | `border-medium` | Controls, overlays, hover emphasis |
-| Accent | `accent`, `accent-hover`, `accent-soft` | Active state, focus outline, selection fill |
-| Status | `success`, `error`, `warning` | Valid, failed, and attention states |
+| Accent | `accent`, `accent-hover`, `accent-ink`, `accent-soft`, `accent-border` | Primary action, focus outline, selection fill |
+| Unquote seam | `unquote`, `unquote-soft`, `unquote-border` | Expanded stringified-JSON depth indicator |
+| Status | `success`, `error`, `warning`, `info` (plus `*-soft`) | Valid, failed, attention, and message states |
 | Syntax | `code-key`, `code-string`, `code-number`, `code-boolean`, `code-null` | JSON values |
 | Event dots | `--dot-error`, `--dot-tool`, `--dot-message`, `--dot-event` | Record and event markers |
-| Elevation | `--shadow-panel`, `--overlay` | Menus, dialogs, and their backdrop |
+| Elevation | `--shadow-sm`, `--shadow-panel`, `--overlay` | Active segments, menus, dialogs, and their backdrop |
 
 Components must use semantic tokens so theme changes do not require component-level color
-overrides. Hard-coded white is reserved for content placed on the accent fill.
+overrides. Use `accent-ink` for foreground content placed on the `accent` fill (white in light
+mode, deep ink in dark mode) so contrast clears 4.5:1 in both themes.
 
 Semantic colors communicate meaning. Do not use success or error colors as general decoration.
 `warning` shares the accent hue, so use it only where a label makes the state unambiguous.
@@ -82,9 +88,9 @@ The base UI is 13px. Common roles are:
 | Standard content | 12–13px sans |
 | Buttons and compact text | `uq-text-11` (11px / 16px) |
 | JSON, paths, search | 11.5–12px mono |
-| Section labels | `.uq-label`: 10.5px mono, uppercase, `--tracking-tag`, `text-tertiary` |
-| Tabs | 11px mono, uppercase |
-| Status tags | 10–10.5px mono with a one-pixel border |
+| Section labels | `.uq-label`: 11.5px semibold sans, sentence case, `text-secondary` |
+| Tabs | 12px medium sans inside a `surface-200` segmented track |
+| Status tags | 10–11px mono on soft semantic tint or subtle hairline |
 
 Dense screens should establish hierarchy through grouping, spacing, and text roles before adding
 larger type or heavier weights.
@@ -138,9 +144,10 @@ minimum 44×44px hit area on coarse pointers.
 
 ### Tabs and menus
 
-Tab lists sit on `surface-100` with a border; the active trigger takes the accent fill. Tabs and
-dropdown menus share one decorative hover highlight (`components/fluid-hover.tsx`). Click targets
-and keyboard behavior stay with the UI primitives. Virtualized lists do not use this effect.
+Tab lists sit in a `surface-200` segmented track with a subtle hairline border; the active trigger
+lifts onto `surface-100` with `--shadow-sm` and `text-primary`. Tabs and dropdown menus share one
+decorative hover highlight (`components/fluid-hover.tsx`). Click targets and keyboard behavior stay
+with the UI primitives. Virtualized lists do not use this effect.
 
 ### Inputs and overlays
 
