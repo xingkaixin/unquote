@@ -1,7 +1,7 @@
 import ArrowCounterClockwiseIcon from "@phosphor-icons/core/regular/arrow-counter-clockwise.svg?solid";
 import MagnifyingGlassMinusIcon from "@phosphor-icons/core/regular/magnifying-glass-minus.svg?solid";
 import MagnifyingGlassPlusIcon from "@phosphor-icons/core/regular/magnifying-glass-plus.svg?solid";
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createProjection, createSignal } from "solid-js";
 import { useTranslation } from "../i18n/context";
 import type { AgentTrajectoryItemKind } from "../lib/agent-session";
 import {
@@ -216,6 +216,20 @@ export const AgentTrajectoryOverview = (props: AgentTrajectoryOverviewProps) => 
   const i18n = useTranslation();
   const [containerEl, setContainerEl] = createSignal<HTMLDivElement | null>(null);
   const [measuredWidth, setMeasuredWidth] = createSignal<number | null>(null);
+  // Key-scoped selection firewall so clicking one span updates 2 buttons instead of 1,000.
+  let previousSelectedKey: string | undefined;
+  const selectedByItemKey = createProjection<Record<string, boolean>>((draft) => {
+    const nextId = props.selectedItemId;
+    const nextKey = nextId === undefined ? undefined : `:${nextId}`;
+    if (previousSelectedKey !== undefined && previousSelectedKey !== nextKey) {
+      delete draft[previousSelectedKey];
+    }
+    if (nextKey !== undefined) {
+      draft[nextKey] = true;
+    }
+    previousSelectedKey = nextKey;
+  }, {});
+  const isSelectedItem = (itemId: string) => Boolean(selectedByItemKey[`:${itemId}`]);
   const domain = createMemo(() => finiteTrajectoryRange(props.presentation.timeDomain), {
     equals: (a, b) => a?.start === b?.start && a?.end === b?.end,
   });
@@ -647,7 +661,7 @@ export const AgentTrajectoryOverview = (props: AgentTrajectoryOverviewProps) => 
                             ? "error"
                             : item.kind;
                         };
-                        const selected = () => span().item.item.id === props.selectedItemId;
+                        const selected = () => isSelectedItem(span().item.item.id);
                         const label = () => {
                           const item = span().item;
                           const kindLabel = i18n.t(trajectoryKindMessageKey[item.item.kind]);
@@ -661,13 +675,13 @@ export const AgentTrajectoryOverview = (props: AgentTrajectoryOverviewProps) => 
                             aria-current={selected() ? "true" : undefined}
                             title={label()}
                             onClick={() => props.onSelectItem?.(span().item.item.id)}
-                            class={[
-                              "absolute h-2 -translate-y-1/2 rounded-[2px]",
-                              chartDefinitions[colorKey()].fillClass,
+                            class={`absolute h-2 -translate-y-1/2 rounded-[2px] ${
+                              chartDefinitions[colorKey()].fillClass
+                            } ${
                               selected()
                                 ? "outline outline-2 outline-offset-1 outline-accent"
-                                : "hover:outline hover:outline-1 hover:outline-border-medium",
-                            ]}
+                                : "hover:outline hover:outline-1 hover:outline-border-medium"
+                            }`}
                             style={{
                               left: `${span().startRatio * 100}%`,
                               width: `max(3px, ${(span().endRatio - span().startRatio) * 100}%)`,

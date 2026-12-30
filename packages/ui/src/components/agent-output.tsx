@@ -5,6 +5,7 @@ import {
   type DeferredRenderComponent,
 } from "../hooks/use-deferred-component";
 import type { AgentDetailSelection, AgentSession } from "../lib/agent-session/session-types";
+import type { AgentSessionModel } from "../lib/agent-session/model-types";
 import { createAgentSessionModel } from "../lib/agent-session/model";
 import type { TrajectoryFilters } from "../lib/trajectory-filters";
 import type { OutputView } from "../lib/output-view";
@@ -15,6 +16,19 @@ import { DeferredLoadError } from "./deferred-load-error";
 let loadedAgentTrajectoryView: DeferredRenderComponent<AgentTrajectoryViewProps> | null = null;
 
 let trajectoryViewPromise: Promise<DeferredRenderComponent<AgentTrajectoryViewProps>> | null = null;
+
+// Reuse the derived model across JSON <-> Agent/Trajectory tab switches for the
+// same parsed session so neither tool lifecycle nor trajectory rebuilds twice.
+const modelBySession = new WeakMap<AgentSession, AgentSessionModel>();
+
+const getAgentSessionModel = (session: AgentSession) => {
+  let model = modelBySession.get(session);
+  if (!model) {
+    model = createAgentSessionModel(session);
+    modelBySession.set(session, model);
+  }
+  return model;
+};
 
 const loadAgentTrajectoryView = (): Promise<DeferredRenderComponent<AgentTrajectoryViewProps>> => {
   trajectoryViewPromise ??= import("./agent-trajectory-view").then(
@@ -47,7 +61,7 @@ interface AgentOutputProps {
 }
 
 export const AgentOutput = (props: AgentOutputProps) => {
-  const model = createMemo(() => createAgentSessionModel(props.session));
+  const model = createMemo(() => getAgentSessionModel(props.session));
   const trajectoryView = useDeferredComponent(
     loadAgentTrajectoryView,
     () => props.outputView === "trajectory" && loadedAgentTrajectoryView === null,

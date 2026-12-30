@@ -403,7 +403,9 @@ describe("AgentTrajectoryOverview", () => {
     const presentation = presentationFor([
       itemFor("prompt", "user", "completed", 0),
       itemFor("reply", "assistant", "completed", 10),
+      { ...itemFor("proto", "tool", "completed", 20), id: "__proto__" },
     ]);
+    const [selectedItemId, setSelectedItemId] = createSignal<string | undefined>("item-reply");
     render(() => (
       <I18nProvider>
         <TooltipProvider>
@@ -411,7 +413,7 @@ describe("AgentTrajectoryOverview", () => {
             presentation={presentation}
             timeRange={null}
             onTimeRangeChange={vi.fn()}
-            selectedItemId="item-reply"
+            selectedItemId={selectedItemId()}
             onSelectItem={onSelectItem}
           />
         </TooltipProvider>
@@ -423,6 +425,16 @@ describe("AgentTrajectoryOverview", () => {
     const spans = overviewRoot().querySelectorAll("[data-trajectory-span]");
     expect(spans[1]).toHaveAttribute("aria-current", "true");
     expect(spans[0]).not.toHaveAttribute("aria-current");
+    expect(spans[2]).not.toHaveAttribute("aria-current");
+
+    setSelectedItemId("__proto__");
+    flush();
+    expect(spans[1]).not.toHaveAttribute("aria-current");
+    expect(spans[2]).toHaveAttribute("aria-current", "true");
+
+    setSelectedItemId(undefined);
+    flush();
+    expect(spans[2]).not.toHaveAttribute("aria-current");
 
     await user.click(spans[0]!);
     expect(onSelectItem).toHaveBeenCalledWith("item-prompt");

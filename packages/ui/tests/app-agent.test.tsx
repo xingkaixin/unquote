@@ -90,24 +90,46 @@ describe("UnquoteApp", () => {
       expect(jsonTab).toHaveAttribute("data-active");
     });
 
-    it("shares one session model while switching Agent and Trajectory", async () => {
+    it("shares one session model while switching Agent, Trajectory, and JSONL", async () => {
       const measureName = "unquote:agentTrajectory:build";
       performance.clearMeasures(measureName);
+      const modelSpy = vi.spyOn(agentSession, "createAgentSessionModel");
 
-      const user = await renderCodexAgentView();
-      expect(performance.getEntriesByName(measureName)).toHaveLength(0);
+      try {
+        const user = await renderCodexAgentView();
+        expect(performance.getEntriesByName(measureName)).toHaveLength(0);
+        expect(modelSpy).toHaveBeenCalledTimes(1);
 
-      await user.click(screen.getByRole("tab", { name: "Trajectory" }));
-      await waitFor(() =>
-        expect(document.querySelector("[data-trajectory-ready]")).toBeInTheDocument(),
-      );
-      expect(performance.getEntriesByName(measureName)).toHaveLength(1);
+        await user.click(screen.getByRole("tab", { name: "Trajectory" }));
+        await waitFor(() =>
+          expect(document.querySelector("[data-trajectory-ready]")).toBeInTheDocument(),
+        );
+        expect(performance.getEntriesByName(measureName)).toHaveLength(1);
+        expect(modelSpy).toHaveBeenCalledTimes(1);
 
-      await user.click(screen.getByRole("tab", { name: "Agent" }));
-      await screen.findAllByText("Timeline");
-      expect(performance.getEntriesByName(measureName)).toHaveLength(1);
+        await user.click(screen.getByRole("tab", { name: "Agent" }));
+        await screen.findAllByText("Timeline");
+        expect(performance.getEntriesByName(measureName)).toHaveLength(1);
 
-      performance.clearMeasures(measureName);
+        await user.click(screen.getByRole("tab", { name: "Trajectory" }));
+        await waitFor(() =>
+          expect(document.querySelector("[data-trajectory-ready]")).toBeInTheDocument(),
+        );
+        expect(performance.getEntriesByName(measureName)).toHaveLength(1);
+
+        await user.click(screen.getByRole("tab", { name: "JSONL" }));
+        await waitFor(() => expect(document.getElementById("record-1")).toBeInTheDocument());
+
+        await user.click(screen.getByRole("tab", { name: "Trajectory" }));
+        await waitFor(() =>
+          expect(document.querySelector("[data-trajectory-ready]")).toBeInTheDocument(),
+        );
+        expect(performance.getEntriesByName(measureName)).toHaveLength(1);
+        expect(modelSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        modelSpy.mockRestore();
+        performance.clearMeasures(measureName);
+      }
     });
 
     it("updates Agent timestamps across every surface when locale changes", async () => {
