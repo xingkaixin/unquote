@@ -2,6 +2,12 @@ import { parseJsonlRecordLine } from "@unquote/core";
 import type { JsonlRecord } from "@unquote/core";
 import type { RecordParserRequest, RecordParserResponse } from "../worker/record-parser-worker";
 import { isWithinMainThreadBudget } from "./main-thread-budget";
+import {
+  ExportSizeLimitError,
+  type ExportFileResult,
+  type ExportOutputFormat,
+} from "./record-export-core";
+import type { TableBatchProjection, TableColumn } from "./record-table-core";
 import { createWorkerRequestRunner } from "./worker-lifecycle";
 
 export const recordParserTimeoutMs = 15_000;
@@ -10,6 +16,23 @@ export const recordParserIdleTimeoutMs = 30_000;
 
 export interface RecordParser {
   parse: (lines: Map<number, string>, signal?: AbortSignal) => Promise<Map<number, JsonlRecord>>;
+  exportFile: (
+    file: File,
+    lineNumbers: Int32Array,
+    format: ExportOutputFormat,
+    byteLimit: number,
+    expectedLineNumbers: Int32Array | null,
+    signal?: AbortSignal,
+  ) => Promise<ExportFileResult | null>;
+  scanTableFile: (
+    file: File,
+    lineNumbers: Int32Array,
+    columns: readonly TableColumn[],
+    maxBytes: number,
+    maxRows: number,
+    onProgress: (scanned: number) => void,
+    signal?: AbortSignal,
+  ) => Promise<TableBatchProjection | null>;
   dispose: () => void;
 }
 
@@ -58,23 +81,34 @@ export const createRecordParser = (): RecordParser => {
     }
   };
 
-  const parse: RecordParser["parse"] = (lines, signal) => {
+  const enqueue = <Result>(
+    signal: AbortSignal | undefined,
+    buildRequest: (requestId: number) => RecordParserRequest,
+    handleResponse: (
+      data: RecordParserResponse,
+      resolve: (value: Result) => void,
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Rejection reasons mirror native Error/RangeError instances.
+      reject: (reason: unknown) => void,
+    ) => void,
+    runFallback: () => Result,
+    onProgress?: (data: RecordParserResponse) => boolean,
+  ): Promise<Result> => {
     if (signal?.aborted) {
       return Promise.reject(signal.reason);
     }
     if (disposed) {
       return Promise.reject(parserAbortError());
     }
-    if (lines.size === 0) {
-      return Promise.resolve(new Map());
-    }
 
     if (busy) {
-      return new Promise((resolve, reject) => {
+      return new Promise<Result>((resolve, reject) => {
         const start = () => {
           pending.delete(start);
           signal?.removeEventListener("abort", abort);
-          parse(lines, signal).then(resolve, reject);
+          enqueue(signal, buildRequest, handleResponse, runFallback, onProgress).then(
+            resolve,
+            reject,
+          );
         };
         const abort = () => {
           pending.delete(start);
@@ -89,7 +123,7 @@ export const createRecordParser = (): RecordParser => {
       idleTimeoutId = null;
     }
     busy = true;
-    return new Promise<Map<number, JsonlRecord>>((resolve, reject) => {
+    return new Promise<Result>((resolve, reject) => {
       let settled = false;
       let abort: (() => void) | undefined;
 
@@ -105,16 +139,27 @@ export const createRecordParser = (): RecordParser => {
         complete();
       };
 
+      const armTimeout = () => {
+        run.setTimeout(() => {
+          if (run.cancel()) {
+            settle(() => reject(new DOMException("Full record parsing timed out", "TimeoutError")));
+          }
+        }, recordParserTimeoutMs);
+      };
+
       const run = runner.begin<RecordParserResponse>({
         onMessage: ({ data }) => {
-          if (data.requestId !== run.requestId || !run.finish()) {
+          if (data.requestId !== run.requestId) {
             return;
           }
-          if (data.type === "result") {
-            settle(() => resolve(data.records));
-          } else {
-            settle(() => reject(new Error("Full record parsing failed")));
+          if (onProgress?.(data)) {
+            armTimeout();
+            return;
           }
+          if (!run.finish()) {
+            return;
+          }
+          settle(() => handleResponse(data, resolve, reject));
         },
         onFailure: () => settle(() => reject(new Error("Full record worker failed"))),
       });
@@ -136,32 +181,131 @@ export const createRecordParser = (): RecordParser => {
       if (!run.available) {
         run.finish();
         try {
-          const records = parseOnMainThread(lines);
-          settle(() => resolve(records));
+          const result = runFallback();
+          settle(() => resolve(result));
         } catch (error) {
           settle(() => reject(error));
         }
         return;
       }
-      if (run.post({ requestId: run.requestId, lines } satisfies RecordParserRequest)) {
-        run.setTimeout(() => {
-          if (run.cancel()) {
-            settle(() => reject(new DOMException("Full record parsing timed out", "TimeoutError")));
-          }
-        }, recordParserTimeoutMs);
+      if (run.post(buildRequest(run.requestId))) {
+        armTimeout();
       }
     });
   };
 
+  const parse: RecordParser["parse"] = (lines, signal) => {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason);
+    }
+    if (disposed) {
+      return Promise.reject(parserAbortError());
+    }
+    if (lines.size === 0) {
+      return Promise.resolve(new Map());
+    }
+    return enqueue<Map<number, JsonlRecord>>(
+      signal,
+      (requestId) => ({ requestId, lines }),
+      (data, resolve, reject) => {
+        if (data.type === "result") {
+          resolve(data.records);
+        } else {
+          reject(new Error("Full record parsing failed"));
+        }
+      },
+      () => parseOnMainThread(lines),
+    );
+  };
+
+  const exportFile: RecordParser["exportFile"] = (
+    file,
+    lineNumbers,
+    format,
+    byteLimit,
+    expectedLineNumbers,
+    signal,
+  ) =>
+    enqueue<ExportFileResult | null>(
+      signal,
+      (requestId) => ({
+        type: "export-file",
+        requestId,
+        file,
+        lineNumbers,
+        format,
+        byteLimit,
+        expectedLineNumbers,
+      }),
+      (data, resolve, reject) => {
+        if (data.type === "export-file-result") {
+          resolve({
+            chunks: data.chunks,
+            exportedCount: data.exportedCount,
+            bytesWritten: data.bytesWritten,
+          });
+        } else if (data.type === "export-limit") {
+          reject(new ExportSizeLimitError());
+        } else if (data.type === "export-type-error") {
+          reject(new TypeError(data.message));
+        } else {
+          reject(new Error("Full record export failed"));
+        }
+      },
+      () => null,
+      (data) => data.type === "export-progress",
+    );
+
+  const scanTableFile: RecordParser["scanTableFile"] = (
+    file,
+    lineNumbers,
+    columns,
+    maxBytes,
+    maxRows,
+    onProgress,
+    signal,
+  ) =>
+    enqueue<TableBatchProjection | null>(
+      signal,
+      (requestId) => ({
+        type: "table-file",
+        requestId,
+        file,
+        lineNumbers,
+        columns,
+        maxBytes,
+        maxRows,
+      }),
+      (data, resolve, reject) => {
+        if (data.type === "table-result") {
+          resolve(data.projection);
+        } else if (data.type === "table-limit") {
+          reject(new RangeError(data.reason));
+        } else {
+          reject(new Error("Full record table scan failed"));
+        }
+      },
+      () => null,
+      (data) => {
+        if (data.type === "table-progress") {
+          onProgress(data.scanned);
+          return true;
+        }
+        return false;
+      },
+    );
+
   return {
     parse,
+    exportFile,
+    scanTableFile,
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
       if (idleTimeoutId !== null) {
-        window.clearTimeout(idleTimeoutId);
+        globalThis.clearTimeout(idleTimeoutId);
         idleTimeoutId = null;
       }
       cancelActive?.(parserAbortError());

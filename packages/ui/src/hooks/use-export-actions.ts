@@ -17,7 +17,8 @@ const loadRecordExport = () => import("../lib/record-export");
 // Multi-record reads fit the UTF-16 main-thread parser budget; single records keep the copy limit.
 const copyBatchReadBytesLimit = 256 * 1024;
 
-export type LocalFileExportAccess = Pick<LocalFileAccess, "readRecordText" | "streamRecords">;
+export type LocalFileExportAccess = Pick<LocalFileAccess, "readRecordText" | "streamRecords"> &
+  Partial<Pick<LocalFileAccess, "exportRecords">>;
 
 interface UseExportActionsParams {
   readonly visibleRecords: JsonlRecord[];
@@ -59,7 +60,8 @@ export const useExportActions = (params: UseExportActionsParams) => {
    * the output still follows `visibleRecords`.
    */
   const buildExportParts = async (
-    builder: ExportPartsBuilder,
+    outputFormat: "json" | "jsonl" | "array",
+    createBuilder: (recordExport: RecordExportModule) => ExportPartsBuilder,
     recordExport: RecordExportModule,
     signal: AbortSignal,
   ) => {
@@ -69,9 +71,21 @@ export const useExportActions = (params: UseExportActionsParams) => {
     if (!sourceAccess) {
       const records = await params.resolveRecords(visibleRecords, signal);
       signal.throwIfAborted();
-      return recordExport.addRecordsToBuilder(builder, records, signal);
+      return recordExport.addRecordsToBuilder(createBuilder(recordExport), records, signal);
     }
 
+    if (sourceAccess.exportRecords) {
+      const expectedLines = visibleRecords.map((record) => record.lineNumber);
+      return sourceAccess.exportRecords(
+        new Set(expectedLines),
+        outputFormat,
+        recordExport.exportBytesLimit,
+        signal,
+        expectedLines,
+      );
+    }
+
+    const builder = createBuilder(recordExport);
     let exportedCount = 0;
     await sourceAccess.streamRecords(
       new Set(visibleRecords.map((record) => record.lineNumber)),
@@ -102,6 +116,7 @@ export const useExportActions = (params: UseExportActionsParams) => {
   };
 
   const exportWithBuilder = (
+    outputFormat: "json" | "jsonl" | "array",
     createBuilder: (recordExport: RecordExportModule) => ExportPartsBuilder,
     extension: "json" | "jsonl",
     type: string,
@@ -112,7 +127,7 @@ export const useExportActions = (params: UseExportActionsParams) => {
       const recordExport = await loadRecordExport();
       loadedRecordExport = recordExport;
       signal.throwIfAborted();
-      const parts = await buildExportParts(createBuilder(recordExport), recordExport, signal);
+      const parts = await buildExportParts(outputFormat, createBuilder, recordExport, signal);
       signal.throwIfAborted();
       recordExport.downloadBlob(parts, recordExport.createExportFilename(extension), type);
     })();
@@ -138,19 +153,35 @@ export const useExportActions = (params: UseExportActionsParams) => {
   const copyRecords = (records: JsonlRecord[], outputFormat: "json" | "jsonl" | "array") =>
     copyText(async (signal) => {
       try {
-        const { formatResolvedRecordsForCopy } = await loadRecordExport();
+        const { formatResolvedRecordsForCopy, formatStreamedRecordsForCopy } =
+          await loadRecordExport();
         signal.throwIfAborted();
-        const text = await formatResolvedRecordsForCopy(
-          records,
-          outputFormat,
-          (batch) =>
-            params.resolveRecords(
-              batch,
+        const sourceAccess = params.sourceAccess;
+        const canStreamLocal =
+          sourceAccess !== null &&
+          outputFormat !== "json" &&
+          records.length > 1 &&
+          records.every(
+            (record, index) => index === 0 || record.lineNumber > records[index - 1]!.lineNumber,
+          );
+        const text = canStreamLocal
+          ? await formatStreamedRecordsForCopy(
+              records,
+              outputFormat,
+              sourceAccess.streamRecords,
               signal,
-              batch.length > 1 ? copyBatchReadBytesLimit : copyBytesLimit,
-            ),
-          signal,
-        );
+            )
+          : await formatResolvedRecordsForCopy(
+              records,
+              outputFormat,
+              (batch) =>
+                params.resolveRecords(
+                  batch,
+                  signal,
+                  batch.length > 1 ? copyBatchReadBytesLimit : copyBytesLimit,
+                ),
+              signal,
+            );
         if (text === null) {
           toast.warning(t("toolbar.copyBlocked"));
         }
@@ -187,6 +218,7 @@ export const useExportActions = (params: UseExportActionsParams) => {
 
   const onExportJsonl = () => {
     exportWithBuilder(
+      "jsonl",
       (recordExport) => recordExport.createJsonlPartsBuilder(),
       "jsonl",
       "application/jsonl;charset=utf-8",
@@ -196,6 +228,7 @@ export const useExportActions = (params: UseExportActionsParams) => {
   const onExportFormattedJson = () => {
     const format = params.format;
     exportWithBuilder(
+      format === "json" ? "json" : "array",
       (recordExport) => recordExport.createJsonPartsBuilder(format),
       "json",
       "application/json;charset=utf-8",

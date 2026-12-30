@@ -1,7 +1,20 @@
 import { cleanup } from "@solidjs/testing-library";
 import { parseInput, parseJsonlRecordLine, parsePreviewJsonlRecordLine } from "@unquote/core";
-import type { JsonlRecord, ParseResult } from "@unquote/core";
+import type { JsonNode, JsonlRecord, ParseResult } from "@unquote/core";
+import type { NativeJsonValue } from "@unquote/core/ingestion";
 import { afterEach, vi } from "vitest";
+import { SourceReadLimitError, streamJsonlSelectedLines } from "../../src/lib/local-file-reader";
+import {
+  exportSelectedLinesFromFile,
+  ExportSizeLimitError,
+} from "../../src/lib/record-export-core";
+import {
+  compileTableColumns,
+  createEmptyTableProfiles,
+  projectTableLineFast,
+  tableRecordBytesLimit,
+  type TableRow,
+} from "../../src/lib/record-table-core";
 import type { SearchOptions } from "../../src/lib/record-search";
 import type { ParserRequest } from "../../src/worker/parser-worker";
 import type { RecordParserRequest } from "../../src/worker/record-parser-worker";
@@ -129,6 +142,100 @@ Object.assign(globalThis, {
       });
     }
     postMessage(payload: ParserRequest | SearchRequest | RecordParserRequest) {
+      if ("type" in payload && payload.type === "export-file") {
+        if (!this.isRecordParser) return;
+        void exportSelectedLinesFromFile(
+          payload.file,
+          payload.lineNumbers,
+          parseJsonlRecordLine,
+          payload.format,
+          payload.byteLimit,
+          payload.expectedLineNumbers,
+        )
+          .then((result) =>
+            this.respond({
+              type: "export-file-result",
+              requestId: payload.requestId,
+              chunks: result.chunks,
+              exportedCount: result.exportedCount,
+              bytesWritten: result.bytesWritten,
+            }),
+          )
+          .catch((error) => {
+            if (error instanceof ExportSizeLimitError) {
+              this.respond({ type: "export-limit", requestId: payload.requestId });
+            } else if (error instanceof TypeError) {
+              this.respond({
+                type: "export-type-error",
+                requestId: payload.requestId,
+                message: error.message,
+              });
+            } else {
+              this.respond({ type: "error", requestId: payload.requestId });
+            }
+          });
+        return;
+      }
+      if ("type" in payload && payload.type === "table-file") {
+        if (!this.isRecordParser) return;
+        const compiledColumns = compileTableColumns(payload.columns);
+        const profiles = createEmptyTableProfiles(compiledColumns.length);
+        const rows: TableRow[] = [];
+        const state = { scanned: 0, failed: 0, bytes: 0 };
+        const scratch: (JsonNode | undefined)[] = [];
+        const nativeScratch: (NativeJsonValue | undefined)[] = [];
+        void streamJsonlSelectedLines(
+          payload.file,
+          payload.lineNumbers,
+          (lineNumber, line) => {
+            projectTableLineFast(
+              line,
+              lineNumber,
+              parseJsonlRecordLine,
+              compiledColumns,
+              profiles,
+              rows,
+              state,
+              payload.maxBytes,
+              payload.maxRows,
+              scratch,
+              nativeScratch,
+            );
+          },
+          { maxLineBytes: tableRecordBytesLimit },
+        )
+          .then(() =>
+            this.respond({
+              type: "table-result",
+              requestId: payload.requestId,
+              projection: {
+                rows,
+                profiles,
+                scanned: state.scanned,
+                failed: state.failed,
+                bytesUsed: state.bytes,
+              },
+            }),
+          )
+          .catch((error) => {
+            if (error instanceof SourceReadLimitError) {
+              this.respond({
+                type: "table-limit",
+                requestId: payload.requestId,
+                reason: "table-record-limit",
+              });
+            } else if (error instanceof RangeError) {
+              this.respond({
+                type: "table-limit",
+                requestId: payload.requestId,
+                reason: error.message,
+              });
+            } else {
+              this.respond({ type: "error", requestId: payload.requestId });
+            }
+          });
+        return;
+      }
       if ("lines" in payload) {
         if (!this.isRecordParser) return;
         const records = new Map(

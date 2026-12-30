@@ -183,25 +183,24 @@ const addHit = (
 
 const addPrimitiveInsightHits = (
   hits: RecordInsightHit[],
-  key: string,
+  candidate: FieldCandidate,
   value: string,
-  pathText: string,
-  pathSegments: readonly TreePathSegment[],
 ) => {
-  const field = classifyInsightField(key, pathSegments);
+  const field = classifyInsightField(candidate.key, candidate.pathSegments);
   if (!field) {
     return;
   }
 
-  const keyDepth = getKeyDepth(pathSegments);
-  addHit(hits, field, key, value, pathText, keyDepth);
+  const keyDepth = getKeyDepth(candidate.pathSegments);
+  const pathText = candidate.pathText;
+  addHit(hits, field, candidate.key, value, pathText, keyDepth);
   if (
     (field === "level" ||
       field === "status" ||
-      (field === "event" && normalizeKey(key) !== "name")) &&
+      (field === "event" && cachedNormalizeKey(candidate.key) !== "name")) &&
     isErrorLikeValue(value)
   ) {
-    addHit(hits, "error", key, value, pathText, keyDepth);
+    addHit(hits, "error", candidate.key, value, pathText, keyDepth);
   }
 };
 
@@ -219,9 +218,9 @@ export const createInsightCollector = (): InsightCollector => {
   const hits: RecordInsightHit[] = [];
 
   return {
-    onField: ({ key, pathSegments, pathText, primitiveValue }) => {
-      if (primitiveValue !== null) {
-        addPrimitiveInsightHits(hits, key, primitiveValue, pathText, pathSegments);
+    onField: (candidate) => {
+      if (candidate.primitiveValue !== null) {
+        addPrimitiveInsightHits(hits, candidate, candidate.primitiveValue);
       }
     },
     onContainer: (candidate) => {

@@ -29,7 +29,6 @@ vi.mock("../src/lib/record-export", async () => ({
 import { useExportActions } from "../src/hooks/use-export-actions";
 import type { LocalFileExportAccess } from "../src/hooks/use-export-actions";
 import { createLocalFileAccess } from "../src/lib/local-file-source";
-import type { LocalFileAccess } from "../src/lib/local-file-source";
 import {
   ExportSizeLimitError,
   addRecordsToBuilder,
@@ -45,7 +44,10 @@ const fullRecords = (lines: string[]) =>
 
 const downloadedText = () => {
   const parts = exportMocks.downloadBlob.mock.calls.at(-1)![0];
-  return parts.join("");
+  const decoder = new TextDecoder();
+  return parts
+    .map((part) => (ArrayBuffer.isView(part) ? decoder.decode(part) : String(part)))
+    .join("");
 };
 
 const flushMicrotasks = async (ticks = 5) => {
@@ -375,8 +377,8 @@ describe("streaming export", () => {
     const access = createLocalFileAccess(file);
     let liveRecords = 0;
     let peakLiveRecords = 0;
-    const observed: LocalFileAccess = {
-      ...access,
+    const observed: LocalFileExportAccess = {
+      readRecordText: access.readRecordText,
       streamRecords: (lineNumbers, onRecord, signal) =>
         access.streamRecords(
           lineNumbers,

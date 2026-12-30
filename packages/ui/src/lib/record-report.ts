@@ -1,9 +1,16 @@
 import { SourceReadLimitError } from "./local-file-reader";
 import { hasJsonNodeChildren, stringifyJsonNodeWithLimits } from "@unquote/core";
 import type { FullJsonlRecord, JsonNode, JsonlRecord } from "@unquote/core";
-import { appendJsonPathSegment, formatJsonPath, isPathWithin, parseTreePath } from "./path-codec";
+import { utf8ByteLength } from "./copy-limits";
+import {
+  buildPathTrie,
+  formatJsonPath,
+  isPathWithin,
+  parseTreePath,
+  type PathTrieNode,
+} from "./path-codec";
 import type { PublishedSourceRevision } from "./published-source";
-import { yieldToMain } from "./record-export";
+import { createYieldController, type YieldController } from "./yield-controller";
 
 export const reportBytesLimit = 8 * 1024 * 1024;
 
@@ -60,62 +67,148 @@ export const reportRedactionPaths = (text: string) =>
       !all.some((other, i) => i !== index && other !== path && isPathWithin(path, other)),
   );
 
+const isIncompleteReportNode = (node: JsonNode) =>
+  Boolean(
+    node.preview ||
+    node.truncated ||
+    (node.kind === "string" &&
+      (node.stringifiedPreview ||
+        (node.valueLength !== undefined && node.valueLength > node.value.length))),
+  );
+
+interface RedactState {
+  visits: number;
+  redacted: number;
+}
+
+const validateReportSubtree = async (
+  root: JsonNode,
+  state: RedactState,
+  signal: AbortSignal,
+  yielder: YieldController,
+) => {
+  const stack: JsonNode[] = [root];
+  while (stack.length > 0) {
+    if ((state.visits & 255) === 0) {
+      signal.throwIfAborted();
+      if (yielder.shouldYield()) {
+        await yielder.yieldNow(signal);
+      }
+    }
+    const node = stack.pop()!;
+    if (++state.visits > reportNodeLimit) throw new RangeError("report-node-limit");
+    if (isIncompleteReportNode(node)) throw new RangeError("report-incomplete");
+    if (hasJsonNodeChildren(node)) {
+      if (node.kind === "array") {
+        const children = node.children;
+        for (let index = children.length - 1; index >= 0; index -= 1) {
+          stack.push(children[index]!);
+        }
+      } else {
+        const children = node.children;
+        for (const key in children) {
+          if (Object.hasOwn(children, key)) {
+            stack.push(children[key]!);
+          }
+        }
+      }
+    }
+  }
+};
+
+// Path-guided copy-on-write redaction: only containers on the path to a
+// redaction target are cloned; untouched subtrees are validated in place.
+const redactNodeWithTrieInternal = async (
+  node: JsonNode,
+  trie: PathTrieNode | null,
+  state: RedactState,
+  signal: AbortSignal,
+  yielder: YieldController,
+): Promise<JsonNode> => {
+  if ((state.visits & 255) === 0) {
+    signal.throwIfAborted();
+    if (yielder.shouldYield()) {
+      await yielder.yieldNow(signal);
+    }
+  }
+  if (trie === null) {
+    await validateReportSubtree(node, state, signal, yielder);
+    return node;
+  }
+  if (++state.visits > reportNodeLimit) throw new RangeError("report-node-limit");
+  if (trie.terminal) {
+    state.redacted += 1;
+    return { kind: "string", value: "[REDACTED]" };
+  }
+  if (isIncompleteReportNode(node)) throw new RangeError("report-incomplete");
+  if (!hasJsonNodeChildren(node)) {
+    return node;
+  }
+
+  if (node.kind === "array") {
+    const children = node.children;
+    const trieIndices = trie.indices;
+    if (!trieIndices || trieIndices.size === 0) {
+      for (let index = 0; index < children.length; index += 1) {
+        await validateReportSubtree(children[index]!, state, signal, yielder);
+      }
+      return node;
+    }
+    const output: JsonNode[] = [];
+    for (let index = 0; index < children.length; index += 1) {
+      const child = children[index]!;
+      const childTrie = trieIndices.get(index) ?? null;
+      output.push(await redactNodeWithTrieInternal(child, childTrie, state, signal, yielder));
+    }
+    return { kind: "array", children: output };
+  }
+
+  const children = node.children;
+  const trieKeys = trie.keys;
+  if (!trieKeys || trieKeys.size === 0) {
+    for (const key in children) {
+      if (Object.hasOwn(children, key)) {
+        await validateReportSubtree(children[key]!, state, signal, yielder);
+      }
+    }
+    return node;
+  }
+  // SAFETY: A fresh null-prototype dictionary has no inherited fields and is populated only with validated or redacted JsonNodes.
+  const output = Object.create(null) as Record<string, JsonNode>;
+  for (const key in children) {
+    if (!Object.hasOwn(children, key)) {
+      continue;
+    }
+    const child = children[key]!;
+    const childTrie = trieKeys.get(key) ?? null;
+    output[key] = await redactNodeWithTrieInternal(child, childTrie, state, signal, yielder);
+  }
+  return { kind: "object", children: output };
+};
+
+export const redactReportNodeWithTrie = async (
+  root: JsonNode,
+  trie: PathTrieNode | null,
+  signal: AbortSignal,
+  yielder = createYieldController(),
+) => {
+  signal.throwIfAborted();
+  const state: RedactState = { visits: 0, redacted: 0 };
+  const node = await redactNodeWithTrieInternal(root, trie, state, signal, yielder);
+  signal.throwIfAborted();
+  return { node, redacted: state.redacted };
+};
+
 export const redactReportNode = async (
   root: JsonNode,
   paths: readonly string[],
   signal: AbortSignal,
-) => {
-  let redacted = 0;
-  let visits = 0;
-  const clone = (node: JsonNode, path: string): JsonNode => {
-    if (++visits > reportNodeLimit) throw new RangeError("report-node-limit");
-    if (paths.some((target) => path === target)) {
-      redacted++;
-      return { kind: "string", value: "[REDACTED]" };
-    }
-    if (
-      node.preview ||
-      node.truncated ||
-      (node.kind === "string" &&
-        (node.stringifiedPreview ||
-          (node.valueLength !== undefined && node.valueLength > node.value.length)))
-    )
-      throw new RangeError("report-incomplete");
-    if (node.kind === "object")
-      // SAFETY: A fresh null-prototype dictionary has no inherited fields and is populated only with cloned JsonNodes.
-      return { kind: "object", children: Object.create(null) as Record<string, JsonNode> };
-    if (node.kind === "array") return { kind: "array", children: [] };
-    const copy = { ...node };
-    delete copy.rawString;
-    return copy;
-  };
-  const output = clone(root, "$");
-  const pending = [{ input: root, output, path: "$" }];
-  while (pending.length) {
-    signal.throwIfAborted();
-    const current = pending.pop()!;
-    if (!hasJsonNodeChildren(current.input) || !hasJsonNodeChildren(current.output)) continue;
-    for (const key of Object.keys(current.input.children)) {
-      // SAFETY: Object.keys enumerates canonical child entries, including numeric keys for arrays.
-      const child = (current.input.children as Record<string, JsonNode>)[key]!;
-      const path = appendJsonPathSegment(current.path, {
-        kind: current.input.kind === "array" ? "index" : "key",
-        value: key,
-      });
-      const copied = clone(child, path);
-      // SAFETY: The clone has the same container kind as its input, so the original child key is valid here.
-      (current.output.children as Record<string, JsonNode>)[key] = copied;
-      pending.push({ input: child, output: copied, path });
-      if (visits % 250 === 0) {
-        await yieldToMain();
-        signal.throwIfAborted();
-      }
-    }
-  }
-  return { node: output, redacted };
-};
+) => redactReportNodeWithTrie(root, buildPathTrie(paths), signal);
 
 export const fenced = (text: string, language: string) => {
+  if (!text.includes("`")) {
+    return `\`\`\`${language}\n${text}\n\`\`\``;
+  }
   let length = 3;
   for (const match of text.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1);
   const fence = "`".repeat(length);
@@ -130,6 +223,7 @@ export const streamReportRecords = async (
   consume: (record: FullJsonlRecord) => Promise<void>,
   signal: AbortSignal,
 ) => {
+  const yielder = createYieldController();
   let delivered = 0;
   const accept = async (record: JsonlRecord) => {
     signal.throwIfAborted();
@@ -142,8 +236,9 @@ export const streamReportRecords = async (
       throw new Error("invalid-record");
     delivered++;
     await consume(record);
-    await yieldToMain();
-    signal.throwIfAborted();
+    if (yielder.shouldYield()) {
+      await yielder.yieldNow(signal);
+    }
   };
   if (source.kind === "local-file") {
     try {
@@ -176,23 +271,24 @@ export const buildRecordReport = async (
   signal.throwIfAborted();
   const selected = selectReportRecords(records, selection);
   const paths = reportRedactionPaths(redactions);
-  const encoder = new TextEncoder();
-  let bytes = encoder.encode(notes).byteLength;
+  const trie = buildPathTrie(paths);
+  let bytes = utf8ByteLength(notes);
   if (bytes > reportBytesLimit) throw new RangeError("report-limit");
   const bodies: string[] = [];
   const sections: string[] = [];
   let redacted = 0;
+  const yielder = createYieldController();
   await streamReportRecords(
     source,
     selected,
     async (record) => {
-      const sanitized = await redactReportNode(record.node, paths, signal);
+      const sanitized = await redactReportNodeWithTrie(record.node, trie, signal, yielder);
       const body = stringifyJsonNodeWithLimits(sanitized.node, {
         maxBytes: reportBytesLimit - bytes,
         maxNodes: reportNodeLimit,
       });
       if (!body.complete) throw new RangeError("report-limit");
-      bytes += encoder.encode(body.text).byteLength;
+      bytes += utf8ByteLength(body.text);
       redacted += sanitized.redacted;
       bodies.push(body.text);
       sections.push(`## Line ${record.lineNumber}\n\n${fenced(body.text, "json")}`);

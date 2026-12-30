@@ -1,146 +1,33 @@
-import { addFieldObservation, createFieldProfile } from "./field-profile";
-import type { FieldProfile } from "./field-profile";
-import { hasJsonNodeChildren, stringifyJsonNodeWithLimits } from "@unquote/core";
 import type { JsonNode, JsonlRecord } from "@unquote/core";
-import { parseTreePath } from "./path-codec";
-import type { TreePathSegment } from "./path-codec";
-import type { PublishedSourceRevision } from "./published-source";
-import { yieldToMain } from "./record-export";
 import { SourceReadLimitError } from "./local-file-reader";
+import type { PublishedSourceRevision } from "./published-source";
+import {
+  compareTableNumbers,
+  compileTableColumns,
+  createEmptyTableProfiles,
+  projectTableRecordInto,
+  tableBytesLimit,
+  tableRecordBytesLimit,
+  tableRowLimit,
+  type TableCell,
+  type TableColumn,
+  type TableOperator,
+  type TableResult,
+  type TableRow,
+} from "./record-table-core";
+import { createYieldController } from "./yield-controller";
 
-export const tableRowLimit = 100_000;
+export { compareTableNumbers, tableBytesLimit, tableRowLimit };
 
-export const tableBytesLimit = 20 * 1024 * 1024;
+export type { TableCell, TableColumn, TableOperator, TableResult, TableRow };
 
-const tableCellBytesLimit = 64 * 1024;
-
-const tableRecordBytesLimit = 4 * 1024 * 1024;
-
-export type TableOperator =
-  | "any"
-  | "equals"
-  | "contains"
-  | "greater"
-  | "less"
-  | "missing"
-  | "kind"
-  | "empty";
-
-export interface TableColumn {
-  path: string;
-  operator: TableOperator;
-  value: string;
-}
-
-export interface TableCell {
-  kind: JsonNode["kind"] | "missing";
-  text: string;
-}
-
-export interface TableRow {
-  recordId: string;
-  lineNumber: number;
-  cells: TableCell[];
-}
-
-export interface TableResult {
-  columns: TableColumn[];
-  rows: TableRow[];
-  profiles: FieldProfile[];
-  scanned: number;
-  failed: number;
-}
-
-const resolveCellNode = (root: JsonNode, segments: TreePathSegment[]) => {
-  let node: JsonNode | undefined = root;
-  for (const segment of segments) {
-    if (node.truncated || node.preview) throw new RangeError("table-incomplete");
-    if (!hasJsonNodeChildren(node)) return undefined;
-    if ((node.kind === "array") !== (segment.kind === "index")) return undefined;
-    // SAFETY: The container and path-segment kinds agree above; hasOwn excludes inherited or missing children.
-    node = Object.hasOwn(node.children, segment.value)
-      ? (node.children as Record<string, JsonNode>)[segment.value]
-      : undefined;
-    if (!node) return undefined;
-  }
-  return node;
-};
-
-const cellForNode = (node: JsonNode | undefined): TableCell => {
-  if (!node) return { kind: "missing", text: "" };
-  const serialized = stringifyJsonNodeWithLimits(node, {
-    maxBytes: tableCellBytesLimit,
-    maxNodes: 20_000,
-  });
-  if (!serialized.complete) throw new RangeError("table-cell-limit");
-  return { kind: node.kind, text: node.kind === "string" ? node.value : serialized.text };
-};
-
-const numberPattern = /^(-?)(0|[1-9]\d*)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
-
-const decimalParts = (text: string) => {
-  const match = numberPattern.exec(text);
-  if (!match) throw new Error("invalid-number");
-  const digits = (match[2]! + (match[3] ?? "")).replace(/^0+/, "");
-  return {
-    sign: digits ? (match[1] ? -1 : 1) : 0,
-    digits,
-    magnitude: BigInt(digits.length) + BigInt(match[4] ?? 0) - BigInt(match[3]?.length ?? 0),
-  };
-};
-
-export const compareTableNumbers = (left: string, right: string) => {
-  const a = decimalParts(left);
-  const b = decimalParts(right);
-  if (a.sign !== b.sign) return Math.sign(a.sign - b.sign);
-  if (!a.sign) return 0;
-  if (a.magnitude !== b.magnitude) return (a.magnitude > b.magnitude ? 1 : -1) * a.sign;
-  const width = Math.max(a.digits.length, b.digits.length);
-  const first = a.digits.padEnd(width, "0");
-  const second = b.digits.padEnd(width, "0");
-  return (first === second ? 0 : first > second ? 1 : -1) * a.sign;
-};
-
-const tableNodeMatches = (node: JsonNode | undefined, column: TableColumn) => {
-  switch (column.operator) {
-    case "kind":
-      return (node?.kind ?? "missing") === column.value;
-    case "empty":
-      return node?.kind === "string" && node.value === "";
-    case "any":
-      return true;
-    case "missing":
-      return node === undefined;
-    case "contains":
-      return node?.kind === "string" && node.value.includes(column.value);
-    case "equals": {
-      if (!node) return false;
-      if (node.kind === "number") {
-        return (
-          numberPattern.test(column.value) &&
-          compareTableNumbers(node.rawValue ?? String(node.value), column.value) === 0
-        );
-      }
-      if (node.kind !== "object" && node.kind !== "array")
-        return String(node.value) === column.value;
-      const serialized = stringifyJsonNodeWithLimits(node, {
-        maxCharacters: column.value.length + 1,
-        maxNodes: 20_000,
-      });
-      if (serialized.nodeLimitExceeded) throw new RangeError("table-cell-limit");
-      return serialized.complete && serialized.text === column.value;
+const isAscendingByLineNumber = (records: readonly JsonlRecord[]) => {
+  for (let index = 1; index < records.length; index += 1) {
+    if (records[index]!.lineNumber <= records[index - 1]!.lineNumber) {
+      return false;
     }
-    case "greater":
-      return (
-        node?.kind === "number" &&
-        compareTableNumbers(node.rawValue ?? String(node.value), column.value) > 0
-      );
-    case "less":
-      return (
-        node?.kind === "number" &&
-        compareTableNumbers(node.rawValue ?? String(node.value), column.value) < 0
-      );
   }
+  return true;
 };
 
 export const scanRecordTable = async (
@@ -150,27 +37,21 @@ export const scanRecordTable = async (
   signal: AbortSignal,
   onProgress: (count: number) => void,
 ): Promise<TableResult> => {
-  if (!columns.length || columns.length > 12) throw new RangeError("table-column-limit");
-  const paths = columns.map((column) => {
-    const path = parseTreePath(column.path);
-    if (!path) throw new Error("invalid-path");
-    if (
-      column.operator === "kind" &&
-      !["null", "string", "number", "boolean", "object", "array", "missing"].includes(column.value)
-    )
-      throw new Error("invalid-kind");
-    if (column.operator === "greater" || column.operator === "less") decimalParts(column.value);
-    return path;
-  });
+  if (source.kind === "local-file" && source.access.scanTable && isAscendingByLineNumber(records)) {
+    return source.access.scanTable(records, columns, signal, onProgress);
+  }
+
+  const compiledColumns = compileTableColumns(columns);
   const result: TableResult = {
     columns: columns.map((column) => ({ ...column })),
     rows: [],
-    profiles: columns.map(createFieldProfile),
+    profiles: createEmptyTableProfiles(compiledColumns.length),
     scanned: 0,
     failed: 0,
   };
-  const encoder = new TextEncoder();
-  let bytes = 0;
+  const state = { scanned: 0, failed: 0, bytes: 0 };
+  const scratch: (JsonNode | undefined)[] = [];
+  const yielder = createYieldController();
   let batchSize = 64;
   for (let offset = 0; offset < records.length;) {
     signal.throwIfAborted();
@@ -188,56 +69,86 @@ export const scanRecordTable = async (
         continue;
       }
     }
-    const byId = new Map(resolved.map((record) => [record.id, record]));
-    for (const candidate of batch) {
-      signal.throwIfAborted();
-      const record = byId.get(candidate.id) ?? candidate;
-      result.scanned++;
-      if (record.status === "failed") {
-        result.failed++;
-        continue;
+    const byId = resolved.length ? new Map(resolved.map((record) => [record.id, record])) : null;
+    for (let index = 0; index < batch.length; index += 1) {
+      if ((index & 63) === 0) {
+        signal.throwIfAborted();
       }
-      if (record.status !== "full") throw new Error("table-incomplete");
-      const nodes = paths.map((path) => resolveCellNode(record.node, path));
-      nodes.forEach((node, index) => addFieldObservation(result.profiles[index]!, node));
-      if (!nodes.every((node, index) => tableNodeMatches(node, columns[index]!))) continue;
-      const cells = nodes.map(cellForNode);
-      bytes += cells.reduce((size, cell) => size + encoder.encode(cell.text).byteLength + 64, 64);
-      if (bytes > tableBytesLimit || result.rows.length >= tableRowLimit)
-        throw new RangeError("table-result-limit");
-      result.rows.push({ recordId: record.id, lineNumber: record.lineNumber, cells });
+      const candidate = batch[index]!;
+      const record = byId?.get(candidate.id) ?? candidate;
+      projectTableRecordInto(
+        record,
+        compiledColumns,
+        result.profiles,
+        result.rows,
+        state,
+        tableBytesLimit,
+        tableRowLimit,
+        scratch,
+      );
     }
+    result.scanned = state.scanned;
+    result.failed = state.failed;
     offset += batch.length;
     onProgress(result.scanned);
-    await yieldToMain();
+    if (yielder.shouldYield()) {
+      await yielder.yieldNow(signal);
+    }
   }
   signal.throwIfAborted();
   return result;
 };
 
-const csvField = (text: string) => `"${text.replace(/"/g, '""')}"`;
+const spreadsheetFormulaPattern = /^[\s]*[=+\-@\t\r\n]/;
 
-const spreadsheetText = (text: string) => (/^[\s]*[=+\-@\t\r\n]/.test(text) ? `'${text}` : text);
+const spreadsheetText = (text: string) => {
+  if (text.length === 0) {
+    return "";
+  }
+  const first = text.charCodeAt(0);
+  if ((first >= 65 && first <= 122) || (first >= 48 && first <= 57)) {
+    return text;
+  }
+  return spreadsheetFormulaPattern.test(text) ? `'${text}` : text;
+};
+
+const csvField = (text: string) =>
+  text.includes('"') ? `"${text.replace(/"/g, '""')}"` : `"${text}"`;
+
+const csvChunkFlushChars = 64 * 1024;
 
 export const exportTableCsv = async (result: TableResult, signal: AbortSignal) => {
-  const parts = [
+  signal.throwIfAborted();
+  const parts: string[] = [
     result.columns.map((column) => csvField(spreadsheetText(column.path))).join(",") + "\r\n",
   ];
-  for (let offset = 0; offset < result.rows.length; offset += 250) {
-    signal.throwIfAborted();
-    parts.push(
-      result.rows
-        .slice(offset, offset + 250)
-        .map((row) =>
-          row.cells
-            .map((cell) =>
-              csvField(cell.kind === "string" ? spreadsheetText(cell.text) : cell.text),
-            )
-            .join(","),
-        )
-        .join("\r\n") + "\r\n",
-    );
-    await yieldToMain();
+  const rows = result.rows;
+  const yielder = createYieldController();
+  let chunk = "";
+
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    if ((rowIndex & 255) === 0) {
+      signal.throwIfAborted();
+      if (yielder.shouldYield()) {
+        await yielder.yieldNow(signal);
+      }
+    }
+    const cells = rows[rowIndex]!.cells;
+    for (let colIndex = 0; colIndex < cells.length; colIndex += 1) {
+      if (colIndex > 0) {
+        chunk += ",";
+      }
+      const cell = cells[colIndex]!;
+      chunk += csvField(cell.kind === "string" ? spreadsheetText(cell.text) : cell.text);
+    }
+    chunk += "\r\n";
+    if (chunk.length >= csvChunkFlushChars) {
+      parts.push(chunk);
+      chunk = "";
+    }
+  }
+  if (chunk.length > 0) {
+    parts.push(chunk);
   }
   signal.throwIfAborted();
   return parts;

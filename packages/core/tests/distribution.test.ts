@@ -49,6 +49,9 @@ describe("core distribution contract", () => {
       "parseInputForIngestion",
       "parseJsonlRecordLineWithValue",
       "parsePreviewJsonlRecordLineWithValue",
+      "tryExpandCanonicalStringLayer",
+      "tryParseCanonicalExpandedJson",
+      "tryParseCanonicalJson",
     ]);
   });
 });

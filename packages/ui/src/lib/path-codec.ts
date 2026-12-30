@@ -47,6 +47,62 @@ export const isPathWithin = (pathText: string, ancestorPath: string) =>
   pathText.startsWith(`${ancestorPath}.`) ||
   pathText.startsWith(`${ancestorPath}[`);
 
+export interface PathTrieNode {
+  terminal: boolean;
+  keys: Map<string, PathTrieNode> | null;
+  indices: Map<number, PathTrieNode> | null;
+}
+
+const createPathTrieNode = (): PathTrieNode => ({
+  terminal: false,
+  keys: null,
+  indices: null,
+});
+
+export const buildPathTrie = (paths: readonly string[]): PathTrieNode | null => {
+  if (paths.length === 0) {
+    return null;
+  }
+  const root = createPathTrieNode();
+  let added = false;
+  for (let index = 0; index < paths.length; index += 1) {
+    const segments = parseTreePath(paths[index]!);
+    if (!segments) {
+      continue;
+    }
+    added = true;
+    let node = root;
+    for (let segIndex = 0; segIndex < segments.length; segIndex += 1) {
+      if (node.terminal) {
+        break;
+      }
+      const segment = segments[segIndex]!;
+      if (segment.kind === "index") {
+        const numericIndex = Number(segment.value);
+        node.indices ??= new Map();
+        let next = node.indices.get(numericIndex);
+        if (!next) {
+          next = createPathTrieNode();
+          node.indices.set(numericIndex, next);
+        }
+        node = next;
+      } else {
+        node.keys ??= new Map();
+        let next = node.keys.get(segment.value);
+        if (!next) {
+          next = createPathTrieNode();
+          node.keys.set(segment.value, next);
+        }
+        node = next;
+      }
+    }
+    node.terminal = true;
+    node.keys = null;
+    node.indices = null;
+  }
+  return added ? root : null;
+};
+
 export const formatJqSelector = (segments: TreePathSegment[]) => {
   if (segments.length === 0) {
     return ".";

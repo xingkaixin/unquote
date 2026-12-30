@@ -1,9 +1,27 @@
-import { stringifyJsonNode } from "@unquote/core";
-import type { JsonlRecord } from "@unquote/core";
+import { parseJsonlRecordLine, stringifyJsonNode } from "@unquote/core";
+import type { JsonNode, JsonlRecord } from "@unquote/core";
+import { normalizedByteLimit } from "./copy-limits";
 import { readFileText, readJsonlLinesByNumber, streamJsonlLineBatches } from "./local-file-reader";
-import { createRecordParser } from "./record-parser";
 import { createLocalFileSearch } from "./local-file-search";
+import {
+  exportSelectedLinesFromFile,
+  ExportSizeLimitError,
+  type ExportOutputFormat,
+} from "./record-export-core";
+import { createRecordParser } from "./record-parser";
 import type { SearchOptions, SearchResultSet } from "./record-search";
+import {
+  compileTableColumns,
+  createEmptyTableProfiles,
+  mergeFieldProfiles,
+  projectTableRecordInto,
+  scanTableLinesFromFile,
+  tableBytesLimit,
+  tableRowLimit,
+  type TableColumn,
+  type TableResult,
+  type TableRow,
+} from "./record-table-core";
 
 export { readFileHead } from "./local-file-reader";
 
@@ -29,7 +47,21 @@ export interface LocalFileAccess {
     onRecord: (record: JsonlRecord) => void | Promise<void>,
     signal?: AbortSignal,
     maxBytes?: number,
+    maxLineBytes?: number,
   ) => Promise<void>;
+  exportRecords?: (
+    lineNumbers: ReadonlySet<number>,
+    format: ExportOutputFormat,
+    byteLimit: number,
+    signal: AbortSignal,
+    expectedLineNumbers?: readonly number[],
+  ) => Promise<BlobPart[]>;
+  scanTable?: (
+    records: readonly JsonlRecord[],
+    columns: readonly TableColumn[],
+    signal: AbortSignal,
+    onProgress: (count: number) => void,
+  ) => Promise<TableResult>;
   readRecordText: (record: JsonlRecord, signal?: AbortSignal) => Promise<string>;
   readRecordTextByLine: (lineNumber: number, signal?: AbortSignal) => Promise<string>;
   search: (
@@ -40,12 +72,31 @@ export interface LocalFileAccess {
   ) => Promise<SearchResultSet | null>;
 }
 
-const streamBatchMaxLines = 32;
+const streamBatchMaxLines = 256;
 
 const streamBatchMaxBytes = 256 * 1024;
 
 const formatRecordText = (record: JsonlRecord) =>
   record.status === "failed" ? record.rawLine : stringifyJsonNode(record.node);
+
+const toSortedInt32Array = (lineNumbers: ReadonlySet<number>): Int32Array => {
+  const result = new Int32Array(lineNumbers.size);
+  let index = 0;
+  let sorted = true;
+  let prev = -1;
+  for (const lineNumber of lineNumbers) {
+    result[index] = lineNumber;
+    if (lineNumber < prev) {
+      sorted = false;
+    }
+    prev = lineNumber;
+    index += 1;
+  }
+  if (!sorted) {
+    result.sort();
+  }
+  return result;
+};
 
 export const createLocalFileAccess = (file: File): LocalFileAccess => {
   const recordParser = createRecordParser();
@@ -85,7 +136,7 @@ export const createLocalFileAccess = (file: File): LocalFileAccess => {
         return full;
       });
     },
-    streamRecords: async (lineNumbers, onRecord, signal, maxBytes) => {
+    streamRecords: async (lineNumbers, onRecord, signal, maxBytes, maxLineBytes) => {
       signal?.throwIfAborted();
       if (lineNumbers.size === 0) return;
       await streamJsonlLineBatches(
@@ -105,11 +156,177 @@ export const createLocalFileAccess = (file: File): LocalFileAccess => {
         {
           signal,
           maxBytes,
+          maxLineBytes,
           batchMaxLines: streamBatchMaxLines,
           batchMaxBytes: streamBatchMaxBytes,
         },
       );
       signal?.throwIfAborted();
+    },
+    exportRecords: async (lineNumbers, format, byteLimit, signal, expectedLineNumbers) => {
+      signal.throwIfAborted();
+      const limit = normalizedByteLimit(byteLimit);
+
+      if (lineNumbers.size === 0) {
+        const empty = format === "array" ? "[]" : format === "json" ? "null" : "";
+        if (empty.length > limit) {
+          throw new ExportSizeLimitError();
+        }
+        return empty ? [empty] : [];
+      }
+
+      const sortedLines = toSortedInt32Array(lineNumbers);
+      const expected = expectedLineNumbers ? Int32Array.from(expectedLineNumbers) : null;
+
+      if (typeof Worker !== "undefined") {
+        const workerResult = await recordParser.exportFile(
+          file,
+          sortedLines,
+          format,
+          limit,
+          expected,
+          signal,
+        );
+        signal.throwIfAborted();
+        if (workerResult !== null) {
+          return workerResult.chunks;
+        }
+      }
+
+      const fallback = await exportSelectedLinesFromFile(
+        file,
+        sortedLines,
+        parseJsonlRecordLine,
+        format,
+        limit,
+        expected,
+        signal,
+      );
+      signal.throwIfAborted();
+      return fallback.chunks;
+    },
+    scanTable: async (records, columns, signal, onProgress) => {
+      signal.throwIfAborted();
+      const compiledColumns = compileTableColumns(columns);
+      const result: TableResult = {
+        columns: columns.map((column) => ({ ...column })),
+        rows: [],
+        profiles: createEmptyTableProfiles(compiledColumns.length),
+        scanned: 0,
+        failed: 0,
+      };
+      if (records.length === 0) {
+        return result;
+      }
+
+      const previewLineList: number[] = [];
+      for (let index = 0; index < records.length; index += 1) {
+        const record = records[index]!;
+        if (record.status === "preview") {
+          previewLineList.push(record.lineNumber);
+        }
+      }
+
+      const mergeProjectedRows = (
+        workerRows: readonly TableRow[],
+        workerProfiles: readonly TableResult["profiles"][number][],
+        workerScanned: number,
+        workerFailed: number,
+        workerBytes: number,
+      ) => {
+        if (workerScanned !== previewLineList.length) {
+          throw new Error("table-incomplete");
+        }
+        if (previewLineList.length === records.length) {
+          result.rows = [...workerRows];
+          result.profiles = [...workerProfiles];
+          result.scanned = workerScanned;
+          result.failed = workerFailed;
+          onProgress(result.scanned);
+          return result;
+        }
+
+        mergeFieldProfiles(result.profiles, workerProfiles);
+        const state = { scanned: workerScanned, failed: workerFailed, bytes: workerBytes };
+        const scratch: (JsonNode | undefined)[] = [];
+        let rowIdx = 0;
+        for (let index = 0; index < records.length; index += 1) {
+          const candidate = records[index]!;
+          if (candidate.status === "preview") {
+            if (
+              rowIdx < workerRows.length &&
+              workerRows[rowIdx]!.lineNumber === candidate.lineNumber
+            ) {
+              result.rows.push(workerRows[rowIdx]!);
+              rowIdx += 1;
+            }
+          } else {
+            projectTableRecordInto(
+              candidate,
+              compiledColumns,
+              result.profiles,
+              result.rows,
+              state,
+              tableBytesLimit,
+              tableRowLimit,
+              scratch,
+            );
+          }
+        }
+        if (state.bytes > tableBytesLimit || result.rows.length > tableRowLimit) {
+          throw new RangeError("table-result-limit");
+        }
+        result.scanned = state.scanned;
+        result.failed = state.failed;
+        onProgress(result.scanned);
+        return result;
+      };
+
+      if (previewLineList.length === 0) {
+        return mergeProjectedRows([], createEmptyTableProfiles(compiledColumns.length), 0, 0, 0);
+      }
+
+      const sortedPreviewLines = Int32Array.from(previewLineList);
+      if (typeof Worker !== "undefined") {
+        const workerProjection = await recordParser.scanTableFile(
+          file,
+          sortedPreviewLines,
+          columns,
+          tableBytesLimit,
+          tableRowLimit,
+          onProgress,
+          signal,
+        );
+        signal.throwIfAborted();
+        if (workerProjection !== null) {
+          return mergeProjectedRows(
+            workerProjection.rows,
+            workerProjection.profiles,
+            workerProjection.scanned,
+            workerProjection.failed,
+            workerProjection.bytesUsed,
+          );
+        }
+      }
+
+      const fallback = await scanTableLinesFromFile(
+        file,
+        sortedPreviewLines,
+        parseJsonlRecordLine,
+        columns,
+        tableBytesLimit,
+        tableRowLimit,
+        onProgress,
+        signal,
+      );
+      signal.throwIfAborted();
+      return mergeProjectedRows(
+        fallback.rows,
+        fallback.profiles,
+        fallback.scanned,
+        fallback.failed,
+        fallback.bytesUsed,
+      );
     },
     readRecordText: async (record, signal) => {
       const resolved = (await readRecords(new Set([record.lineNumber]), signal)).get(

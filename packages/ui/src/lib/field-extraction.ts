@@ -1,8 +1,8 @@
 import { hasJsonNodeChildren, isStringifiedNode } from "@unquote/core";
 import type { JsonNode, JsonlRecord, JsonlRecordPreview } from "@unquote/core";
 import { getPreviewMaxDepth, getPreviewPath, getPreviewPathSegments } from "./record-preview";
+import { formatJsonPath } from "./path-codec";
 import type { TreePathSegment } from "./path-codec";
-import { walkJsonNode } from "./json-walk";
 import { getPrimitiveValue, normalizeKey } from "./record-fields";
 
 // Shared traversal for record-insight / file-overview field extraction. Both
@@ -49,9 +49,12 @@ const getDirectChildValue = (node: JsonNode, keys: string[]) => {
     return null;
   }
 
-  for (const [key, child] of Object.entries(node.children)) {
+  for (const key in node.children) {
+    if (!Object.hasOwn(node.children, key)) {
+      continue;
+    }
     if (keys.includes(normalizeKey(key))) {
-      const value = getPrimitiveValue(child);
+      const value = getPrimitiveValue(node.children[key]!);
       if (value) {
         return value;
       }
@@ -61,41 +64,122 @@ const getDirectChildValue = (node: JsonNode, keys: string[]) => {
   return null;
 };
 
+const walkMetricsOnly = (root: JsonNode, metrics: FieldExtractionMetrics) => {
+  const nodes: JsonNode[] = [root];
+  const depths: number[] = [0];
+  let maxDepth = 0;
+  let nestedCount = 0;
+
+  while (nodes.length > 0) {
+    const node = nodes.pop()!;
+    const depth = depths.pop()!;
+    if (depth > maxDepth) {
+      maxDepth = depth;
+    }
+    if (isStringifiedNode(node)) {
+      nestedCount += 1;
+    }
+    if (hasJsonNodeChildren(node)) {
+      const nextDepth = depth + 1;
+      if (node.kind === "array") {
+        const children = node.children;
+        for (let index = children.length - 1; index >= 0; index -= 1) {
+          nodes.push(children[index]!);
+          depths.push(nextDepth);
+        }
+      } else {
+        const children = node.children;
+        for (const key in children) {
+          if (Object.hasOwn(children, key)) {
+            nodes.push(children[key]!);
+            depths.push(nextDepth);
+          }
+        }
+      }
+    }
+  }
+
+  metrics.maxDepth = maxDepth;
+  metrics.nestedCount = nestedCount;
+};
+
 const walkNodeBranch = (
   root: JsonNode,
   metrics: FieldExtractionMetrics,
   onField?: (candidate: FieldCandidate) => void,
   onContainer?: (candidate: ContainerCandidate) => void,
 ) => {
-  walkJsonNode(root, (ctx) => {
-    metrics.maxDepth = Math.max(metrics.maxDepth, ctx.pathSegments.length);
-    if (isStringifiedNode(ctx.node)) {
+  if (!onField && !onContainer) {
+    walkMetricsOnly(root, metrics);
+    return;
+  }
+
+  const pathSegments: TreePathSegment[] = [];
+
+  const visit = (node: JsonNode, key: string | null) => {
+    if (pathSegments.length > metrics.maxDepth) {
+      metrics.maxDepth = pathSegments.length;
+    }
+    if (isStringifiedNode(node)) {
       metrics.nestedCount += 1;
     }
 
-    const lastSegment = ctx.pathSegments.at(-1);
-    if (lastSegment?.kind !== "key") {
+    if (key !== null) {
+      const primitiveValue = getPrimitiveValue(node);
+      let resolvedPathText: string | undefined;
+      const getPathText = () => {
+        resolvedPathText ??= formatJsonPath(pathSegments);
+        return resolvedPathText;
+      };
+
+      if (onField) {
+        onField({
+          key,
+          pathSegments,
+          get pathText() {
+            return getPathText();
+          },
+          primitiveValue,
+        });
+      }
+
+      if (onContainer && (node.kind === "object" || node.kind === "array")) {
+        onContainer({
+          key,
+          pathSegments,
+          get pathText() {
+            return getPathText();
+          },
+          kind: node.kind,
+          getChildValue: (keys) => getDirectChildValue(node, keys),
+        });
+      }
+    }
+
+    if (!hasJsonNodeChildren(node)) {
       return;
     }
 
-    const key = lastSegment.value;
-    const primitiveValue = getPrimitiveValue(ctx.node);
-    onField?.({ key, pathSegments: ctx.pathSegments, pathText: ctx.jsonPath, primitiveValue });
-
-    if (onContainer && (ctx.node.kind === "object" || ctx.node.kind === "array")) {
-      onContainer({
-        key,
-        pathSegments: ctx.pathSegments,
-        pathText: ctx.jsonPath,
-        kind: ctx.node.kind,
-        getChildValue: (keys) => getDirectChildValue(ctx.node, keys),
-      });
+    if (Array.isArray(node.children)) {
+      for (let index = 0; index < node.children.length; index += 1) {
+        pathSegments.push({ kind: "index", value: String(index) });
+        visit(node.children[index]!, null);
+        pathSegments.pop();
+      }
+      return;
     }
 
-    // Metrics collection and candidate dispatch must never prune the walk:
-    // maxDepth/nestedCount depend on visiting every descendant regardless of
-    // classification, so this visitor always implicitly returns `undefined`.
-  });
+    for (const childKey in node.children) {
+      if (!Object.hasOwn(node.children, childKey)) {
+        continue;
+      }
+      pathSegments.push({ kind: "key", value: childKey });
+      visit(node.children[childKey]!, childKey);
+      pathSegments.pop();
+    }
+  };
+
+  visit(root, null);
 };
 
 const walkPreviewBranch = (

@@ -550,17 +550,112 @@ const isSafelyRepresented = (rawValue: string, value: number) => {
   );
 };
 
+const scanJsonNumber = (
+  rawValue: string,
+): { kind: "int" | "dec" | "exp"; totalDigits: number } | null => {
+  const length = rawValue.length;
+  if (length === 0) {
+    return null;
+  }
+
+  let index = rawValue.charCodeAt(0) === 45 ? 1 : 0;
+  if (index >= length) {
+    return null;
+  }
+
+  const intStart = index;
+  const firstDigit = rawValue.charCodeAt(index);
+  if (firstDigit === 48) {
+    index += 1;
+  } else if (firstDigit >= 49 && firstDigit <= 57) {
+    index += 1;
+    while (index < length) {
+      const code = rawValue.charCodeAt(index);
+      if (code < 48 || code > 57) {
+        break;
+      }
+      index += 1;
+    }
+  } else {
+    return null;
+  }
+
+  const intDigits = index - intStart;
+  if (index === length) {
+    return { kind: "int", totalDigits: intDigits };
+  }
+
+  let fracDigits = 0;
+  if (rawValue.charCodeAt(index) === 46) {
+    index += 1;
+    const fractionStart = index;
+    while (index < length) {
+      const code = rawValue.charCodeAt(index);
+      if (code < 48 || code > 57) {
+        break;
+      }
+      index += 1;
+    }
+    fracDigits = index - fractionStart;
+    if (fracDigits === 0) {
+      return null;
+    }
+    if (index === length) {
+      return { kind: "dec", totalDigits: intDigits + fracDigits };
+    }
+  }
+
+  const exponentChar = rawValue.charCodeAt(index);
+  if (exponentChar === 101 || exponentChar === 69) {
+    index += 1;
+    if (index < length) {
+      const sign = rawValue.charCodeAt(index);
+      if (sign === 43 || sign === 45) {
+        index += 1;
+      }
+    }
+    const exponentStart = index;
+    while (index < length) {
+      const code = rawValue.charCodeAt(index);
+      if (code < 48 || code > 57) {
+        break;
+      }
+      index += 1;
+    }
+    if (index > exponentStart && index === length) {
+      return { kind: "exp", totalDigits: intDigits + fracDigits };
+    }
+  }
+
+  return null;
+};
+
 export const validateJsonNumberLexeme = (rawValue: string) => {
-  if (!jsonNumberPattern.test(rawValue)) {
+  if (scanJsonNumber(rawValue) === null) {
     throw new TypeError(`Invalid JSON number lexeme: ${rawValue}`);
   }
   return rawValue;
 };
 
 export const materializeJsonNumber = (rawValue: string, options: MaterializeOptions = {}) => {
-  validateJsonNumberLexeme(rawValue);
+  const scanned = scanJsonNumber(rawValue);
+  if (scanned === null) {
+    throw new TypeError(`Invalid JSON number lexeme: ${rawValue}`);
+  }
+
   const value = Number(rawValue);
-  if (options.numbers === "approximate" || isSafelyRepresented(rawValue, value)) {
+  if (options.numbers === "approximate") {
+    return value;
+  }
+  // Integers and plain decimals within 15 total digits round-trip uniquely in binary64;
+  // for longer pure integers, monotonicity of round-to-nearest-even makes isSafeInteger exact.
+  if (scanned.kind === "int") {
+    if (scanned.totalDigits <= 15 || Number.isSafeInteger(value)) {
+      return value;
+    }
+  } else if (scanned.kind === "dec" && scanned.totalDigits <= 15) {
+    return value;
+  } else if (isSafelyRepresented(rawValue, value)) {
     return value;
   }
 

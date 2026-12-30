@@ -1,7 +1,13 @@
+import { utf8ByteLength } from "../src/lib/copy-limits";
 import { SourceReadLimitError } from "../src/lib/local-file-reader";
-import { formatResolvedRecordsForCopy } from "../src/lib/record-export";
-import { parseInput, parsePreviewJsonlRecordLine } from "@unquote/core";
+import {
+  formatResolvedRecordsForCopy,
+  formatStreamedRecordsForCopy,
+} from "../src/lib/record-export";
+import { parseInput, parseJsonlRecordLine, parsePreviewJsonlRecordLine } from "@unquote/core";
 import type { JsonNode, JsonlRecord } from "@unquote/core";
+import { exportSelectedLinesFromFile } from "../src/lib/record-export-core";
+import { createStreamFile } from "./helpers/stub-file";
 import { describe, expect, it, vi } from "vitest";
 import {
   addRecordsToBuilder,
@@ -375,5 +381,195 @@ describe("export byte budget", () => {
   it("rejects a single oversized value during bounded serialization", () => {
     const record = recordsFrom('"' + "x".repeat(1000) + '"', "json")[0]!;
     expect(() => createJsonlPartsBuilder(10).bodyFor(record)).toThrow(ExportSizeLimitError);
+  });
+
+  it("streams multi-record copy in a single pass with exact byte and record limits", async () => {
+    const records = recordsFrom('{"n":9007199254740993}\n{"s":"中文"}', "jsonl");
+    const stream = vi.fn(
+      async (
+        _lines: ReadonlySet<number>,
+        onRecord: (record: JsonlRecord) => void | Promise<void>,
+      ) => {
+        for (const record of records) {
+          await onRecord(record);
+        }
+      },
+    );
+
+    const jsonl = await formatStreamedRecordsForCopy(
+      records,
+      "jsonl",
+      stream,
+      new AbortController().signal,
+    );
+    expect(jsonl).toBe('{"n":9007199254740993}\n{"s":"中文"}');
+
+    const arrayText = await formatStreamedRecordsForCopy(
+      records,
+      "array",
+      stream,
+      new AbortController().signal,
+    );
+    expect(arrayText).toBe('[\n  {\n    "n": 9007199254740993\n  },\n  {\n    "s": "中文"\n  }\n]');
+
+    const blocked = await formatStreamedRecordsForCopy(
+      records,
+      "jsonl",
+      stream,
+      new AbortController().signal,
+      10,
+    );
+    expect(blocked).toBeNull();
+
+    const truncatedFailed = parsePreviewJsonlRecordLine("x".repeat(1024), 1);
+    await expect(
+      formatStreamedRecordsForCopy(
+        [truncatedFailed],
+        "jsonl",
+        async (_lines, onRecord) => {
+          await onRecord(truncatedFailed);
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(TypeError);
+
+    expect(
+      await formatStreamedRecordsForCopy([], "json", stream, new AbortController().signal),
+    ).toBe("null");
+    expect(
+      await formatStreamedRecordsForCopy([], "array", stream, new AbortController().signal),
+    ).toBe("[]");
+
+    const encoder = new TextEncoder();
+    for (const sample of ["ascii", "café", "中文", "😀🎉", "\ud800", "aé中😀"]) {
+      expect(utf8ByteLength(sample)).toBe(encoder.encode(sample).byteLength);
+    }
+
+    expect(
+      await formatStreamedRecordsForCopy(records, "json", stream, new AbortController().signal),
+    ).toBe('{\n  "n": 9007199254740993\n}');
+
+    expect(
+      await formatStreamedRecordsForCopy(
+        Array.from({ length: copyRecordLimit + 1 }, () => records[0]!),
+        "jsonl",
+        stream,
+        new AbortController().signal,
+      ),
+    ).toBeNull();
+
+    await expect(
+      formatStreamedRecordsForCopy(
+        records,
+        "jsonl",
+        async (_lines, onRecord) => {
+          await onRecord(records[1]!);
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(TypeError);
+
+    await expect(
+      formatStreamedRecordsForCopy(
+        records,
+        "jsonl",
+        async (_lines, onRecord) => {
+          await onRecord(records[0]!);
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(TypeError);
+
+    const exactArrLen = new TextEncoder().encode(arrayText!).byteLength;
+    expect(
+      await formatStreamedRecordsForCopy(
+        records,
+        "array",
+        stream,
+        new AbortController().signal,
+        exactArrLen - 1,
+      ),
+    ).toBeNull();
+  });
+
+  it("flushes chunked file exports, emits heartbeats, and enforces format byte limits", async () => {
+    const payload = "x".repeat(70_000);
+    const lines = Array.from({ length: 5 }, (_, i) => JSON.stringify({ i, payload }));
+    const { file } = createStreamFile(lines.join("\n"), "big.jsonl");
+    let now = 0;
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => (now += 600));
+    const heartbeats = vi.fn();
+    try {
+      const jsonl = await exportSelectedLinesFromFile(
+        file,
+        Int32Array.from([1, 2, 3, 4, 5]),
+        parseJsonlRecordLine,
+        "jsonl",
+        10 * 1024 * 1024,
+        Int32Array.from([1, 2, 3, 4, 5]),
+        new AbortController().signal,
+        heartbeats,
+      );
+      expect(jsonl.chunks.length).toBeGreaterThan(1);
+      expect(jsonl.exportedCount).toBe(5);
+      expect(heartbeats).toHaveBeenCalled();
+
+      const singleJson = await exportSelectedLinesFromFile(
+        file,
+        Int32Array.from([1, 2]),
+        parseJsonlRecordLine,
+        "json",
+        10 * 1024 * 1024,
+        null,
+      );
+      expect(singleJson.exportedCount).toBe(2);
+      expect(JSON.parse(new TextDecoder().decode(singleJson.chunks[0])).i).toBe(0);
+
+      const { file: smallFile } = createStreamFile('{"a":1}\n{"b":2}', "small.jsonl");
+      await expect(
+        exportSelectedLinesFromFile(
+          smallFile,
+          Int32Array.from([1, 2]),
+          parseJsonlRecordLine,
+          "array",
+          14,
+          null,
+        ),
+      ).rejects.toBeInstanceOf(ExportSizeLimitError);
+
+      await expect(
+        exportSelectedLinesFromFile(
+          smallFile,
+          Int32Array.from([1]),
+          parseJsonlRecordLine,
+          "array",
+          20,
+          Int32Array.from([2]),
+        ),
+      ).rejects.toThrow(TypeError);
+
+      const emptyArray = await exportSelectedLinesFromFile(
+        smallFile,
+        Int32Array.from([]),
+        parseJsonlRecordLine,
+        "array",
+        10,
+        null,
+      );
+      expect(new TextDecoder().decode(emptyArray.chunks[0])).toBe("[]");
+
+      await expect(
+        exportSelectedLinesFromFile(
+          smallFile,
+          Int32Array.from([]),
+          parseJsonlRecordLine,
+          "array",
+          1,
+          null,
+        ),
+      ).rejects.toBeInstanceOf(ExportSizeLimitError);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

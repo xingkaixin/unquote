@@ -57,7 +57,7 @@ it("streams large records through the worker and waits for consumption before pa
     await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalledOnce());
     expect(onRecord).not.toHaveBeenCalled();
     const request = worker.postMessage.mock.calls[0]![0];
-    expect(request.lines).toEqual(new Map([[2, line]]));
+    expect("lines" in request ? request.lines : undefined).toEqual(new Map([[2, line]]));
     worker.respond({
       type: "result",
       requestId: request.requestId,

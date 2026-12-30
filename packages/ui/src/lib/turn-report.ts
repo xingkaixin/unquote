@@ -1,17 +1,24 @@
 import { hasJsonNodeChildren, stringifyJsonNodeWithLimits } from "@unquote/core";
 import type { JsonNode, JsonlRecord } from "@unquote/core";
 import type { AgentConversationEntry, AgentSession, AgentSessionModel } from "./agent-session";
-import { appendJsonPathSegment, parseTreePath } from "./path-codec";
+import { utf8ByteLength } from "./copy-limits";
+import {
+  buildPathTrie,
+  parseTreePath,
+  type PathTrieNode,
+  type TreePathSegment,
+} from "./path-codec";
 import type { PublishedSourceRevision } from "./published-source";
 import {
   fenced,
-  redactReportNode,
+  redactReportNodeWithTrie,
   reportBytesLimit,
   reportNodeLimit,
   reportRecordLimit,
   reportRedactionPaths,
   streamReportRecords,
 } from "./record-report";
+import { createYieldController } from "./yield-controller";
 
 export interface TurnReport {
   markdown: string;
@@ -34,20 +41,32 @@ const appendTo = <Key, Value>(map: Map<Key, Value[]>, key: Key, value: Value) =>
   else map.set(key, [value]);
 };
 
-const resolveContentNode = (root: JsonNode, path: string, redactedPaths: readonly string[]) => {
-  const segments = parseTreePath(path);
-  if (!segments) throw new Error("invalid-record");
+const resolveContentNode = (
+  root: JsonNode,
+  segments: readonly TreePathSegment[],
+  redactionTrie: PathTrieNode | null,
+) => {
   let node = root;
-  let current = "$";
-  for (const segment of segments) {
-    if (redactedPaths.includes(current)) return node;
-    if (!hasJsonNodeChildren(node) || (node.kind === "array") !== (segment.kind === "index"))
+  let trie = redactionTrie;
+  for (let index = 0; index < segments.length; index += 1) {
+    if (trie?.terminal) return node;
+    const segment = segments[index]!;
+    if (!hasJsonNodeChildren(node) || (node.kind === "array") !== (segment.kind === "index")) {
       throw new Error("invalid-record");
-    // SAFETY: The container kind matches the segment kind, so the key addresses a canonical child entry.
-    const child = (node.children as Record<string, JsonNode | undefined>)[segment.value];
+    }
+    let child: JsonNode | undefined;
+    if (node.kind === "array") {
+      const idx = Number(segment.value);
+      child = node.children[idx];
+      trie = trie?.indices?.get(idx) ?? null;
+    } else {
+      child = Object.hasOwn(node.children, segment.value)
+        ? node.children[segment.value]
+        : undefined;
+      trie = trie?.keys?.get(segment.value) ?? null;
+    }
     if (!child) throw new Error("invalid-record");
     node = child;
-    current = appendJsonPathSegment(current, segment);
   }
   return node;
 };
@@ -114,11 +133,24 @@ export const buildTurnReport = async (
     throw new Error("invalid-record");
 
   const paths = reportRedactionPaths(options.redactions);
-  const encoder = new TextEncoder();
-  let bytes = encoder.encode(options.notes).byteLength;
+  const redactionTrie = buildPathTrie(paths);
+  let bytes = utf8ByteLength(options.notes);
   if (bytes > reportBytesLimit) throw new RangeError("report-limit");
   const parts = new Map<string, string>();
+  const parsedPathCache = new Map<string, readonly TreePathSegment[]>();
   let redacted = 0;
+  const yielder = createYieldController();
+
+  const getParsedPath = (path: string) => {
+    let segments = parsedPathCache.get(path);
+    if (!segments) {
+      const parsed = parseTreePath(path);
+      if (!parsed) throw new Error("invalid-record");
+      segments = parsed;
+      parsedPathCache.set(path, segments);
+    }
+    return segments;
+  };
 
   const renderContent = (node: JsonNode) => {
     if (node.kind === "string") return fenced(node.value, "text");
@@ -135,23 +167,31 @@ export const buildTurnReport = async (
     source,
     selected,
     async (record) => {
-      const sanitized = await redactReportNode(record.node, paths, signal);
+      const sanitized = await redactReportNodeWithTrie(record.node, redactionTrie, signal, yielder);
       redacted += sanitized.redacted;
       for (const entry of entriesByLine.get(record.lineNumber) ?? []) {
         const sourcePaths = entry.item.block?.sourcePaths;
         if (!sourcePaths) throw new Error("invalid-record");
-        const body =
-          sourcePaths.length === 0
-            ? "_No readable content in the log._"
-            : sourcePaths
-                .map((path) => renderContent(resolveContentNode(sanitized.node, path, paths)))
-                .join("\n\n");
+        let body: string;
+        if (sourcePaths.length === 0) {
+          body = "_No readable content in the log._";
+        } else if (sourcePaths.length === 1) {
+          body = renderContent(
+            resolveContentNode(sanitized.node, getParsedPath(sourcePaths[0]!), redactionTrie),
+          );
+        } else {
+          body = sourcePaths
+            .map((path) =>
+              renderContent(resolveContentNode(sanitized.node, getParsedPath(path), redactionTrie)),
+            )
+            .join("\n\n");
+        }
         const title = partTitle(entry, model);
         const part =
           entry.item.role === "user" || entry.item.role === "assistant"
             ? `### ${title}\n\n${body}`
             : `<details>\n<summary>${escapeHtml(title)}</summary>\n\n${body}\n\n</details>`;
-        bytes += encoder.encode(part).byteLength;
+        bytes += utf8ByteLength(part);
         if (bytes > reportBytesLimit) throw new RangeError("report-limit");
         parts.set(entry.item.id, part);
       }

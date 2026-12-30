@@ -1,6 +1,6 @@
 import { SourceReadLimitError } from "./local-file-reader";
-import type { JsonNode, JsonlRecord, ParseResult } from "@unquote/core";
-import { isPreviewRecord, stringifyJsonNodeWithLimits } from "@unquote/core";
+import type { JsonlRecord, ParseResult } from "@unquote/core";
+import { stringifyJsonNodeWithLimits } from "@unquote/core";
 import {
   copyBytesLimit,
   copyRecordLimit,
@@ -9,37 +9,30 @@ import {
   normalizedByteLimit,
   utf8ByteLengthWithin,
 } from "./copy-limits";
+import {
+  copyNodeFor,
+  exportBytesLimit,
+  ExportSizeLimitError,
+  formatExportRecordBody,
+  type ExportOutputFormat,
+} from "./record-export-core";
+import { yieldToMain } from "./yield-controller";
 
 export {
   copyBytesLimit,
   copyRecordLimit,
+  exportBytesLimit,
+  ExportSizeLimitError,
   isCopyRecordCountAboveThreshold,
   isCopyTextAboveThreshold,
+  yieldToMain,
 };
 
 const copySliceMs = 8;
 
-const copyNodeFor = (record: JsonlRecord): JsonNode => {
-  if (isPreviewRecord(record) || (record.status === "failed" && record.rawLineTruncated)) {
-    throw new TypeError("Cannot export a preview record; load the full record first");
-  }
-  if (record.status !== "failed") {
-    return record.node;
-  }
+const maxCopyBatchSize = 64;
 
-  return {
-    kind: "object",
-    children: {
-      lineNumber: { kind: "number", value: record.lineNumber },
-      error: { kind: "string", value: record.error },
-      line: { kind: "number", value: record.errorMeta.line },
-      column: { kind: "number", value: record.errorMeta.column },
-      rawLine: { kind: "string", value: record.rawLine },
-      context: { kind: "string", value: record.errorMeta.context },
-      summary: { kind: "string", value: record.summary },
-    },
-  };
-};
+const copyBatchRecoveryThreshold = 8;
 
 class CopyPayloadWriter {
   private readonly chunks: string[] = [];
@@ -104,7 +97,7 @@ const appendIndentedRecord = (writer: CopyPayloadWriter, record: JsonlRecord) =>
 
 export const formatResolvedRecordsForCopy = async (
   records: JsonlRecord[],
-  format: "json" | "jsonl" | "array",
+  format: ExportOutputFormat,
   resolve: (records: JsonlRecord[]) => Promise<JsonlRecord[]>,
   signal: AbortSignal,
   byteLimit = copyBytesLimit,
@@ -118,22 +111,36 @@ export const formatResolvedRecordsForCopy = async (
   }
   let batch: JsonlRecord[] = [];
   let batchStart = 0;
+  let batchSize = format === "json" ? 1 : maxCopyBatchSize;
+  let cleanStreak = 0;
   let yieldAt = performance.now() + copySliceMs;
   for (let index = 0; index < records.length; index += 1) {
     signal.throwIfAborted();
     if (index >= batchStart + batch.length) {
-      let batchSize = format === "json" ? 1 : 64;
       batchStart = index;
+      let overflowed = false;
       while (true) {
         const candidates = records.slice(index, index + batchSize);
         try {
           const resolved = await resolve(candidates);
           batch = candidates.map((record, offset) => resolved[offset] ?? record);
+          if (overflowed) {
+            cleanStreak = 0;
+          } else if (format !== "json" && batchSize < maxCopyBatchSize) {
+            cleanStreak += 1;
+            const requiredStreak = batchSize < copyBatchRecoveryThreshold ? 1 : 2;
+            if (cleanStreak >= requiredStreak) {
+              batchSize = Math.min(maxCopyBatchSize, batchSize * 2);
+              cleanStreak = 0;
+            }
+          }
           break;
         } catch (error) {
           signal.throwIfAborted();
           if (!(error instanceof SourceReadLimitError) || candidates.length === 1) throw error;
           batchSize = Math.max(1, Math.floor(candidates.length / 2));
+          overflowed = true;
+          cleanStreak = 0;
         }
       }
     }
@@ -171,9 +178,97 @@ export const formatResolvedRecordsForCopy = async (
   return writer.finish();
 };
 
-// Yield the main thread so a long stringify doesn't freeze the UI (toasts,
-// spinners stay live). Resolves on the next macrotask.
-export const yieldToMain = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+class CopyLimitExceededSignal extends Error {
+  constructor() {
+    super("Copy byte limit exceeded");
+  }
+}
+
+export const formatStreamedRecordsForCopy = async (
+  records: JsonlRecord[],
+  format: ExportOutputFormat,
+  stream: (
+    lineNumbers: ReadonlySet<number>,
+    onRecord: (record: JsonlRecord) => void | Promise<void>,
+    signal: AbortSignal,
+    maxBytes?: number,
+    maxLineBytes?: number,
+  ) => Promise<void>,
+  signal: AbortSignal,
+  byteLimit = copyBytesLimit,
+): Promise<string | null> => {
+  if (isCopyRecordCountAboveThreshold(records.length)) {
+    return null;
+  }
+  const writer = new CopyPayloadWriter(byteLimit);
+  if (format === "array" && !writer.append(records.length ? "[\n" : "[]")) {
+    return null;
+  }
+  if (records.length === 0) {
+    if (format === "json" && !writer.append("null")) {
+      return null;
+    }
+    return writer.finish();
+  }
+
+  let index = 0;
+  let yieldAt = performance.now() + copySliceMs;
+  const targetRecords = format === "json" ? records.slice(0, 1) : records;
+  const lineNumbers = new Set(targetRecords.map((record) => record.lineNumber));
+  try {
+    await stream(
+      lineNumbers,
+      async (record) => {
+        signal.throwIfAborted();
+        if (format === "json" && index > 0) {
+          return;
+        }
+        const expected = targetRecords[index];
+        if (!expected || record.lineNumber !== expected.lineNumber) {
+          throw new TypeError(
+            `Expected record line ${expected?.lineNumber ?? "none"}, received ${record.lineNumber}`,
+          );
+        }
+        const separator = format === "array" ? ",\n" : "\n";
+        if (index > 0 && !writer.append(separator)) {
+          throw new CopyLimitExceededSignal();
+        }
+        const appended =
+          format === "array"
+            ? appendIndentedRecord(writer, record)
+            : appendRecord(writer, record, format === "json" ? 2 : 0);
+        if (!appended) {
+          throw new CopyLimitExceededSignal();
+        }
+        index += 1;
+        if (format === "json") {
+          return;
+        }
+        if (performance.now() >= yieldAt) {
+          await yieldToMain();
+          signal.throwIfAborted();
+          yieldAt = performance.now() + copySliceMs;
+        }
+      },
+      signal,
+      undefined,
+      normalizedByteLimit(byteLimit),
+    );
+  } catch (error) {
+    if (error instanceof CopyLimitExceededSignal) {
+      return null;
+    }
+    throw error;
+  }
+  signal.throwIfAborted();
+  if (format !== "json" && index < records.length) {
+    throw new TypeError(`Record line ${records[index]!.lineNumber} was not found`);
+  }
+  if (format === "array" && records.length && !writer.append("\n]")) {
+    return null;
+  }
+  return writer.finish();
+};
 
 export const exportChunkSize = 200;
 
@@ -189,21 +284,16 @@ export interface ExportPartsBuilder {
   finish: () => BlobPart[];
 }
 
-export const exportBytesLimit = 64 * 1024 * 1024;
-
-export class ExportSizeLimitError extends Error {
-  constructor() {
-    super("Export exceeds the byte limit");
-  }
-}
-
 const createExportPartsBuilder = (
-  format: "json" | "jsonl" | "array",
+  format: ExportOutputFormat,
   byteLimit: number,
 ): ExportPartsBuilder => {
   const parts: BlobPart[] = [];
   let remainingBytes = normalizedByteLimit(byteLimit);
   let count = 0;
+  let lastBodyText: string | null = null;
+  let lastBodyBytes = 0;
+
   const requireBytes = (value: string) => {
     const bytes = utf8ByteLengthWithin(value, remainingBytes);
     if (bytes === null) {
@@ -211,45 +301,42 @@ const createExportPartsBuilder = (
     }
     return bytes;
   };
-  const append = (value: string) => {
-    remainingBytes -= requireBytes(value);
+  const append = (value: string, knownBytes?: number) => {
+    const bytes =
+      knownBytes !== undefined
+        ? knownBytes <= remainingBytes
+          ? knownBytes
+          : (() => {
+              throw new ExportSizeLimitError();
+            })()
+        : requireBytes(value);
+    remainingBytes -= bytes;
     if (value) {
       parts.push(value);
     }
   };
   return {
     bodyFor(record) {
-      const serialized = boundedRecordText(record, format === "jsonl" ? 0 : 2, remainingBytes);
-      if (!serialized.complete) {
-        throw new ExportSizeLimitError();
-      }
-      if (format !== "array") {
-        return serialized.text;
-      }
-
-      let indentationBytes = 2;
-      for (
-        let newline = serialized.text.indexOf("\n");
-        newline >= 0;
-        newline = serialized.text.indexOf("\n", newline + 1)
-      ) {
-        indentationBytes += 2;
-      }
-      if (
-        indentationBytes > remainingBytes ||
-        utf8ByteLengthWithin(serialized.text, remainingBytes - indentationBytes) === null
-      ) {
-        throw new ExportSizeLimitError();
-      }
-      return `  ${serialized.text.replace(/\n/g, "\n  ")}`;
+      const result = formatExportRecordBody(record, format, remainingBytes);
+      lastBodyText = result.text;
+      lastBodyBytes = result.byteLength;
+      return result.text;
     },
     addBody(body) {
       if (format === "json" && count > 0) {
+        lastBodyText = null;
         return;
       }
       const prefix = format === "array" ? (count === 0 ? "[\n" : ",\n") : count > 0 ? "\n" : "";
-      append(prefix);
-      append(body);
+      append(prefix, prefix.length);
+      if (body === lastBodyText) {
+        const knownBytes = lastBodyBytes;
+        lastBodyText = null;
+        append(body, knownBytes);
+      } else {
+        lastBodyText = null;
+        append(body);
+      }
       count += 1;
     },
     finish() {
