@@ -5,7 +5,7 @@ import { Tabs, TabsList, TabsTrigger } from "../src/components/tabs";
 afterEach(cleanup);
 
 describe("TabsTrigger", () => {
-  it("paints the active tab with the solid accent fill", () => {
+  it("elevates the active tab inside the segmented track", () => {
     render(() => (
       <Tabs value="json">
         <TabsList>
@@ -18,10 +18,14 @@ describe("TabsTrigger", () => {
     const active = screen.getByRole("tab", { name: "JSONL" });
     const inactive = screen.getByRole("tab", { name: "AGENT" });
 
-    expect(active).toHaveClass("data-active:bg-accent", "data-active:text-white");
+    expect(active).toHaveClass(
+      "uq-tab-trigger",
+      "data-active:bg-surface-100",
+      "data-active:text-text-primary",
+    );
     expect(active).toHaveAttribute("data-active");
-    // The accent fill is a data-active variant, so only the attribute tells the
-    // two tabs apart: both carry the resting classes in their class list.
+    // The active surface is a data-active variant, so only the attribute tells
+    // the two tabs apart: both carry the resting classes in their class list.
     expect(inactive).not.toHaveAttribute("data-active");
   });
 });

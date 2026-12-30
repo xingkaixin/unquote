@@ -15,7 +15,7 @@ export const recordRailVirtualizationThreshold = 160;
 
 // Rows are three truncated lines, so the virtualizer runs without measuring
 // them — which only holds while the rendered row is exactly this tall.
-export const railRowHeight = 86;
+export const railRowHeight = 76;
 
 // The rail always paints the four real RecordInsight kinds plus `error` for
 // records that never parsed; the agent-only six-way category split is not
@@ -78,16 +78,25 @@ const RailRow = (props: RailRowProps) => {
         onClick={() => props.onSelect(props.record)}
         style={{ height: `${railRowHeight}px` }}
         class={[
-          "flex w-full gap-2.5 overflow-hidden border-b border-l-[3px] border-b-border px-3.5 py-[11px] text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
+          "flex w-full gap-2 overflow-hidden border-b border-l-[3px] border-b-border px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
           props.active
             ? "border-l-accent bg-accent-soft"
-            : "border-l-transparent hover:bg-surface-200",
+            : "border-l-transparent hover:bg-surface-50",
         ]}
       >
-        <span class="min-w-[2.25rem] shrink-0 whitespace-nowrap pt-px font-mono text-[11px] tabular-nums text-text-tertiary">
+        <span
+          class={[
+            "min-w-[2.25rem] shrink-0 whitespace-nowrap pt-px font-mono text-[11px] tabular-nums",
+            props.active
+              ? "font-medium text-accent"
+              : parsed()
+                ? "text-text-tertiary"
+                : "text-error",
+          ]}
+        >
           #{props.record.lineNumber}
         </span>
-        <span class="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span class="flex min-w-0 flex-1 flex-col gap-0.5">
           <span class="flex items-center justify-between gap-2">
             <Show when={props.insight?.event}>
               {(eventName) => (
@@ -101,7 +110,12 @@ const RailRow = (props: RailRowProps) => {
                 </span>
               )}
             </Show>
-            <span class="uq-label ml-auto flex shrink-0 items-center gap-1.5">
+            <span
+              class={[
+                "ml-auto flex shrink-0 items-center gap-1.5 text-[10.5px] font-medium",
+                parsed() ? "text-text-tertiary" : "text-error",
+              ]}
+            >
               <span
                 class="size-[7px] shrink-0 rounded-full"
                 style={{ background: kindDot[kind()] }}
@@ -112,7 +126,7 @@ const RailRow = (props: RailRowProps) => {
           <span class="truncate text-[12px] text-text-secondary">
             {props.insight?.title ?? props.record.summary}
           </span>
-          <span class="truncate font-mono text-[10px] text-text-tertiary">{meta()}</span>
+          <span class="truncate font-mono text-[10.5px] text-text-tertiary">{meta()}</span>
         </span>
       </button>
     </div>

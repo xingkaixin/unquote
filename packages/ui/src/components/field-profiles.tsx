@@ -27,20 +27,20 @@ export const FieldProfiles = (props: FieldProfilesProps) => {
     <section class="space-y-2">
       <h3 class="text-sm font-semibold">{t("profile.title")}</h3>
       <p class="text-xs text-text-secondary">{t("profile.description")}</p>
-      <div class="overflow-x-auto">
-        <table class="w-full border-collapse text-left text-xs">
+      <div class="overflow-x-auto rounded-md border border-border">
+        <table class="w-full border-collapse text-left text-xs tabular-nums">
           <caption class="sr-only">{t("profile.title")}</caption>
           <thead>
-            <tr>
-              <th scope="col" class="border-b border-border p-2">
+            <tr class="bg-surface-50 text-text-secondary">
+              <th scope="col" class="border-b border-border p-2 font-semibold">
                 {t("table.path")}
               </th>
-              <th scope="col" class="border-b border-border p-2">
+              <th scope="col" class="border-b border-border p-2 font-semibold">
                 {t("profile.present")}
               </th>
               <For each={kinds}>
                 {(kind) => (
-                  <th scope="col" class="border-b border-border p-2">
+                  <th scope="col" class="border-b border-border p-2 font-semibold">
                     {t(`profile.${kind}`)}
                   </th>
                 )}
@@ -50,11 +50,11 @@ export const FieldProfiles = (props: FieldProfilesProps) => {
           <tbody>
             <For each={props.profiles}>
               {(profile, index) => (
-                <tr>
-                  <th scope="row" class="border-b border-border p-2 font-mono font-normal">
+                <tr class="hover:bg-surface-50">
+                  <th scope="row" class="border-b border-border p-2 font-mono font-medium">
                     {props.columns[index()]?.path}
                   </th>
-                  <td class="whitespace-nowrap border-b border-border p-2">
+                  <td class="whitespace-nowrap border-b border-border p-2 font-mono">
                     {profile.present} / {profile.total}
                     {profile.total
                       ? ` (${((profile.present / profile.total) * 100).toFixed(1)}%)`
@@ -62,10 +62,10 @@ export const FieldProfiles = (props: FieldProfilesProps) => {
                   </td>
                   <For each={kinds}>
                     {(kind) => (
-                      <td class="border-b border-border p-2">
+                      <td class="border-b border-border p-2 font-mono">
                         <button
                           type="button"
-                          class="text-accent underline focus-visible:outline-2 focus-visible:outline-accent disabled:text-text-tertiary disabled:no-underline"
+                          class="rounded-xs bg-accent-soft px-1.5 py-0.5 text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent disabled:text-text-tertiary disabled:no-underline"
                           disabled={!profile.counts[kind]}
                           aria-label={`${props.columns[index()]?.path}: ${t(`profile.${kind}`)} (${profile.counts[kind]})`}
                           onClick={() => props.onSelect(index(), kind)}

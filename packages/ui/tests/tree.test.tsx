@@ -46,6 +46,7 @@ describe("tree paths", () => {
       "kind",
       "node",
       "pathText",
+      "stringifiedDepth",
       "valueLabel",
       "wasStringified",
     ]);

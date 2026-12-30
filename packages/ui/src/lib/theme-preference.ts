@@ -5,8 +5,8 @@ export const themeStorageKey = "unquote-theme";
 export const themeMediaQuery = "(prefers-color-scheme: dark)";
 
 const themeColors = {
-  light: "#f4f5f6",
-  dark: "#0d0f11",
+  light: "#f3f5f8",
+  dark: "#0c0e12",
 } as const;
 
 const isTheme = (value: string | null): value is Theme =>

@@ -112,7 +112,7 @@ export const TabsList = (props: JSX.HTMLAttributes<HTMLDivElement>) => {
       }}
       onKeyDown={handleKeyDown}
       class={cn(
-        "inline-flex h-7 items-center whitespace-nowrap rounded-md border border-border-medium bg-surface-100 p-0",
+        "inline-flex h-7 items-center gap-0.5 whitespace-nowrap rounded-md border border-border bg-surface-200 p-0.5",
         typeof props.class === "string" ? props.class : undefined,
       )}
       {...rest}
@@ -145,7 +145,7 @@ export const TabsTrigger = (props: TabsTriggerProps) => {
       data-fluid-hover-item=""
       tabindex={isTabbable() ? 0 : -1}
       class={cn(
-        "inline-flex h-full items-center rounded-md px-2 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-text-secondary outline-none transition-[color,background-color] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent data-active:bg-accent data-active:text-white sm:px-4",
+        "uq-tab-trigger inline-flex h-full items-center rounded-sm px-2.5 py-1 text-xs font-medium text-text-secondary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent data-active:bg-surface-100 data-active:text-text-primary sm:px-3",
         typeof props.class === "string" ? props.class : undefined,
       )}
       onFocus={(event) => {

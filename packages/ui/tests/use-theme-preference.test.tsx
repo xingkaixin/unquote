@@ -21,7 +21,7 @@ describe("useThemePreference", () => {
     localStorage.clear();
     document.documentElement.classList.remove("dark");
     document.documentElement.style.colorScheme = "";
-    document.head.innerHTML = '<meta name="theme-color" content="#f4f5f6" />';
+    document.head.innerHTML = '<meta name="theme-color" content="#f3f5f8" />';
     systemMatches = false;
     changeListener = null;
     Object.defineProperty(window, "matchMedia", {
@@ -39,7 +39,7 @@ describe("useThemePreference", () => {
     expect(document.documentElement).toHaveStyle({ colorScheme: "dark" });
     expect(document.querySelector('meta[name="theme-color"]')).toHaveAttribute(
       "content",
-      "#0d0f11",
+      "#0c0e12",
     );
   });
 
@@ -90,7 +90,7 @@ describe("useThemePreference", () => {
     expect(document.documentElement).toHaveStyle({ colorScheme: "light" });
     expect(document.querySelector('meta[name="theme-color"]')).toHaveAttribute(
       "content",
-      "#f4f5f6",
+      "#f3f5f8",
     );
   });
 
@@ -143,7 +143,7 @@ describe("useThemePreference", () => {
     expect(document.documentElement).toHaveStyle({ colorScheme: "dark" });
     expect(document.querySelector('meta[name="theme-color"]')).toHaveAttribute(
       "content",
-      "#0d0f11",
+      "#0c0e12",
     );
 
     unmount();
@@ -152,26 +152,26 @@ describe("useThemePreference", () => {
 
   it("syncs media-scoped theme-color tags for explicit overrides and system mode", () => {
     document.head.innerHTML =
-      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f5f6" />' +
-      '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0f11" />';
+      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f8" />' +
+      '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0c0e12" />';
     const { result } = renderHook(() => useThemePreference());
     const metas = () =>
       Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')).map(
         (m) => m.content,
       );
 
-    expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
+    expect(metas()).toEqual(["#f3f5f8", "#0c0e12"]);
     result.setTheme("dark");
     flush();
-    expect(metas()).toEqual(["#0d0f11", "#0d0f11"]);
+    expect(metas()).toEqual(["#0c0e12", "#0c0e12"]);
     expect(document.documentElement.dataset.theme).toBe("dark");
     result.setTheme("light");
     flush();
-    expect(metas()).toEqual(["#f4f5f6", "#f4f5f6"]);
+    expect(metas()).toEqual(["#f3f5f8", "#f3f5f8"]);
     expect(document.documentElement.dataset.theme).toBe("light");
     result.setTheme("system");
     flush();
-    expect(metas()).toEqual(["#f4f5f6", "#0d0f11"]);
+    expect(metas()).toEqual(["#f3f5f8", "#0c0e12"]);
     expect(document.documentElement.dataset.theme).toBeUndefined();
   });
 

@@ -34,6 +34,7 @@ const makeRow = (
   valueLabel: "",
   wasStringified: false,
   insideStringified: false,
+  stringifiedDepth: 0,
   expanded: false,
   node: makeNode(overrides.kind),
   ...overrides,

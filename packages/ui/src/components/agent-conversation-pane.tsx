@@ -40,9 +40,9 @@ const statusLabel: Record<AgentToolStatus, MessageKey> = {
 };
 
 const statusTone: Record<AgentToolStatus, string> = {
-  pending: "border-border-medium text-text-tertiary",
-  completed: "border-success text-success",
-  failed: "border-error text-error",
+  pending: "border-transparent bg-surface-200 text-text-tertiary",
+  completed: "border-transparent bg-success-soft text-success",
+  failed: "border-transparent bg-error-soft text-error",
 };
 
 interface ToolField {
@@ -81,17 +81,17 @@ const ToolCard = (props: {
   const fields = createMemo(() => (props.expanded ? parseToolFields(props.block.text) : null));
 
   return (
-    <div class="overflow-hidden rounded-lg border border-border bg-surface-100">
+    <div class="overflow-hidden rounded-md border border-border-medium bg-surface-100">
       <button
         type="button"
         data-agent-tool-card=""
         aria-label={props.selectLabel}
         aria-pressed={props.expanded ? "true" : "false"}
-        class="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+        class="flex w-full items-center gap-2.5 bg-surface-50 px-3.5 py-2.5 text-left hover:bg-surface-200 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
         onClick={() => props.onToggle()}
       >
         <span class="shrink-0 font-mono text-[12px] text-accent">{props.expanded ? "▾" : "▸"}</span>
-        <span class="shrink-0 whitespace-nowrap font-mono text-[12.5px] font-medium text-text-primary">
+        <span class="shrink-0 whitespace-nowrap font-mono text-[12px] font-semibold text-text-primary">
           {props.title}
         </span>
         <span class="min-w-0 flex-1 truncate font-mono text-[11.5px] text-text-secondary">
@@ -99,7 +99,7 @@ const ToolCard = (props: {
         </span>
         <span
           class={[
-            "shrink-0 whitespace-nowrap rounded-xs border px-1.5 py-0.5 font-mono text-[10.5px]",
+            "shrink-0 whitespace-nowrap rounded-xs border px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
             statusTone[props.status],
           ]}
         >
@@ -107,7 +107,7 @@ const ToolCard = (props: {
         </span>
       </button>
       <Show when={props.expanded}>
-        <div class="flex flex-col gap-2.5 border-t border-border bg-surface-50 px-3.5 py-3">
+        <div class="flex flex-col gap-2.5 border-t border-border bg-surface-100 px-3.5 py-3">
           <Show
             when={fields()}
             fallback={
@@ -221,10 +221,14 @@ const ConversationTurn = (props: {
         fallback={
           <div
             class={[
-              "w-full select-text whitespace-pre-wrap break-words border-l-2 py-0.5 pl-4 text-left text-[15px] leading-[26px]",
+              "w-full select-text whitespace-pre-wrap break-words rounded-md border border-border bg-surface-100 px-3.5 py-2.5 text-left text-sm leading-[23px]",
               props.selected
-                ? "border-l-accent text-text-primary"
-                : "border-l-border text-text-secondary",
+                ? "border-l-[3px] border-l-accent text-text-primary"
+                : props.entry.item.role === "user"
+                  ? "border-l-[3px] border-l-code-boolean text-text-primary"
+                  : props.entry.item.role === "assistant"
+                    ? "border-l-[3px] border-l-success text-text-primary"
+                    : "bg-surface-50 text-text-secondary",
             ]}
             onClick={() => {
               if (!window.getSelection?.()?.toString()) {
@@ -258,7 +262,7 @@ const TurnHeader = (props: {
 }) => {
   const i18n = useTranslation();
   return (
-    <label class="inline-flex items-center gap-2 pb-3">
+    <label class="mb-2 inline-flex items-center gap-2 border-b border-border pb-2">
       <input
         type="checkbox"
         class="size-3.5"
@@ -266,7 +270,9 @@ const TurnHeader = (props: {
         aria-label={i18n.t("turnReport.selectTurn", { turn: props.turn })}
         onChange={() => props.onToggle(props.turn)}
       />
-      <span class="uq-label">{i18n.t("agent.turn", { turn: props.turn })}</span>
+      <span class="text-[12px] font-semibold text-text-primary">
+        {i18n.t("agent.turn", { turn: props.turn })}
+      </span>
     </label>
   );
 };

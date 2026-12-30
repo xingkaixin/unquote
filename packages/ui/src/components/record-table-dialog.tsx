@@ -207,6 +207,7 @@ export const RecordTableDialog = (props: RecordTableDialogProps) => {
                   {t("table.add")}
                 </Button>
                 <Button
+                  variant="secondary"
                   size="sm"
                   disabled={busy() || !props.records.length}
                   onClick={() => void scan()}
@@ -284,17 +285,17 @@ export const RecordTableDialog = (props: RecordTableDialogProps) => {
                         }}
                       />
                       <p class="text-xs text-text-tertiary">{t("table.csvHint")}</p>
-                      <div class="overflow-x-auto">
-                        <table class="w-full border-collapse text-left font-mono text-xs">
+                      <div class="overflow-x-auto rounded-md border border-border">
+                        <table class="w-full border-collapse text-left font-mono text-xs tabular-nums">
                           <caption class="sr-only">{t("table.title")}</caption>
                           <thead>
-                            <tr>
-                              <th scope="col" class="border-b border-border p-2">
+                            <tr class="bg-surface-50 text-text-secondary">
+                              <th scope="col" class="border-b border-border p-2 font-semibold">
                                 {t("table.line")}
                               </th>
                               <For each={tableResult().columns}>
                                 {(column) => (
-                                  <th scope="col" class="border-b border-border p-2">
+                                  <th scope="col" class="border-b border-border p-2 font-semibold">
                                     {column.path}
                                   </th>
                                 )}
@@ -304,11 +305,11 @@ export const RecordTableDialog = (props: RecordTableDialogProps) => {
                           <tbody>
                             <For each={pagedRows()}>
                               {(row) => (
-                                <tr>
+                                <tr class="hover:bg-surface-50">
                                   <th scope="row" class="border-b border-border p-2">
                                     <button
                                       type="button"
-                                      class="text-accent underline focus-visible:outline-2 focus-visible:outline-accent"
+                                      class="rounded-xs bg-accent-soft px-1.5 py-0.5 font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
                                       onClick={() => {
                                         props.onOpenRecord(row.recordId);
                                         props.onClose();

@@ -260,11 +260,11 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
   };
 
   return (
-    <div class="flex flex-col gap-3.5">
+    <div class="flex flex-col gap-3">
       <div
         class={cn(
-          "flex flex-col gap-3 rounded-lg border border-dashed p-4 transition-[background-color,border-color]",
-          isDraggingFile() ? "border-accent bg-accent-soft" : "border-border-medium bg-surface-50",
+          "uq-shadow-sm flex flex-col overflow-hidden rounded-lg border border-dashed",
+          isDraggingFile() ? "border-accent bg-accent-soft" : "border-border-medium bg-surface-100",
         )}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
@@ -272,8 +272,41 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
         onDragEnd={resetDragState}
         onDrop={handleDrop}
       >
-        <div class="flex items-center gap-2.5">
-          <span class={cn("uq-label", isDraggingFile() && "text-accent")}>
+        <div class="flex flex-wrap items-center gap-2 border-b border-border bg-surface-50 px-3.5 py-2">
+          <div
+            class="inline-flex h-7 items-center gap-0.5 rounded-md border border-border bg-surface-200 p-0.5"
+            role="group"
+            aria-label={t("input.modeLabel")}
+          >
+            <For each={modeOptions}>
+              {(option) => (
+                <button
+                  type="button"
+                  aria-pressed={mode() === option ? "true" : "false"}
+                  translate={option === "auto" ? undefined : "no"}
+                  class={cn(
+                    "inline-flex h-full items-center rounded-sm px-2.5 text-[11.5px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    option !== "auto" && "font-mono",
+                    mode() === option
+                      ? "uq-shadow-sm bg-surface-100 text-text-primary"
+                      : "text-text-secondary hover:text-text-primary",
+                  )}
+                  onClick={() => {
+                    invalidateCandidateAcquisition();
+                    setMode(option);
+                  }}
+                >
+                  {t(`input.mode.${option}`)}
+                </button>
+              )}
+            </For>
+          </div>
+          <span
+            class={cn(
+              "hidden text-[11.5px] sm:inline",
+              isDraggingFile() ? "font-medium text-accent" : "text-text-tertiary",
+            )}
+          >
             {t(isDraggingFile() ? "input.dropRelease" : "input.dropIdle")}
           </span>
           <span class="flex-1" />
@@ -291,16 +324,16 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
           spellcheck={false}
           placeholder={t("input.placeholder")}
           class={cn(
-            "uq-area w-full resize-none rounded-md border border-border bg-surface-100 p-3 font-mono text-[12px] leading-5 text-text-primary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+            "uq-area w-full resize-none bg-surface-100 px-3.5 py-3 font-mono text-[12px] leading-5 text-text-primary outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
             props.textareaClassName,
           )}
         />
-        <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-2.5 border-t border-border bg-surface-50 px-3.5 py-2.5">
           <Button
             type="button"
             variant="outline"
             size={null}
-            class="h-8 gap-2 px-3.5"
+            class="h-8 gap-2 px-3"
             onClick={() => {
               invalidateCandidateAcquisition();
               fileInputEl?.click();
@@ -319,15 +352,19 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
             tabindex={-1}
             onChange={handleFileInputChange}
           />
-          <span class="flex-1" />
           <span
             class={cn(
-              "font-mono text-[11px]",
-              detection().kind === "invalid" ? "text-error" : "text-text-tertiary",
+              "rounded-xs px-2 py-0.5 font-mono text-[11px]",
+              detection().kind === "invalid"
+                ? "bg-error-soft text-error"
+                : detection().kind === "empty"
+                  ? "text-text-tertiary"
+                  : "border border-unquote bg-unquote-soft text-unquote",
             )}
           >
             {detectionHint(detection(), t)}
           </span>
+          <span class="flex-1" />
           <Button
             type="button"
             variant="secondary"
@@ -339,58 +376,33 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
             {t("import.parse")}
           </Button>
         </div>
-        <div
-          class="flex flex-wrap items-center gap-2"
-          role="group"
-          aria-label={t("samples.ariaLabel")}
-        >
-          <span class="uq-label mr-0.5">{t("samples.label")}</span>
-          <For each={props.samples}>
-            {(sample) => (
-              <Button
-                type="button"
-                variant="outline"
-                size={null}
-                radius="sm"
-                class="h-7 gap-2 px-2.5 text-[10px]"
-                onClick={() => {
-                  invalidateCandidateAcquisition();
-                  props.onSampleSelect(sample);
-                }}
-              >
-                <FileCodeIcon class="size-3" />
-                <span>{sample.label}</span>
-              </Button>
-            )}
-          </For>
-        </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2.5">
-        <span class="uq-label">{t("import.formatLabel")}</span>
-        <div class="flex items-center gap-1.5" role="group" aria-label={t("input.modeLabel")}>
-          <For each={modeOptions}>
-            {(option) => (
-              <Button
-                type="button"
-                variant={mode() === option ? "selected" : "outline"}
-                size={null}
-                radius="sm"
-                class="h-7 gap-2 px-2.5 font-mono"
-                aria-pressed={mode() === option ? "true" : "false"}
-                translate={option === "auto" ? undefined : "no"}
-                onClick={() => {
-                  invalidateCandidateAcquisition();
-                  setMode(option);
-                }}
-              >
-                {t(`input.mode.${option}`)}
-              </Button>
-            )}
-          </For>
-        </div>
-        <span class="flex-1" />
-        <span class="text-[11.5px] text-text-tertiary">{t("import.formatHint")}</span>
+      <div
+        class="flex flex-wrap items-center gap-1.5"
+        role="group"
+        aria-label={t("samples.ariaLabel")}
+      >
+        <span class="mr-1 text-[11.5px] font-medium text-text-tertiary">{t("samples.label")}</span>
+        <For each={props.samples}>
+          {(sample) => (
+            <Button
+              type="button"
+              variant="outline"
+              size={null}
+              radius="sm"
+              class="h-7 gap-1.5 px-2.5 text-[11.5px] text-text-secondary hover:border-accent hover:bg-accent-soft hover:text-accent"
+              onClick={() => {
+                invalidateCandidateAcquisition();
+                props.onSampleSelect(sample);
+              }}
+            >
+              <FileCodeIcon class="size-3" />
+              <span>{sample.label}</span>
+            </Button>
+          )}
+        </For>
       </div>
+      <p class="m-0 text-[11.5px] text-text-tertiary">{t("import.formatHint")}</p>
     </div>
   );
 };

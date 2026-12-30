@@ -233,6 +233,7 @@ export const JsonDiffDialog = (props: JsonDiffDialogProps) => {
                 onChange={(event) => updateIgnored(event.currentTarget.value)}
               />
               <Button
+                variant="secondary"
                 size="sm"
                 disabled={busy() || inputs().some((input) => !input.trim())}
                 onClick={() => void compare()}
@@ -263,10 +264,10 @@ export const JsonDiffDialog = (props: JsonDiffDialogProps) => {
                         <table class="w-full table-fixed border-collapse text-left text-xs">
                           <caption class="sr-only">{t("diff.title")}</caption>
                           <thead>
-                            <tr>
+                            <tr class="bg-surface-50 text-text-secondary">
                               <For each={diffHeaderKeys}>
                                 {(key) => (
-                                  <th scope="col" class="border-b border-border p-2">
+                                  <th scope="col" class="border-b border-border p-2 font-semibold">
                                     {t(key)}
                                   </th>
                                 )}
@@ -281,14 +282,42 @@ export const JsonDiffDialog = (props: JsonDiffDialogProps) => {
                                     scope="row"
                                     class="border-b border-border p-2 text-left align-top font-normal"
                                   >
-                                    <code class="break-all">{change.path}</code>
-                                    <span class="mt-1 block text-accent">
+                                    <code class="break-all font-mono font-medium text-text-primary">
+                                      {change.path}
+                                    </code>
+                                    <span
+                                      class={[
+                                        "mt-1 inline-flex rounded-xs px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
+                                        change.kind === "added"
+                                          ? "bg-success-soft text-success"
+                                          : change.kind === "removed"
+                                            ? "bg-error-soft text-error"
+                                            : change.kind === "type"
+                                              ? "bg-surface-200 text-code-boolean"
+                                              : "bg-accent-soft text-warning",
+                                      ]}
+                                    >
                                       {t(`diff.${change.kind}`)}
                                     </span>
                                   </th>
                                   <For each={[change.before, change.after]}>
-                                    {(value) => (
-                                      <td class="border-b border-border p-2 align-top">
+                                    {(value, colIndex) => (
+                                      <td
+                                        class={[
+                                          "border-b border-border p-2 align-top font-mono",
+                                          colIndex() === 0 &&
+                                          (change.kind === "removed" ||
+                                            change.kind === "changed" ||
+                                            change.kind === "type")
+                                            ? "bg-error-soft text-error"
+                                            : colIndex() === 1 &&
+                                                (change.kind === "added" ||
+                                                  change.kind === "changed" ||
+                                                  change.kind === "type")
+                                              ? "bg-success-soft text-success"
+                                              : "",
+                                        ]}
+                                      >
                                         <pre class="whitespace-pre-wrap break-all">
                                           {value.text}
                                         </pre>

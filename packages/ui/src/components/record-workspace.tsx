@@ -18,31 +18,33 @@ export const RecordWorkspace = (props: RecordWorkspaceProps) => {
 
   return (
     <div class="flex min-h-0 flex-1 flex-col">
-      <RecordFilterBar
-        mode={props.model.filter.mode}
-        onChange={(mode) => props.model.intent.setFilter(mode)}
-        shown={props.model.filter.shown}
-        total={props.model.filter.total}
-        nestedScope={props.model.filter.nestedScope}
-      />
       <WorkspaceColumns
         isDesktop={props.isDesktop}
         isCompact={props.isCompact}
         bottomBarInset={props.bottomBarInset}
-        leftWidth={340}
+        leftWidth={288}
         leftLabel={t("rail.records")}
-        rightWidth={310}
-        leftMobileHeight="30vh"
+        rightWidth={304}
+        leftMobileHeight="34vh"
         rightLabel={t("inspector.title")}
         left={
-          <RecordRail
-            records={props.model.records.visible}
-            recordInsights={props.model.records.insights}
-            turnIndexByRecordId={props.model.records.turnIndexByRecordId}
-            activeRecordId={props.model.active.id}
-            scrollIntent={props.model.scrollIntent}
-            onSelect={(record) => props.model.intent.selectRecord(record)}
-          />
+          <div class="flex min-h-0 flex-1 flex-col">
+            <RecordFilterBar
+              mode={props.model.filter.mode}
+              onChange={(mode) => props.model.intent.setFilter(mode)}
+              shown={props.model.filter.shown}
+              total={props.model.filter.total}
+              nestedScope={props.model.filter.nestedScope}
+            />
+            <RecordRail
+              records={props.model.records.visible}
+              recordInsights={props.model.records.insights}
+              turnIndexByRecordId={props.model.records.turnIndexByRecordId}
+              activeRecordId={props.model.active.id}
+              scrollIntent={props.model.scrollIntent}
+              onSelect={(record) => props.model.intent.selectRecord(record)}
+            />
+          </div>
         }
         center={
           <RecordTreePane

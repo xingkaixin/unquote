@@ -17,6 +17,7 @@ import type { SourceMode } from "../lib/source-candidate";
 import type { SourceRevision } from "../lib/source-revision";
 import type { Theme } from "../lib/theme-preference";
 import { toolbarSummary as buildToolbarSummary } from "../lib/toolbar-summary";
+import { ActivityRail } from "./activity-rail";
 import { AppHeader } from "./app-header";
 import { deferredComponent } from "./deferred-component";
 import { DeferredLoadBoundary } from "./deferred-load-boundary";
@@ -612,27 +613,40 @@ export const LoadedWorkspaceShell = (props: LoadedWorkspaceShellProps) => {
           onChange={handleManualOutputViewChange}
         />
       </Show>
-      <main
-        id="main-content"
-        tabindex={-1}
-        class="flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
-      >
+      <div class="flex min-h-0 flex-1 overflow-hidden">
         <Show when={hasData()}>
-          <h1 class="sr-only">Unquote — {i18n.t("empty.headline")}</h1>
+          <ActivityRail
+            enabled={hasData()}
+            outputView={parser.agentSession ? outputViewState.outputView : null}
+            activeOverlay={props.activeOverlay}
+            onOutputViewChange={handleManualOutputViewChange}
+            onOpenTable={recordsReady() ? () => props.onActiveOverlayChange("table") : undefined}
+            onOpenDiff={() => props.onActiveOverlayChange("diff")}
+            onOpenReport={recordsReady() ? () => props.onActiveOverlayChange("report") : undefined}
+          />
         </Show>
-        <Show when={hasData()} fallback={props.renderEmptyState()}>
-          <Show when={props.isCompact && parser.agentSession} fallback={renderOutput()}>
-            <div
-              id="uq-mobile-tabpanel"
-              role="tabpanel"
-              aria-labelledby={`uq-mobile-tab-${outputViewState.outputView}`}
-              class="flex min-h-0 flex-1 flex-col"
-            >
-              {renderOutput()}
-            </div>
+        <main
+          id="main-content"
+          tabindex={-1}
+          class="flex min-h-0 min-w-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+        >
+          <Show when={hasData()}>
+            <h1 class="sr-only">Unquote — {i18n.t("empty.headline")}</h1>
           </Show>
-        </Show>
-      </main>
+          <Show when={hasData()} fallback={props.renderEmptyState()}>
+            <Show when={props.isCompact && parser.agentSession} fallback={renderOutput()}>
+              <div
+                id="uq-mobile-tabpanel"
+                role="tabpanel"
+                aria-labelledby={`uq-mobile-tab-${outputViewState.outputView}`}
+                class="flex min-h-0 flex-1 flex-col"
+              >
+                {renderOutput()}
+              </div>
+            </Show>
+          </Show>
+        </main>
+      </div>
       <StatusBar
         summary={hasData() ? toolbarSummary() : i18n.t("status.empty")}
         failedCount={parser.result.stats.failed}
