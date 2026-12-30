@@ -5,7 +5,11 @@ import { serializeDiagnosticError } from "../lib/diagnostics";
 import type { DiagnosticError } from "../lib/diagnostics";
 import { createJsonlIngestion } from "../lib/jsonl-ingestion";
 import { drainJsonlLines } from "../lib/jsonl-lines";
-import { JsonlLineIndex, type LineCheckpoint } from "../lib/local-file-reader";
+import {
+  JsonlLineIndex,
+  type JsonlLineIndexSnapshot,
+  type LineCheckpoint,
+} from "../lib/local-file-reader";
 import { parseText, type ParserProgress } from "../lib/parse-text";
 
 export type StreamFormat = "jsonl" | "sse";
@@ -60,6 +64,7 @@ export type ParserWorkerResponse =
       agentSession: AgentSession | null;
       progress: ParserProgress;
       lineCheckpoints?: LineCheckpoint[];
+      lineIndex?: JsonlLineIndexSnapshot;
     }
   | {
       type: "error";
@@ -172,6 +177,7 @@ const postSessionComplete = (
   requestId: number,
   session: StreamSession,
   lineCheckpoints?: LineCheckpoint[],
+  lineIndex?: JsonlLineIndexSnapshot,
 ) => {
   self.postMessage({
     type: "complete-stats",
@@ -180,6 +186,7 @@ const postSessionComplete = (
     agentSession: session.records.finishAgentSession(),
     progress: progressFromSession(session, true),
     ...(lineCheckpoints && lineCheckpoints.length > 0 ? { lineCheckpoints } : {}),
+    ...(lineIndex ? { lineIndex } : {}),
   } satisfies ParserWorkerResponse);
 };
 
@@ -227,9 +234,12 @@ const processStreamChunk = (
   session: StreamSession,
   chunk: string,
   done: boolean,
+  onLine?: (line: string, lineNumber: number) => void,
 ) => {
   const drained = drainJsonlLines(session.buffer, chunk, done, (line) => {
-    const record = session.records.pushLine(line, session.lineNumber);
+    const lineNumber = session.lineNumber;
+    onLine?.(line, lineNumber);
+    const record = session.records.pushLine(line, lineNumber);
     session.lineNumber += 1;
     pushRecord(requestId, session, record);
   });
@@ -268,6 +278,8 @@ const parseJsonlFile = async (requestId: number, file: File, session: StreamSess
     const decoder = new TextDecoder();
     const lineIndex = new JsonlLineIndex(file.size ?? 0);
     let absoluteByteOffset = 0;
+    let prevChunkEndedWithBackslash = false;
+    let pendingLineHasUnicodeEscape = false;
 
     while (true) {
       if (requestId !== latestRequestId) {
@@ -280,8 +292,25 @@ const parseJsonlFile = async (requestId: number, file: File, session: StreamSess
       }
 
       if (done) {
-        processStreamChunk(requestId, session, decoder.decode(), true);
-        postSessionComplete(requestId, session, lineIndex.exportCheckpoints());
+        const finalChunk = decoder.decode();
+        const finalMayHaveUnicodeEscape =
+          (prevChunkEndedWithBackslash &&
+            finalChunk.length > 0 &&
+            finalChunk.charCodeAt(0) === 117) ||
+          finalChunk.includes("\\u");
+        processStreamChunk(requestId, session, finalChunk, true, (line, lineNumber) => {
+          if (pendingLineHasUnicodeEscape || (finalMayHaveUnicodeEscape && line.includes("\\u"))) {
+            lineIndex.markLineHasUnicodeEscape(lineNumber);
+          }
+          pendingLineHasUnicodeEscape = false;
+        });
+        lineIndex.markComplete(true);
+        postSessionComplete(
+          requestId,
+          session,
+          lineIndex.exportCheckpoints(),
+          lineIndex.exportSnapshot(),
+        );
         return;
       }
 
@@ -298,7 +327,28 @@ const parseJsonlFile = async (requestId: number, file: File, session: StreamSess
       }
       absoluteByteOffset += value.byteLength;
 
-      processStreamChunk(requestId, session, decoder.decode(value, { stream: true }), false);
+      const chunkText = decoder.decode(value, { stream: true });
+      const crossBoundaryEscape =
+        prevChunkEndedWithBackslash && chunkText.length > 0 && chunkText.charCodeAt(0) === 117;
+      const chunkMayHaveUnicodeEscape = crossBoundaryEscape || chunkText.includes("\\u");
+      if (crossBoundaryEscape) {
+        pendingLineHasUnicodeEscape = true;
+      }
+
+      const lineNumberBeforeDrain = session.lineNumber;
+      processStreamChunk(requestId, session, chunkText, false, (line, lineNumber) => {
+        if (pendingLineHasUnicodeEscape || (chunkMayHaveUnicodeEscape && line.includes("\\u"))) {
+          lineIndex.markLineHasUnicodeEscape(lineNumber);
+        }
+        pendingLineHasUnicodeEscape = false;
+      });
+      if (chunkMayHaveUnicodeEscape && session.buffer.length > 0) {
+        if (session.lineNumber === lineNumberBeforeDrain || session.buffer.includes("\\u")) {
+          pendingLineHasUnicodeEscape = true;
+        }
+      }
+      prevChunkEndedWithBackslash =
+        chunkText.length > 0 && chunkText.charCodeAt(chunkText.length - 1) === 92;
     }
   } catch (error) {
     failure = { error };

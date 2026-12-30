@@ -1,56 +1,249 @@
-import { parseJsonlRecordLine } from "@unquote/core";
 import { drainJsonlLines } from "./jsonl-lines";
 
 const lineCheckpointLimit = 64;
 
-// Origin + byte buckets + the furthest scanned newline stay within this limit.
-// Byte buckets bound repeated I/O; line-count spacing cannot when records vary in size.
 const checkpointByteBucketCount = lineCheckpointLimit - 1;
+
+const initialExactOffsetCapacity = 256;
+
+const maxUint32Offset = 0xffff_ffff;
+
+const gapCoalesceBytes = 64 * 1024;
 
 export interface LineCheckpoint {
   lineNumber: number;
   byteOffset: number;
 }
 
+export interface JsonlLineIndexSnapshot {
+  offsets: Uint32Array | Float64Array;
+  complete: boolean;
+  unicodeEscapeTracked: boolean;
+  unicodeEscapeLines: Uint32Array | null;
+}
+
+const growOffsets = (
+  current: Uint32Array | Float64Array,
+  minCapacity: number,
+  useUint32: boolean,
+): Uint32Array | Float64Array => {
+  let nextCapacity = current.length;
+  while (nextCapacity < minCapacity) {
+    nextCapacity *= 2;
+  }
+  const next = useUint32 ? new Uint32Array(nextCapacity) : new Float64Array(nextCapacity);
+  next.set(current);
+  return next;
+};
+
+const containsSortedUint32 = (sorted: ArrayLike<number>, target: number) => {
+  let low = 0;
+  let high = sorted.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const candidate = sorted[mid]!;
+    if (candidate === target) {
+      return true;
+    }
+    if (candidate < target) {
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return false;
+};
+
+interface PlannedReadRange {
+  startLine: number;
+  startByte: number;
+  endByte: number | null;
+  lineNumbers: Set<number>;
+}
+
 export class JsonlLineIndex {
+  private readonly fileSize: number;
   private readonly byteBucketSize: number;
+  private readonly useUint32: boolean;
   private readonly checkpointsByBucket = new Map<number, LineCheckpoint>();
+  private exactOffsets: Uint32Array | Float64Array;
+  private exactCount = 1;
   private frontierLineNumber = 1;
   private frontierByteOffset = 0;
+  private complete = false;
+  private unicodeEscapeTracked = false;
+  private unicodeEscapeLines: number[] | Uint32Array | null = null;
 
   constructor(fileSize: number) {
-    this.byteBucketSize = Math.max(1, Math.ceil(fileSize / checkpointByteBucketCount));
+    this.fileSize = Math.max(0, fileSize);
+    this.byteBucketSize = Math.max(1, Math.ceil(this.fileSize / checkpointByteBucketCount));
+    this.useUint32 = this.fileSize <= maxUint32Offset;
+    this.exactOffsets = this.useUint32
+      ? new Uint32Array(initialExactOffsetCapacity)
+      : new Float64Array(initialExactOffsetCapacity);
+    this.exactOffsets[0] = 0;
+  }
+
+  isComplete() {
+    return this.complete;
+  }
+
+  hasUnicodeEscapeAt(lineNumber: number): boolean | null {
+    if (!this.unicodeEscapeTracked) {
+      return null;
+    }
+    if (!this.unicodeEscapeLines || this.unicodeEscapeLines.length === 0) {
+      return false;
+    }
+    return containsSortedUint32(this.unicodeEscapeLines, lineNumber);
+  }
+
+  markLineHasUnicodeEscape(lineNumber: number) {
+    if (this.unicodeEscapeLines === null) {
+      this.unicodeEscapeLines = [lineNumber];
+      return;
+    }
+    if (
+      Array.isArray(this.unicodeEscapeLines) &&
+      this.unicodeEscapeLines[this.unicodeEscapeLines.length - 1] !== lineNumber
+    ) {
+      this.unicodeEscapeLines.push(lineNumber);
+    }
+  }
+
+  markComplete(unicodeEscapeTracked: boolean) {
+    this.complete = true;
+    if (unicodeEscapeTracked) {
+      this.unicodeEscapeTracked = true;
+      if (Array.isArray(this.unicodeEscapeLines)) {
+        this.unicodeEscapeLines =
+          this.unicodeEscapeLines.length > 0 ? Uint32Array.from(this.unicodeEscapeLines) : null;
+      }
+    }
   }
 
   scanRange(
     firstLine: number,
     lastLine: number,
   ): { start: LineCheckpoint; end: LineCheckpoint | null } {
-    let start: LineCheckpoint = { lineNumber: 1, byteOffset: 0 };
-    let end: LineCheckpoint | null = null;
-    const consider = (checkpoint: LineCheckpoint) => {
-      if (checkpoint.lineNumber <= firstLine && checkpoint.lineNumber > start.lineNumber) {
-        start = checkpoint;
+    let start: LineCheckpoint;
+    if (firstLine >= 1 && firstLine <= this.exactCount) {
+      start = { lineNumber: firstLine, byteOffset: this.exactOffsets[firstLine - 1]! };
+    } else {
+      start = {
+        lineNumber: this.exactCount,
+        byteOffset: this.exactOffsets[this.exactCount - 1]!,
+      };
+      if (start.lineNumber > firstLine) {
+        start = { lineNumber: 1, byteOffset: 0 };
       }
-      if (checkpoint.lineNumber > lastLine && (!end || checkpoint.lineNumber < end.lineNumber)) {
-        end = checkpoint;
+      const considerStart = (checkpoint: LineCheckpoint) => {
+        if (checkpoint.lineNumber <= firstLine && checkpoint.lineNumber > start.lineNumber) {
+          start = checkpoint;
+        }
+      };
+      for (const checkpoint of this.checkpointsByBucket.values()) {
+        considerStart(checkpoint);
       }
-    };
-
-    for (const checkpoint of this.checkpointsByBucket.values()) {
-      consider(checkpoint);
+      considerStart({
+        lineNumber: this.frontierLineNumber,
+        byteOffset: this.frontierByteOffset,
+      });
     }
-    consider({
-      lineNumber: this.frontierLineNumber,
-      byteOffset: this.frontierByteOffset,
-    });
+
+    let end: LineCheckpoint | null = null;
+    if (lastLine >= 1 && lastLine < this.exactCount) {
+      end = { lineNumber: lastLine + 1, byteOffset: this.exactOffsets[lastLine]! };
+    } else if (this.complete) {
+      end = { lineNumber: this.exactCount + 1, byteOffset: this.fileSize };
+    } else {
+      const considerEnd = (checkpoint: LineCheckpoint) => {
+        if (checkpoint.lineNumber > lastLine && (!end || checkpoint.lineNumber < end.lineNumber)) {
+          end = checkpoint;
+        }
+      };
+      for (const checkpoint of this.checkpointsByBucket.values()) {
+        considerEnd(checkpoint);
+      }
+      considerEnd({
+        lineNumber: this.frontierLineNumber,
+        byteOffset: this.frontierByteOffset,
+      });
+    }
+
     return { start, end };
+  }
+
+  planRanges(sortedLines: readonly number[]): PlannedReadRange[] {
+    const ranges: PlannedReadRange[] = [];
+
+    for (let index = 0; index < sortedLines.length; index += 1) {
+      const line = sortedLines[index]!;
+      if (line < 1) {
+        continue;
+      }
+
+      let startLine: number;
+      let startByte: number;
+      let endByte: number | null;
+
+      if (this.complete) {
+        if (line > this.exactCount) {
+          continue;
+        }
+        startByte = this.exactOffsets[line - 1]!;
+        if (startByte >= this.fileSize) {
+          continue;
+        }
+        startLine = line;
+        endByte = line < this.exactCount ? this.exactOffsets[line]! : this.fileSize;
+      } else {
+        const range = this.scanRange(line, line);
+        startLine = range.start.lineNumber;
+        startByte = range.start.byteOffset;
+        endByte = range.end ? range.end.byteOffset : null;
+      }
+
+      const previous = ranges[ranges.length - 1];
+      if (
+        previous &&
+        (previous.endByte === null || startByte <= previous.endByte + gapCoalesceBytes)
+      ) {
+        previous.endByte =
+          previous.endByte === null || endByte === null
+            ? null
+            : Math.max(previous.endByte, endByte);
+        previous.lineNumbers.add(line);
+      } else {
+        ranges.push({
+          startLine,
+          startByte,
+          endByte,
+          lineNumbers: new Set([line]),
+        });
+      }
+    }
+
+    return ranges;
   }
 
   addCheckpoint(lineNumber: number, byteOffset: number) {
     if (byteOffset > this.frontierByteOffset) {
       this.frontierLineNumber = lineNumber;
       this.frontierByteOffset = byteOffset;
+    }
+
+    if (lineNumber === this.exactCount + 1) {
+      if (this.exactCount === this.exactOffsets.length) {
+        this.exactOffsets = growOffsets(this.exactOffsets, this.exactCount + 1, this.useUint32);
+      }
+      this.exactOffsets[this.exactCount] = byteOffset;
+      this.exactCount += 1;
+      return;
+    }
+
+    if (lineNumber <= this.exactCount) {
+      return;
     }
 
     const bucket = Math.floor(byteOffset / this.byteBucketSize);
@@ -60,6 +253,24 @@ export class JsonlLineIndex {
   }
 
   exportCheckpoints(): LineCheckpoint[] {
+    if (this.exactCount > 1 && this.checkpointsByBucket.size === 0) {
+      const checkpoints: LineCheckpoint[] = [];
+      let lastBucket = 0;
+      for (let lineIndex = 1; lineIndex < this.exactCount; lineIndex += 1) {
+        const byteOffset = this.exactOffsets[lineIndex]!;
+        const bucket = Math.floor(byteOffset / this.byteBucketSize);
+        if (bucket > lastBucket && bucket < checkpointByteBucketCount) {
+          checkpoints.push({ lineNumber: lineIndex + 1, byteOffset });
+          lastBucket = bucket;
+        }
+      }
+      const lastOffset = this.exactOffsets[this.exactCount - 1]!;
+      if (lastOffset > 0 && checkpoints[checkpoints.length - 1]?.lineNumber !== this.exactCount) {
+        checkpoints.push({ lineNumber: this.exactCount, byteOffset: lastOffset });
+      }
+      return checkpoints;
+    }
+
     const checkpoints = [...this.checkpointsByBucket.values()];
     if (this.frontierByteOffset > 0) {
       checkpoints.push({
@@ -68,6 +279,43 @@ export class JsonlLineIndex {
       });
     }
     return checkpoints;
+  }
+
+  exportSnapshot(): JsonlLineIndexSnapshot {
+    const offsets = this.exactOffsets.slice(0, this.exactCount);
+    const unicodeEscapeLines =
+      this.unicodeEscapeLines === null
+        ? null
+        : this.unicodeEscapeLines instanceof Uint32Array
+          ? this.unicodeEscapeLines
+          : this.unicodeEscapeLines.length > 0
+            ? Uint32Array.from(this.unicodeEscapeLines)
+            : null;
+    return {
+      offsets,
+      complete: this.complete,
+      unicodeEscapeTracked: this.unicodeEscapeTracked,
+      unicodeEscapeLines,
+    };
+  }
+
+  seedSnapshot(snapshot: JsonlLineIndexSnapshot) {
+    if (snapshot.offsets.length >= this.exactCount) {
+      this.exactOffsets = snapshot.offsets;
+      this.exactCount = snapshot.offsets.length;
+      const lastOffset = this.exactOffsets[this.exactCount - 1] ?? 0;
+      if (lastOffset >= this.frontierByteOffset) {
+        this.frontierLineNumber = this.exactCount;
+        this.frontierByteOffset = lastOffset;
+      }
+    }
+    if (snapshot.complete) {
+      this.complete = true;
+    }
+    if (snapshot.unicodeEscapeTracked) {
+      this.unicodeEscapeTracked = true;
+      this.unicodeEscapeLines = snapshot.unicodeEscapeLines;
+    }
   }
 
   seedCheckpoints(checkpoints: readonly LineCheckpoint[]) {
@@ -93,6 +341,20 @@ export const seedJsonlLineCheckpoints = (file: File, checkpoints: readonly LineC
     lineIndexFor(file).seedCheckpoints(checkpoints);
   }
 };
+
+export const seedJsonlLineIndex = (file: File, snapshot: JsonlLineIndexSnapshot) => {
+  if (snapshot.offsets.length > 0) {
+    lineIndexFor(file).seedSnapshot(snapshot);
+  }
+};
+
+export const getJsonlLineIndexSnapshot = (file: File): JsonlLineIndexSnapshot | undefined => {
+  const index = jsonlLineIndexes.get(file);
+  return index && index.isComplete() ? index.exportSnapshot() : undefined;
+};
+
+export const hasJsonlLineUnicodeEscape = (file: File, lineNumber: number): boolean | null =>
+  jsonlLineIndexes.get(file)?.hasUnicodeEscapeAt(lineNumber) ?? null;
 
 // Distinguishable from a genuine read failure, which the caller surfaces to
 // the user; an abort is expected and silent.
@@ -204,6 +466,12 @@ export const readJsonlFileLines = async (
   let stopped = false;
   const queuedLines: { line: string; lineNumber: number }[] = [];
   let pendingDecision: Promise<boolean | void> | null = null;
+  const lineIndex = lineIndexFor(file);
+  const trackIndex = !lineIndex.isComplete();
+  let chunkMayHaveUnicodeEscape = false;
+  let prevChunkEndedWithBackslash = false;
+  let pendingLineHasUnicodeEscape = false;
+
   const processLine = (line: string) => {
     if (signal?.aborted) {
       return false;
@@ -211,6 +479,14 @@ export const readJsonlFileLines = async (
 
     const currentLineNumber = lineNumber;
     lineNumber += 1;
+
+    if (trackIndex) {
+      if (pendingLineHasUnicodeEscape || (chunkMayHaveUnicodeEscape && line.includes("\\u"))) {
+        lineIndex.markLineHasUnicodeEscape(currentLineNumber);
+      }
+      pendingLineHasUnicodeEscape = false;
+    }
+
     if (pendingDecision) {
       queuedLines.push({ line, lineNumber: currentLineNumber });
       return true;
@@ -246,6 +522,7 @@ export const readJsonlFileLines = async (
   if (typeof file.stream !== "function") {
     try {
       const text = await readFileText(file, () => undefined, signal);
+      chunkMayHaveUnicodeEscape = trackIndex && text.includes("\\u");
       drainJsonlLines("", text, true, processLine);
       await finishQueuedLines();
     } catch (error) {
@@ -258,7 +535,6 @@ export const readJsonlFileLines = async (
 
   const reader = file.stream().getReader();
   const decoder = new TextDecoder();
-  const lineIndex = lineIndexFor(file);
   let absoluteByteOffset = 0;
   let buffer = "";
   let readerCanceled = false;
@@ -273,10 +549,20 @@ export const readJsonlFileLines = async (
     while (!stopped && !signal?.aborted) {
       const { value, done } = await reader.read();
       if (done) {
-        const drained = drainJsonlLines(buffer, decoder.decode(), true, processLine);
+        const finalChunk = decoder.decode();
+        chunkMayHaveUnicodeEscape =
+          trackIndex &&
+          ((prevChunkEndedWithBackslash &&
+            finalChunk.length > 0 &&
+            finalChunk.charCodeAt(0) === 117) ||
+            finalChunk.includes("\\u"));
+        const drained = drainJsonlLines(buffer, finalChunk, true, processLine);
         buffer = drained.buffer;
         stopped = stopped || drained.stopped;
         await finishQueuedLines();
+        if (trackIndex && !stopped && !signal?.aborted) {
+          lineIndex.markComplete(true);
+        }
         break;
       }
 
@@ -284,22 +570,39 @@ export const readJsonlFileLines = async (
         continue;
       }
 
-      let checkpointLineNumber = lineNumber;
-      let newlinePos = value.indexOf(10, 0);
-      while (newlinePos !== -1) {
-        checkpointLineNumber += 1;
-        lineIndex.addCheckpoint(checkpointLineNumber, absoluteByteOffset + newlinePos + 1);
-        newlinePos = value.indexOf(10, newlinePos + 1);
+      if (trackIndex) {
+        let checkpointLineNumber = lineNumber;
+        let newlinePos = value.indexOf(10, 0);
+        while (newlinePos !== -1) {
+          checkpointLineNumber += 1;
+          lineIndex.addCheckpoint(checkpointLineNumber, absoluteByteOffset + newlinePos + 1);
+          newlinePos = value.indexOf(10, newlinePos + 1);
+        }
       }
 
-      const drained = drainJsonlLines(
-        buffer,
-        decoder.decode(value, { stream: true }),
-        false,
-        processLine,
-      );
+      const chunkText = decoder.decode(value, { stream: true });
+      if (trackIndex) {
+        const crossBoundaryEscape =
+          prevChunkEndedWithBackslash && chunkText.length > 0 && chunkText.charCodeAt(0) === 117;
+        chunkMayHaveUnicodeEscape = crossBoundaryEscape || chunkText.includes("\\u");
+        if (crossBoundaryEscape) {
+          pendingLineHasUnicodeEscape = true;
+        }
+      }
+
+      const lineNumberBeforeDrain = lineNumber;
+      const drained = drainJsonlLines(buffer, chunkText, false, processLine);
       buffer = drained.buffer;
       stopped = stopped || drained.stopped;
+      if (trackIndex) {
+        if (chunkMayHaveUnicodeEscape && buffer.length > 0) {
+          if (lineNumber === lineNumberBeforeDrain || buffer.includes("\\u")) {
+            pendingLineHasUnicodeEscape = true;
+          }
+        }
+        prevChunkEndedWithBackslash =
+          chunkText.length > 0 && chunkText.charCodeAt(chunkText.length - 1) === 92;
+      }
       absoluteByteOffset += value.byteLength;
       await finishQueuedLines();
     }
@@ -349,15 +652,12 @@ const scanJsonlLinesByNumber = async (
     return collected;
   }
 
-  let firstRequestedLine = Number.POSITIVE_INFINITY;
-  let lastRequestedLine = 0;
-  for (const lineNumber of lineNumbers) {
-    if (lineNumber < firstRequestedLine) firstRequestedLine = lineNumber;
-    if (lineNumber > lastRequestedLine) lastRequestedLine = lineNumber;
-  }
+  const sortedLines = [...lineNumbers].sort((left, right) => left - right);
   const lineIndex = lineIndexFor(file);
-  const scanRange = lineIndex.scanRange(firstRequestedLine, lastRequestedLine);
-  const slicedFile = file.slice(scanRange.start.byteOffset, scanRange.end?.byteOffset ?? file.size);
+  const ranges = lineIndex.planRanges(sortedLines);
+  if (ranges.length === 0) {
+    return collected;
+  }
 
   let collectedBytes = 0;
   let matchedCount = 0;
@@ -393,7 +693,8 @@ const scanJsonlLinesByNumber = async (
     return matchedCount < lineNumbers.size;
   };
 
-  if (typeof slicedFile.stream !== "function") {
+  const probeSlice = file.slice(ranges[0]!.startByte, ranges[0]!.endByte ?? file.size);
+  if (typeof probeSlice.stream !== "function") {
     if (!onBatch && file.size > maxBytes) {
       throw new SourceReadLimitError();
     }
@@ -418,96 +719,113 @@ const scanJsonlLinesByNumber = async (
     return collected;
   }
 
-  const reader = slicedFile.stream().getReader();
-  let lineNumber = scanRange.start.lineNumber;
-  let absoluteOffset = scanRange.start.byteOffset;
-  let lineChunks: Uint8Array[] = [];
-  let lineChunkBytes = 0;
-  let stopped = false;
-  let readerCanceled = false;
   const decoder = new TextDecoder();
+  const shouldRecordCheckpoints = !lineIndex.isComplete();
 
-  const cancelReader = () => {
-    readerCanceled = true;
-    void reader.cancel().catch(() => undefined);
-  };
-  signal?.addEventListener("abort", cancelReader, { once: true });
+  for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex += 1) {
+    signal?.throwIfAborted();
+    const range = ranges[rangeIndex]!;
+    const slicedFile =
+      rangeIndex === 0 ? probeSlice : file.slice(range.startByte, range.endByte ?? file.size);
+    const reader = slicedFile.stream().getReader();
+    let lineNumber = range.startLine;
+    let absoluteOffset = range.startByte;
+    let lineChunks: Uint8Array[] = [];
+    let lineChunkBytes = 0;
+    let rangeMatched = 0;
+    let stopped = false;
+    let readerCanceled = false;
 
-  const emitLine = async (trailing: Uint8Array) => {
-    let raw = trailing;
-    if (lineChunks.length > 0) {
-      raw = new Uint8Array(lineChunkBytes + trailing.byteLength);
-      let writeOffset = 0;
-      for (const chunk of lineChunks) {
-        raw.set(chunk, writeOffset);
-        writeOffset += chunk.byteLength;
-      }
-      raw.set(trailing, writeOffset);
-      lineChunks = [];
-      lineChunkBytes = 0;
-    }
-    const trimmed = raw.at(-1) === 13 ? raw.subarray(0, -1) : raw;
-    if (collectedBytes + trimmed.byteLength > maxBytes) {
-      await flushBatch();
-      throw new SourceReadLimitError();
-    }
-    return pushMatchedLine(lineNumber, decoder.decode(trimmed), trimmed.byteLength);
-  };
+    const cancelReader = () => {
+      readerCanceled = true;
+      void reader.cancel().catch(() => undefined);
+    };
+    signal?.addEventListener("abort", cancelReader, { once: true });
 
-  try {
-    while (!stopped && !signal?.aborted) {
-      const { value, done } = await reader.read();
-      signal?.throwIfAborted();
-      if (done) {
-        if (lineChunks.length > 0) {
-          await emitLine(emptyBytes);
+    const emitLine = async (trailing: Uint8Array) => {
+      let raw = trailing;
+      if (lineChunks.length > 0) {
+        raw = new Uint8Array(lineChunkBytes + trailing.byteLength);
+        let writeOffset = 0;
+        for (const chunk of lineChunks) {
+          raw.set(chunk, writeOffset);
+          writeOffset += chunk.byteLength;
         }
-        break;
+        raw.set(trailing, writeOffset);
+        lineChunks = [];
+        lineChunkBytes = 0;
       }
-      if (!value) {
-        continue;
+      const trimmed = raw.at(-1) === 13 ? raw.subarray(0, -1) : raw;
+      if (collectedBytes + trimmed.byteLength > maxBytes) {
+        await flushBatch();
+        throw new SourceReadLimitError();
       }
+      rangeMatched += 1;
+      const keepGoing = await pushMatchedLine(
+        lineNumber,
+        decoder.decode(trimmed),
+        trimmed.byteLength,
+      );
+      return keepGoing && rangeMatched < range.lineNumbers.size;
+    };
 
-      let segmentStart = 0;
-      let newlinePos = value.indexOf(10, 0);
-      while (newlinePos !== -1) {
-        if (lineNumbers.has(lineNumber)) {
-          stopped = !(await emitLine(value.subarray(segmentStart, newlinePos)));
-        }
-        lineNumber += 1;
-        lineIndex.addCheckpoint(lineNumber, absoluteOffset + newlinePos + 1);
-        segmentStart = newlinePos + 1;
-        if (stopped || signal?.aborted) {
-          stopped = true;
+    try {
+      while (!stopped && !signal?.aborted) {
+        const { value, done } = await reader.read();
+        signal?.throwIfAborted();
+        if (done) {
+          if (lineChunks.length > 0) {
+            await emitLine(emptyBytes);
+          }
           break;
         }
-        newlinePos = value.indexOf(10, segmentStart);
-      }
-
-      if (
-        !stopped &&
-        !signal?.aborted &&
-        segmentStart < value.byteLength &&
-        lineNumbers.has(lineNumber)
-      ) {
-        const segment = value.subarray(segmentStart);
-        // Check against the cumulative budget before buffering an oversized partial line.
-        if (collectedBytes + lineChunkBytes + segment.byteLength > maxBytes + 1) {
-          await flushBatch();
-          throw new SourceReadLimitError();
+        if (!value) {
+          continue;
         }
-        lineChunks.push(segment.slice());
-        lineChunkBytes += segment.byteLength;
+
+        let segmentStart = 0;
+        let newlinePos = value.indexOf(10, 0);
+        while (newlinePos !== -1) {
+          if (range.lineNumbers.has(lineNumber)) {
+            stopped = !(await emitLine(value.subarray(segmentStart, newlinePos)));
+          }
+          lineNumber += 1;
+          if (shouldRecordCheckpoints) {
+            lineIndex.addCheckpoint(lineNumber, absoluteOffset + newlinePos + 1);
+          }
+          segmentStart = newlinePos + 1;
+          if (stopped || signal?.aborted) {
+            stopped = true;
+            break;
+          }
+          newlinePos = value.indexOf(10, segmentStart);
+        }
+
+        if (
+          !stopped &&
+          !signal?.aborted &&
+          segmentStart < value.byteLength &&
+          range.lineNumbers.has(lineNumber)
+        ) {
+          const segment = value.subarray(segmentStart);
+          // Check against the cumulative budget before buffering an oversized partial line.
+          if (collectedBytes + lineChunkBytes + segment.byteLength > maxBytes + 1) {
+            await flushBatch();
+            throw new SourceReadLimitError();
+          }
+          lineChunks.push(segment.slice());
+          lineChunkBytes += segment.byteLength;
+        }
+        absoluteOffset += value.byteLength;
       }
-      absoluteOffset += value.byteLength;
-    }
-  } catch (error) {
-    stopped = true;
-    throw signal?.aborted ? signal.reason : error;
-  } finally {
-    signal?.removeEventListener("abort", cancelReader);
-    if ((stopped || signal?.aborted) && !readerCanceled) {
-      await reader.cancel().catch(() => undefined);
+    } catch (error) {
+      stopped = true;
+      throw signal?.aborted ? signal.reason : error;
+    } finally {
+      signal?.removeEventListener("abort", cancelReader);
+      if ((stopped || signal?.aborted) && !readerCanceled) {
+        await reader.cancel().catch(() => undefined);
+      }
     }
   }
 
@@ -535,15 +853,4 @@ export const streamJsonlLineBatches = async (
   } = {},
 ) => {
   await scanJsonlLinesByNumber(file, lineNumbers, { ...options, onBatch });
-};
-
-export const readJsonlRecordsByLine = async (
-  file: File,
-  lineNumbers: Set<number>,
-  signal?: AbortSignal,
-) => {
-  const lines = await readJsonlLinesByNumber(file, lineNumbers, signal);
-  return new Map(
-    [...lines].map(([lineNumber, line]) => [lineNumber, parseJsonlRecordLine(line, lineNumber)]),
-  );
 };

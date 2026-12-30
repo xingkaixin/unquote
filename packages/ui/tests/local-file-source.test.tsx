@@ -1,6 +1,7 @@
 import { parseInput, parsePreviewJsonlRecordLine } from "@unquote/core";
 import { describe, expect, it, vi } from "vitest";
 import { createLocalFileAccess, readFileHead } from "../src/lib/local-file-source";
+import { isMatchLineIndex, matchLineCount } from "../src/lib/match-line-index";
 import { searchRecords } from "../src/lib/record-search";
 
 const makeStreamedFile = (contents: string, name = "payload.jsonl") => {
@@ -263,7 +264,12 @@ describe("local-file-source", () => {
     );
 
     expect(result?.total).toBe(oversizedMatchCount);
-    expect(result?.matchLineNumbers).toHaveLength(oversizedMatchCount);
+    expect(result ? matchLineCount(result.matchLineNumbers) : 0).toBe(oversizedMatchCount);
+    expect(
+      result && isMatchLineIndex(result.matchLineNumbers)
+        ? result.matchLineNumbers.lineNumbers.length
+        : 0,
+    ).toBe(1);
     expect(result?.window.matches).toHaveLength(128);
   });
 

@@ -1,5 +1,7 @@
 import type { JsonNode, JsonlRecord } from "@unquote/core";
 import { hasJsonNodeChildren, isParsed, isStringifiedNode } from "@unquote/core";
+import { emptyMatchLineIndex, isMatchLineIndex } from "./match-line-index";
+import type { MatchLineNumbers } from "./match-line-index";
 import type { RecordInsight } from "./record-insight";
 
 export type RecordFilterMode =
@@ -32,7 +34,10 @@ export const recordContainsStringifiedJson = (record: JsonlRecord) =>
     ? (record.preview.nestedFieldKeys?.length ?? 0) > 0
     : isParsed(record) && containsStringifiedNode(record.node);
 
-const filterMatchedRecords = (records: JsonlRecord[], lineNumbers: Float64Array) => {
+const filterMatchedRecords = (records: JsonlRecord[], matchLineNumbers: MatchLineNumbers) => {
+  const lineNumbers = isMatchLineIndex(matchLineNumbers)
+    ? matchLineNumbers.lineNumbers
+    : matchLineNumbers;
   const matchedRecords: JsonlRecord[] = [];
   let matchIndex = 0;
   for (const record of records) {
@@ -49,7 +54,7 @@ const filterMatchedRecords = (records: JsonlRecord[], lineNumbers: Float64Array)
 export const filterRecords = (
   records: JsonlRecord[],
   mode: RecordFilterMode,
-  matchLineNumbers: Float64Array | null,
+  matchLineNumbers: MatchLineNumbers | null,
   insights: Pick<ReadonlyMap<string, RecordInsight>, "get"> = new Map(),
 ) => {
   if (mode === "all") {
@@ -57,7 +62,7 @@ export const filterRecords = (
   }
 
   if (mode === "matches") {
-    return filterMatchedRecords(records, matchLineNumbers ?? new Float64Array());
+    return filterMatchedRecords(records, matchLineNumbers ?? emptyMatchLineIndex);
   }
 
   if (mode === "errors") {

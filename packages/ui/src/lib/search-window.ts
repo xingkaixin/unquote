@@ -1,4 +1,5 @@
 import type { JsonlRecord } from "@unquote/core";
+import { firstMatchIndexForLine, matchLineNumberAt } from "./match-line-index";
 import { normalizeSearchWindowIndexes, searchRecords } from "./record-search";
 import type { SearchOptions, SearchResultSet } from "./record-search";
 
@@ -18,25 +19,11 @@ export const hasSameSearch = (cache: SearchCache, query: string, options: Search
   cache.options.syntax === options.syntax &&
   cache.options.caseSensitive === options.caseSensitive;
 
-const firstMatchIndexForLine = (lineNumbers: Float64Array, lineNumber: number) => {
-  let low = 0;
-  let high = lineNumbers.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
-    if (lineNumbers[middle]! < lineNumber) {
-      low = middle + 1;
-    } else {
-      high = middle;
-    }
-  }
-  return low;
-};
-
 export const requestSearchWindow = (result: SearchResultSet, windowIndexes: ArrayLike<number>) => {
   const requestedIndexes = normalizeSearchWindowIndexes(windowIndexes)!;
   const requestedByLine = new Map<number, RequestedLineMatches>();
   for (const globalIndex of requestedIndexes) {
-    const lineNumber = result.matchLineNumbers[globalIndex];
+    const lineNumber = matchLineNumberAt(result.matchLineNumbers, globalIndex);
     if (lineNumber === undefined) {
       continue;
     }

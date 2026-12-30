@@ -5,6 +5,7 @@ import { createFileOverview } from "../src/lib/file-overview";
 import { parseTreePath } from "../src/lib/path-codec";
 import { filterRecords } from "../src/lib/record-filter";
 import { createRecordInsightMap } from "../src/lib/record-insight";
+import { isMatchLineIndex, matchLineCount } from "../src/lib/match-line-index";
 import { searchRecords } from "../src/lib/record-search";
 import type { SearchResultSet } from "../src/lib/record-search";
 import { buildRecordRows, collectStringifiedPaths } from "../src/lib/tree";
@@ -220,7 +221,14 @@ describe("tree paths", () => {
       });
 
       expect(searchResult?.total).toBe(oversizedMatchCount);
-      expect(searchResult?.matchLineNumbers).toHaveLength(oversizedMatchCount);
+      expect(searchResult ? matchLineCount(searchResult.matchLineNumbers) : 0).toBe(
+        oversizedMatchCount,
+      );
+      expect(
+        searchResult && isMatchLineIndex(searchResult.matchLineNumbers)
+          ? searchResult.matchLineNumbers.lineNumbers.length
+          : 0,
+      ).toBe(1);
       expect(searchResult?.window.matches).toHaveLength(128);
     },
   );

@@ -217,6 +217,8 @@ describe("parser worker dispatch", () => {
       .map(([message]) => message)
       .find((message) => message.type === "complete-stats");
     expect(complete?.lineCheckpoints?.length).toBeGreaterThan(0);
+    expect(complete?.lineIndex?.complete).toBe(true);
+    expect(complete?.lineIndex?.offsets.length).toBeGreaterThanOrEqual(7);
 
     const records = workerScope.postMessage.mock.calls
       .map(([message]) => message)
@@ -485,5 +487,39 @@ describe("parser worker dispatch", () => {
       }),
     );
     vi.doUnmock("../src/lib/jsonl-lines");
+  });
+
+  it("tracks per-line \\u escapes in lineIndex across file-jsonl chunks", async () => {
+    const chunk1 = encodeChunk('{"plain":1}\n{"esc":"quo\\');
+    const chunk2 = encodeChunk('u0074e"}\n{"tail":"\\u0061"}');
+    const reader = {
+      read: vi
+        .fn()
+        .mockResolvedValueOnce({ value: chunk1, done: false })
+        .mockResolvedValueOnce({ value: chunk2, done: false })
+        .mockResolvedValueOnce({ value: undefined, done: true }),
+      cancel: vi.fn().mockResolvedValue(undefined),
+    };
+    // SAFETY: This File fixture implements only the stream protocol consumed by the worker.
+    // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- Controlled multi-chunk stream fixture for worker unicode-escape tracking.
+    const file = {
+      name: "escaped.jsonl",
+      size: chunk1.byteLength + chunk2.byteLength,
+      stream: () => ({ getReader: () => reader }),
+    } as unknown as File;
+
+    const workerScope = await loadWorker();
+    dispatch(workerScope, { type: "file-jsonl", requestId: 1, file });
+    await vi.waitFor(() =>
+      expect(workerScope.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "complete-stats", requestId: 1 }),
+      ),
+    );
+
+    const complete = workerScope.postMessage.mock.calls
+      .map(([message]) => message)
+      .find((message) => message.type === "complete-stats");
+    expect(complete?.lineIndex?.unicodeEscapeTracked).toBe(true);
+    expect(Array.from(complete?.lineIndex?.unicodeEscapeLines ?? [])).toEqual([2, 3]);
   });
 });
