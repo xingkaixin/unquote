@@ -333,6 +333,105 @@ const parseStringifiedJsonLayers = (value: string): ParsedStringifiedLayer | und
   }
 };
 
+const canonicalFallback = Symbol("canonical-fallback");
+
+const expandCanonicalValueInPlace = (
+  value: NativeJsonValue,
+  depth: number,
+  maxDepth: number,
+): NativeJsonValue | typeof canonicalFallback => {
+  if (typeof value === "string") {
+    if (depth > maxDepth) {
+      return value;
+    }
+    const parsed = parseStringifiedJsonLayers(value);
+    if (parsed === undefined) {
+      return value;
+    }
+    if (!parsed.native) {
+      return canonicalFallback;
+    }
+    return expandCanonicalValueInPlace(parsed.value, depth, maxDepth);
+  }
+  if (value === null || typeof value !== "object" || depth >= maxDepth) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      const item = value[index]!;
+      if (typeof item === "string" || (item !== null && typeof item === "object")) {
+        const expanded = expandCanonicalValueInPlace(item, depth + 1, maxDepth);
+        if (expanded === canonicalFallback) {
+          return canonicalFallback;
+        }
+        value[index] = expanded;
+      }
+    }
+    return value;
+  }
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) {
+      continue;
+    }
+    const child = value[key]!;
+    if (typeof child === "string" || (child !== null && typeof child === "object")) {
+      const expanded = expandCanonicalValueInPlace(child, depth + 1, maxDepth);
+      if (expanded === canonicalFallback) {
+        return canonicalFallback;
+      }
+      if (expanded !== child) {
+        setOwnProperty(value, key, expanded);
+      }
+    }
+  }
+  return value;
+};
+
+/**
+ * Parses a JSON line and expands stringified JSON in place on native JS values
+ * when every encountered number is canonical (exact IEEE-754 round-trip).
+ * Returns null on syntax errors or any non-canonical number so callers fall
+ * back to the full lossless parser.
+ */
+export const tryParseCanonicalJson = (line: string): { value: NativeJsonValue } | null => {
+  if (hasNonCanonicalJsonNumber(line)) {
+    return null;
+  }
+  try {
+    return { value: parseNativeJson(line) };
+  } catch {
+    return null;
+  }
+};
+
+export const tryParseCanonicalExpandedJson = (
+  line: string,
+  maxDepth: number,
+): { value: NativeJsonValue } | null => {
+  const parsed = tryParseCanonicalJson(line);
+  if (parsed === null) {
+    return null;
+  }
+  const expanded = expandCanonicalValueInPlace(parsed.value, 0, maxDepth);
+  return expanded === canonicalFallback ? null : { value: expanded };
+};
+
+export const tryExpandCanonicalStringLayer = (
+  value: string,
+):
+  | { expanded: false }
+  | { expanded: true; native: true; value: NativeJsonValue }
+  | { expanded: true; native: false } => {
+  const parsed = parseStringifiedJsonLayers(value);
+  if (parsed === undefined) {
+    return { expanded: false };
+  }
+  if (!parsed.native) {
+    return { expanded: true, native: false };
+  }
+  return { expanded: true, native: true, value: parsed.value };
+};
+
 const maybeExpandString = (value: string, depth: number, maxDepth: number) => {
   if (depth > maxDepth) {
     return null;

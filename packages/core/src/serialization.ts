@@ -9,23 +9,20 @@ import {
   materializeJsonNumber,
   materializeLosslessValue,
   validateJsonNumberLexeme,
+  type NativeJsonArray,
+  type NativeJsonObject,
+  type NativeJsonValue,
 } from "./lossless-json.js";
 import { truncateAtCodePointBoundary } from "./utils.js";
 
-type SerializableValue =
-  | { representation: "node"; value: JsonNode }
-  | { representation: "lossless"; value: LosslessJsonValue };
+// Matches characters that need JSON escaping or multi-byte UTF-8 accounting.
+// Strings failing this test serialize verbatim as `"..."` with byteLength === length + 2.
+// oxlint-disable-next-line eslint/no-control-regex -- RFC 8259 requires escaping U+0000..U+001F in JSON strings.
+const nonPlainAsciiJsonPattern = /["\\\x00-\x1f\u0080-\uffff]/;
 
-interface ContainerView {
-  kind: "object" | "array";
-  length: number;
-  keyAt: (index: number) => string;
-  valueAt: (index: number) => SerializableValue;
-}
+const nonAsciiPattern = /[\u0080-\uffff]/;
 
-type ResolvedValue = { literal: string } | { string: string } | { container: ContainerView };
-
-const jsonLiteral = (value: string | boolean | null) => JSON.stringify(value);
+const stringChunkSize = 16_384;
 
 function assertSerializableNode(node: JsonNode): asserts node is FullJsonNode {
   if (
@@ -37,98 +34,6 @@ function assertSerializableNode(node: JsonNode): asserts node is FullJsonNode {
     throw new TypeError("Cannot serialize an incomplete JSON preview; load the full record first");
   }
 }
-
-const resolveLosslessValue = (value: LosslessJsonValue): ResolvedValue => {
-  if (typeof value === "string") {
-    return { string: value };
-  }
-  if (value === null || typeof value === "boolean") {
-    return { literal: jsonLiteral(value) };
-  }
-  if (value.type === "number") {
-    return { literal: validateJsonNumberLexeme(value.rawValue) };
-  }
-  if (value.type === "array") {
-    return {
-      container: {
-        kind: "array",
-        length: value.items.length,
-        keyAt: (index) => String(index),
-        valueAt: (index) => ({ representation: "lossless", value: value.items[index]! }),
-      },
-    };
-  }
-
-  const keys = Object.keys(value.entries);
-  return {
-    container: {
-      kind: "object",
-      length: keys.length,
-      keyAt: (index) => keys[index]!,
-      valueAt: (index) => ({
-        representation: "lossless",
-        value: value.entries[keys[index]!]!,
-      }),
-    },
-  };
-};
-
-const resolveNode = (node: JsonNode): ResolvedValue => {
-  assertSerializableNode(node);
-  if (node.kind === "object") {
-    if (node.children) {
-      const keys = Object.keys(node.children);
-      return {
-        container: {
-          kind: "object",
-          length: keys.length,
-          keyAt: (index) => keys[index]!,
-          valueAt: (index) => ({
-            representation: "node",
-            value: node.children[keys[index]!]!,
-          }),
-        },
-      };
-    }
-    return resolveLosslessValue(node.value);
-  }
-
-  if (node.kind === "array") {
-    if (node.children) {
-      return {
-        container: {
-          kind: "array",
-          length: node.children.length,
-          keyAt: (index) => String(index),
-          valueAt: (index) => ({ representation: "node", value: node.children[index]! }),
-        },
-      };
-    }
-    return resolveLosslessValue(node.value);
-  }
-
-  if (node.kind === "number") {
-    return {
-      literal:
-        node.rawValue !== undefined
-          ? validateJsonNumberLexeme(node.rawValue)
-          : Number.isFinite(node.value)
-            ? String(node.value)
-            : "null",
-    };
-  }
-  if (node.kind === "string") {
-    return { string: node.value };
-  }
-  return { literal: jsonLiteral(node.value) };
-};
-
-const resolveValue = (source: SerializableValue) =>
-  source.representation === "node" ? resolveNode(source.value) : resolveLosslessValue(source.value);
-
-type SerializationTask =
-  | { type: "value"; source: SerializableValue; depth: number }
-  | { type: "container"; view: ContainerView; index: number; depth: number };
 
 const normalizedIndent = (indent: number | undefined) => {
   if (typeof indent !== "number" || Number.isNaN(indent)) {
@@ -151,23 +56,19 @@ export interface JsonSerializationResult {
   nodeLimitExceeded: boolean;
 }
 
-interface SerializationWriter {
-  append(value: string): boolean;
-  appendJsonString(value: string): boolean;
-  finish(complete: boolean, nodeLimitExceeded: boolean): JsonSerializationResult;
-}
-
 const normalizedMaxLength = (maxLength: number) =>
   Number.isFinite(maxLength) ? Math.max(0, Math.trunc(maxLength)) : 0;
 
 const normalizedOptionalLimit = (limit: number | undefined) =>
   limit === undefined ? undefined : normalizedMaxLength(limit);
 
-const stringChunkSize = 16_384;
-
 const utf8PrefixWithin = (value: string, byteLimit: number) => {
   if (byteLimit <= 0 || value.length === 0) {
     return { bytes: 0, codeUnits: 0 };
+  }
+  if (!nonAsciiPattern.test(value)) {
+    const codeUnits = Math.min(value.length, byteLimit);
+    return { bytes: codeUnits, codeUnits };
   }
 
   let bytes = 0;
@@ -202,23 +103,164 @@ const utf8PrefixWithin = (value: string, byteLimit: number) => {
   return { bytes, codeUnits: index };
 };
 
-const createWriter = (limits: JsonSerializationLimits): SerializationWriter => {
+interface RawJsonToken {
+  readonly rawJSON: string;
+}
+
+type RawJsonFn = (text: string) => RawJsonToken;
+
+interface JsonWithRawJson extends JSON {
+  rawJSON?: RawJsonFn;
+}
+
+const jsonWithRawJson: JsonWithRawJson = JSON;
+
+const getNativeRawJson = (): RawJsonFn | null =>
+  typeof jsonWithRawJson.rawJSON === "function" ? jsonWithRawJson.rawJSON : null;
+
+interface RawJsonObject {
+  [key: string]: RawJsonSerializable;
+}
+
+type RawJsonArray = RawJsonSerializable[];
+
+type RawJsonSerializable =
+  | string
+  | number
+  | boolean
+  | null
+  | RawJsonToken
+  | RawJsonArray
+  | RawJsonObject;
+
+const rawJsonFallback = Symbol("raw-json-fallback");
+
+const maxNativeRawJsonDepth = 512;
+
+const toRawJsonSerializable = (
+  node: JsonNode,
+  rawJson: RawJsonFn,
+  depth: number,
+): RawJsonSerializable | typeof rawJsonFallback => {
+  assertSerializableNode(node);
+  if (node.kind === "string" || node.kind === "boolean" || node.kind === "null") {
+    return node.value;
+  }
+  if (node.kind === "number") {
+    if (node.rawValue === undefined) {
+      return Number.isFinite(node.value) ? (Object.is(node.value, -0) ? 0 : node.value) : null;
+    }
+    if (
+      Number.isFinite(node.value) &&
+      !Object.is(node.value, -0) &&
+      String(node.value) === node.rawValue
+    ) {
+      return node.value;
+    }
+    return rawJson(validateJsonNumberLexeme(node.rawValue));
+  }
+  if (depth >= maxNativeRawJsonDepth || !node.children) {
+    return rawJsonFallback;
+  }
+  if (node.kind === "array") {
+    const children = node.children;
+    const out: RawJsonArray = [];
+    for (let index = 0; index < children.length; index += 1) {
+      const item = toRawJsonSerializable(children[index]!, rawJson, depth + 1);
+      if (item === rawJsonFallback) {
+        return rawJsonFallback;
+      }
+      out.push(item);
+    }
+    return out;
+  }
+  const children = node.children;
+  const out: RawJsonObject = {};
+  for (const key in children) {
+    if (!Object.hasOwn(children, key)) {
+      continue;
+    }
+    const value = toRawJsonSerializable(children[key]!, rawJson, depth + 1);
+    if (value === rawJsonFallback) {
+      return rawJsonFallback;
+    }
+    if (key === "__proto__") {
+      Object.defineProperty(out, key, {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value,
+      });
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+};
+
+type SerializationFrame =
+  | {
+      readonly kind: "node-array";
+      readonly items: readonly JsonNode[];
+      readonly length: number;
+      index: number;
+    }
+  | {
+      readonly kind: "node-object";
+      readonly entries: Record<string, JsonNode>;
+      readonly keys: readonly string[];
+      readonly length: number;
+      index: number;
+    }
+  | {
+      readonly kind: "lossless-array";
+      readonly items: readonly LosslessJsonValue[];
+      readonly length: number;
+      index: number;
+    }
+  | {
+      readonly kind: "lossless-object";
+      readonly entries: Record<string, LosslessJsonValue>;
+      readonly keys: readonly string[];
+      readonly length: number;
+      index: number;
+    };
+
+const getIndentText = (cache: string[], unit: string, depth: number) => {
+  while (cache.length <= depth) {
+    cache.push(`${cache[cache.length - 1]}${unit}`);
+  }
+  return cache[depth]!;
+};
+
+const serializeIterative = (
+  root: JsonNode,
+  indent: number,
+  limits: JsonSerializationLimits,
+): JsonSerializationResult => {
+  assertSerializableNode(root);
   const maxCharacters = normalizedOptionalLimit(limits.maxCharacters);
   const maxBytes = normalizedOptionalLimit(limits.maxBytes);
-  const chunks: string[] = [];
+  const maxNodes = normalizedOptionalLimit(limits.maxNodes);
+
+  const pretty = indent > 0;
+  const indentUnit = pretty ? " ".repeat(indent) : "";
+  const indentCache = pretty ? ["\n", `\n${indentUnit}`] : null;
+  const byteOnly = maxCharacters === undefined;
+
+  let out = "";
   let characterLength = 0;
   let byteLength = 0;
   let characterLimitExceeded = false;
   let byteLimitExceeded = false;
+  let nodeLimitExceeded = false;
+  let complete = true;
+  let visited = 0;
 
-  const shouldContinue = () => {
-    if (byteLimitExceeded) {
-      return false;
-    }
-    return !characterLimitExceeded || maxBytes !== undefined;
-  };
+  const shouldContinue = () =>
+    !byteLimitExceeded && (!characterLimitExceeded || maxBytes !== undefined);
 
-  const append = (value: string) => {
+  const appendGeneral = (value: string): boolean => {
     let output = value;
     if (!characterLimitExceeded) {
       if (maxCharacters !== undefined && characterLength + value.length > maxCharacters) {
@@ -237,7 +279,7 @@ const createWriter = (limits: JsonSerializationLimits): SerializationWriter => {
         if (prefix.codeUnits < output.length) {
           output = output.slice(0, prefix.codeUnits);
         }
-        chunks.push(output);
+        out += output;
         characterLength += output.length;
       }
       if (!byteLimitExceeded) {
@@ -249,166 +291,350 @@ const createWriter = (limits: JsonSerializationLimits): SerializationWriter => {
     }
 
     if (output) {
-      chunks.push(output);
+      out += output;
       characterLength += output.length;
     }
     return shouldContinue();
   };
 
-  return {
-    append,
-    appendJsonString(value) {
-      if (maxCharacters === undefined && maxBytes === undefined) {
-        return append(jsonLiteral(value));
+  const appendAscii = (value: string): boolean => {
+    if (!byteOnly) {
+      return appendGeneral(value);
+    }
+    if (maxBytes === undefined) {
+      out += value;
+      return true;
+    }
+    if (byteLength + value.length <= maxBytes) {
+      out += value;
+      byteLength += value.length;
+      return true;
+    }
+    const remaining = maxBytes - byteLength;
+    if (remaining > 0) {
+      out += value.slice(0, remaining);
+    }
+    byteLength = maxBytes;
+    byteLimitExceeded = true;
+    return false;
+  };
+
+  const appendJsonString = (value: string): boolean => {
+    if (!nonPlainAsciiJsonPattern.test(value)) {
+      if (byteOnly) {
+        const total = value.length + 2;
+        if (maxBytes === undefined || byteLength + total <= maxBytes) {
+          out += `"${value}"`;
+          byteLength += total;
+          return true;
+        }
+        return appendAscii(`"${value}"`);
       }
-      if (!append('"')) {
+      return appendGeneral(`"${value}"`);
+    }
+
+    if (maxCharacters === undefined && maxBytes === undefined) {
+      out += JSON.stringify(value);
+      return true;
+    }
+
+    if (value.length <= stringChunkSize) {
+      const encoded = JSON.stringify(value);
+      return byteOnly && !nonAsciiPattern.test(encoded)
+        ? appendAscii(encoded)
+        : appendGeneral(encoded);
+    }
+
+    if (!appendAscii('"')) {
+      return false;
+    }
+    for (let start = 0; start < value.length;) {
+      let end = Math.min(value.length, start + stringChunkSize);
+      const last = value.charCodeAt(end - 1);
+      const next = value.charCodeAt(end);
+      if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+        end += 1;
+      }
+      const chunk = JSON.stringify(value.slice(start, end)).slice(1, -1);
+      if (!appendGeneral(chunk)) {
         return false;
       }
+      start = end;
+    }
+    return appendAscii('"');
+  };
 
-      for (let start = 0; start < value.length;) {
-        let end = Math.min(value.length, start + stringChunkSize);
-        const last = value.charCodeAt(end - 1);
-        const next = value.charCodeAt(end);
-        if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-          end += 1;
-        }
-        if (!append(jsonLiteral(value.slice(start, end)).slice(1, -1))) {
-          return false;
-        }
-        start = end;
-      }
-      return append('"');
-    },
-    finish: (complete, nodeLimitExceeded) => ({
-      text: chunks.join(""),
+  const frames: SerializationFrame[] = [];
+  let currentNode: JsonNode = root;
+  let currentLossless: LosslessJsonValue | undefined;
+  let isLossless = false;
+
+  const stop = (nodeLimit: boolean): JsonSerializationResult => {
+    complete = false;
+    nodeLimitExceeded = nodeLimit;
+    return {
+      text: out,
       complete,
       characterLimitExceeded,
       byteLimitExceeded,
       nodeLimitExceeded,
-    }),
+    };
   };
-};
 
-const serializeJsonNode = (
-  node: JsonNode,
-  options: FormatOptions,
-  limits: JsonSerializationLimits = {},
-): JsonSerializationResult => {
-  assertSerializableNode(node);
-  const indentation = " ".repeat(normalizedIndent(options.indent));
-  const pretty = indentation.length > 0;
-  const writer = createWriter(limits);
-  const pending: SerializationTask[] = [
-    { type: "value", source: { representation: "node", value: node }, depth: 0 },
-  ];
-
-  const maxNodes = normalizedOptionalLimit(limits.maxNodes);
-  let visited = 0;
-  let complete = true;
-  let nodeLimitExceeded = false;
-
-  while (pending.length > 0) {
-    const task = pending.pop()!;
-    if (task.type === "value") {
-      if (maxNodes !== undefined && visited >= maxNodes) {
-        complete = false;
-        nodeLimitExceeded = true;
-        break;
-      }
-      visited += 1;
-      const resolved = resolveValue(task.source);
-      if ("literal" in resolved) {
-        if (!writer.append(resolved.literal)) {
-          complete = false;
-          break;
-        }
-        continue;
-      }
-      if ("string" in resolved) {
-        if (!writer.appendJsonString(resolved.string)) {
-          complete = false;
-          break;
-        }
-        continue;
-      }
-
-      const { container } = resolved;
-      if (!writer.append(container.kind === "array" ? "[" : "{")) {
-        complete = false;
-        break;
-      }
-      if (container.length === 0) {
-        if (!writer.append(container.kind === "array" ? "]" : "}")) {
-          complete = false;
-          break;
-        }
-        continue;
-      }
-      if (pretty && !writer.append("\n")) {
-        complete = false;
-        break;
-      }
-      pending.push({ type: "container", view: container, index: 0, depth: task.depth });
-      continue;
+  const enterArray = (
+    items: readonly JsonNode[] | readonly LosslessJsonValue[],
+    lossless: boolean,
+  ): "empty" | "entered" | "limit" | "node-limit" => {
+    if (!appendAscii("[")) {
+      return "limit";
     }
-
-    if (task.index >= task.view.length) {
-      if (pretty && !writer.append(`\n${indentation.repeat(task.depth)}`)) {
-        complete = false;
-        break;
-      }
-      if (!writer.append(task.view.kind === "array" ? "]" : "}")) {
-        complete = false;
-        break;
-      }
-      continue;
+    if (items.length === 0) {
+      return appendAscii("]") ? "empty" : "limit";
     }
-
-    if (task.index > 0 && !writer.append(pretty ? ",\n" : ",")) {
-      complete = false;
-      break;
+    if (pretty && !appendAscii(getIndentText(indentCache!, indentUnit, frames.length + 1))) {
+      return "limit";
     }
-    if (pretty && !writer.append(indentation.repeat(task.depth + 1))) {
-      complete = false;
-      break;
-    }
-    if (task.view.kind === "object") {
-      if (
-        !writer.appendJsonString(task.view.keyAt(task.index)) ||
-        !writer.append(pretty ? ": " : ":")
-      ) {
-        complete = false;
-        break;
-      }
-    }
-
     if (maxNodes !== undefined && visited >= maxNodes) {
-      complete = false;
-      nodeLimitExceeded = true;
-      break;
+      return "node-limit";
+    }
+    if (lossless) {
+      // SAFETY: lossless === true only when called with LosslessJsonValue[] from a truncated array node.
+      const losslessItems = items as readonly LosslessJsonValue[];
+      frames.push({
+        kind: "lossless-array",
+        items: losslessItems,
+        length: losslessItems.length,
+        index: 1,
+      });
+      isLossless = true;
+      currentLossless = losslessItems[0]!;
+    } else {
+      // SAFETY: lossless === false only when called with JsonNode[] from a normal array node.
+      const nodeItems = items as readonly JsonNode[];
+      frames.push({ kind: "node-array", items: nodeItems, length: nodeItems.length, index: 1 });
+      isLossless = false;
+      currentNode = nodeItems[0]!;
+    }
+    return "entered";
+  };
+
+  const enterObject = (
+    entries: Record<string, JsonNode> | Record<string, LosslessJsonValue>,
+    lossless: boolean,
+  ): "empty" | "entered" | "limit" | "node-limit" => {
+    if (!appendAscii("{")) {
+      return "limit";
+    }
+    const keys = Object.keys(entries);
+    if (keys.length === 0) {
+      return appendAscii("}") ? "empty" : "limit";
+    }
+    const firstKey = keys[0]!;
+    if (
+      (pretty && !appendAscii(getIndentText(indentCache!, indentUnit, frames.length + 1))) ||
+      !appendJsonString(firstKey) ||
+      !appendAscii(pretty ? ": " : ":")
+    ) {
+      return "limit";
+    }
+    if (maxNodes !== undefined && visited >= maxNodes) {
+      return "node-limit";
+    }
+    if (lossless) {
+      // SAFETY: lossless === true only when called with LosslessJsonValue entries from a truncated object node.
+      const losslessEntries = entries as Record<string, LosslessJsonValue>;
+      frames.push({
+        kind: "lossless-object",
+        entries: losslessEntries,
+        keys,
+        length: keys.length,
+        index: 1,
+      });
+      isLossless = true;
+      currentLossless = losslessEntries[firstKey]!;
+    } else {
+      // SAFETY: lossless === false only when called with JsonNode entries from a normal object node.
+      const nodeEntries = entries as Record<string, JsonNode>;
+      frames.push({
+        kind: "node-object",
+        entries: nodeEntries,
+        keys,
+        length: keys.length,
+        index: 1,
+      });
+      isLossless = false;
+      currentNode = nodeEntries[firstKey]!;
+    }
+    return "entered";
+  };
+
+  outer: while (true) {
+    if (maxNodes !== undefined && visited >= maxNodes) {
+      return stop(true);
+    }
+    visited += 1;
+
+    if (!isLossless) {
+      const node: JsonNode = currentNode;
+      assertSerializableNode(node);
+      if (node.kind === "string") {
+        if (!appendJsonString(node.value)) return stop(false);
+      } else if (node.kind === "number") {
+        const literal =
+          node.rawValue !== undefined
+            ? validateJsonNumberLexeme(node.rawValue)
+            : Number.isFinite(node.value)
+              ? String(node.value)
+              : "null";
+        if (!appendAscii(literal)) return stop(false);
+      } else if (node.kind === "boolean") {
+        if (!appendAscii(node.value ? "true" : "false")) return stop(false);
+      } else if (node.kind === "null") {
+        if (!appendAscii("null")) return stop(false);
+      } else if (node.kind === "array") {
+        if (node.children) {
+          const outcome = enterArray(node.children, false);
+          if (outcome === "entered") continue;
+          if (outcome === "limit") return stop(false);
+          if (outcome === "node-limit") return stop(true);
+        } else {
+          visited -= 1;
+          currentLossless = node.value;
+          isLossless = true;
+          continue;
+        }
+      } else if (node.children) {
+        const outcome = enterObject(node.children, false);
+        if (outcome === "entered") continue;
+        if (outcome === "limit") return stop(false);
+        if (outcome === "node-limit") return stop(true);
+      } else {
+        visited -= 1;
+        currentLossless = node.value;
+        isLossless = true;
+        continue;
+      }
+    } else {
+      const value = currentLossless!;
+      if (typeof value === "string") {
+        if (!appendJsonString(value)) return stop(false);
+      } else if (value === null) {
+        if (!appendAscii("null")) return stop(false);
+      } else if (typeof value === "boolean") {
+        if (!appendAscii(value ? "true" : "false")) return stop(false);
+      } else if (value.type === "number") {
+        if (!appendAscii(validateJsonNumberLexeme(value.rawValue))) return stop(false);
+      } else if (value.type === "array") {
+        const outcome = enterArray(value.items, true);
+        if (outcome === "entered") continue;
+        if (outcome === "limit") return stop(false);
+        if (outcome === "node-limit") return stop(true);
+      } else {
+        const outcome = enterObject(value.entries, true);
+        if (outcome === "entered") continue;
+        if (outcome === "limit") return stop(false);
+        if (outcome === "node-limit") return stop(true);
+      }
     }
 
-    pending.push({ ...task, index: task.index + 1 });
-    pending.push({
-      type: "value",
-      source: task.view.valueAt(task.index),
-      depth: task.depth + 1,
-    });
-  }
+    while (frames.length > 0) {
+      const frame = frames[frames.length - 1]!;
+      if (frame.index >= frame.length) {
+        frames.pop();
+        const isArray = frame.kind === "node-array" || frame.kind === "lossless-array";
+        if (pretty && !appendAscii(getIndentText(indentCache!, indentUnit, frames.length))) {
+          return stop(false);
+        }
+        if (!appendAscii(isArray ? "]" : "}")) {
+          return stop(false);
+        }
+        continue;
+      }
 
-  return writer.finish(complete, nodeLimitExceeded);
+      const nextIndex = frame.index;
+      frame.index = nextIndex + 1;
+      if (
+        !appendAscii(pretty ? `,${getIndentText(indentCache!, indentUnit, frames.length)}` : ",")
+      ) {
+        return stop(false);
+      }
+
+      if (frame.kind === "node-array" || frame.kind === "lossless-array") {
+        if (maxNodes !== undefined && visited >= maxNodes) {
+          return stop(true);
+        }
+        if (frame.kind === "node-array") {
+          isLossless = false;
+          currentNode = frame.items[nextIndex]!;
+        } else {
+          isLossless = true;
+          currentLossless = frame.items[nextIndex]!;
+        }
+      } else {
+        const key = frame.keys[nextIndex]!;
+        if (!appendJsonString(key) || !appendAscii(pretty ? ": " : ":")) {
+          return stop(false);
+        }
+        if (maxNodes !== undefined && visited >= maxNodes) {
+          return stop(true);
+        }
+        if (frame.kind === "node-object") {
+          isLossless = false;
+          currentNode = frame.entries[key]!;
+        } else {
+          isLossless = true;
+          currentLossless = frame.entries[key]!;
+        }
+      }
+      continue outer;
+    }
+
+    return {
+      text: out,
+      complete,
+      characterLimitExceeded,
+      byteLimitExceeded,
+      nodeLimitExceeded,
+    };
+  }
 };
 
 /** Throws TypeError for incomplete preview data, including visited descendants. */
-export const stringifyJsonNode = (node: JsonNode, options: FormatOptions = {}) =>
-  serializeJsonNode(node, options).text;
+export const stringifyJsonNode = (node: JsonNode, options: FormatOptions = {}) => {
+  assertSerializableNode(node);
+  const indent = normalizedIndent(options.indent);
+  const rawJson = getNativeRawJson();
+  if (rawJson !== null) {
+    const prepared = toRawJsonSerializable(node, rawJson, 0);
+    if (prepared !== rawJsonFallback) {
+      return indent > 0 ? JSON.stringify(prepared, null, indent) : JSON.stringify(prepared);
+    }
+  }
+  return serializeIterative(node, indent, {}).text;
+};
 
 /** Limits output work, not input completeness: visited preview nodes still throw. */
 export const stringifyJsonNodeWithLimits = (
   node: JsonNode,
   limits: JsonSerializationLimits,
   options: FormatOptions = {},
-) => serializeJsonNode(node, options, limits);
+) => {
+  const indent = normalizedIndent(options.indent);
+  if (
+    limits.maxCharacters === undefined &&
+    limits.maxBytes === undefined &&
+    limits.maxNodes === undefined
+  ) {
+    return {
+      text: stringifyJsonNode(node, { indent }),
+      complete: true,
+      characterLimitExceeded: false,
+      byteLimitExceeded: false,
+      nodeLimitExceeded: false,
+    };
+  }
+  return serializeIterative(node, indent, limits);
+};
 
 /** Returns a display prefix of complete data; incomplete preview nodes still throw. */
 export const stringifyJsonNodeBounded = (
@@ -416,28 +642,48 @@ export const stringifyJsonNodeBounded = (
   maxLength: number,
   options: FormatOptions = {},
 ) => {
-  const result = serializeJsonNode(node, options, {
+  const result = serializeIterative(node, normalizedIndent(options.indent), {
     maxCharacters: normalizedMaxLength(maxLength),
   });
   return { text: result.text, truncated: result.characterLimitExceeded };
 };
 
-/** Throws TypeError for incomplete preview data instead of fabricating values. */
-// oxlint-disable-next-line anti-slop/no-unknown-returns -- Materialized JSON has no application schema; callers must narrow its decoded value.
-export const materializeNode = (node: JsonNode, options: MaterializeOptions = {}): unknown => {
+const materializeNodeToNative = (node: JsonNode, options: MaterializeOptions): NativeJsonValue => {
   assertSerializableNode(node);
   if (node.kind === "object" && node.children) {
-    return Object.fromEntries(
-      Object.entries(node.children).map(([key, child]) => [key, materializeNode(child, options)]),
-    );
+    const result: NativeJsonObject = {};
+    const children = node.children;
+    for (const key in children) {
+      if (!Object.hasOwn(children, key)) {
+        continue;
+      }
+      const value = materializeNodeToNative(children[key]!, options);
+      if (key === "__proto__") {
+        Object.defineProperty(result, key, {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value,
+        });
+      } else {
+        result[key] = value;
+      }
+    }
+    return result;
   }
 
   if (node.kind === "array" && node.children) {
-    return node.children.map((child) => materializeNode(child, options));
+    const children = node.children;
+    const result: NativeJsonArray = [];
+    for (let index = 0; index < children.length; index += 1) {
+      result.push(materializeNodeToNative(children[index]!, options));
+    }
+    return result;
   }
 
   if (node.kind === "object" || node.kind === "array") {
-    return materializeLosslessValue(node.value, options);
+    // SAFETY: materializeLosslessValue produces only JSON primitives, arrays, and plain objects.
+    return materializeLosslessValue(node.value, options) as NativeJsonValue;
   }
 
   if (node.kind === "number" && node.rawValue !== undefined) {
@@ -445,3 +691,8 @@ export const materializeNode = (node: JsonNode, options: MaterializeOptions = {}
   }
   return node.value;
 };
+
+/** Throws TypeError for incomplete preview data instead of fabricating values. */
+// oxlint-disable-next-line anti-slop/no-unknown-returns -- Materialized JSON has no application schema; callers must narrow its decoded value.
+export const materializeNode = (node: JsonNode, options: MaterializeOptions = {}): unknown =>
+  materializeNodeToNative(node, options);
