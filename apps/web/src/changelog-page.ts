@@ -89,6 +89,21 @@ const changelogCopy = {
     versionPrefix: "Version",
     releases: [
       {
+        version: "1.3.0",
+        date: "2026-12-30",
+        dateLabel: "December 30, 2026",
+        title: "Redesigned interface, Solid 2 engine, mobile PWA, and faster large-file tools",
+        summary:
+          "Unquote adopts a Precision Instrument interface, moves to Solid 2 for faster rendering and large-file workflows, and adapts cleanly to mobile browsers and standalone PWA use.",
+        highlights: [
+          "Work in a redesigned Precision Instrument interface with clearer surfaces, teal markers along expanded stringified-JSON seams, a unified header, and a desktop activity rail.",
+          "Open, filter, search, compare, tabulate, and export large JSONL files with lower latency and much lower peak memory, backed by Solid 2, exact line indexing, worker-offloaded exports, and faster Agent and Trajectory views.",
+          "Use Unquote comfortably on mobile browsers or install it as a standalone PWA with a compact single-row header, collapsible panels, and scroll-folding bottom navigation.",
+          "Explore interactive English and Simplified Chinese topic guides—including a new SSE Stream Viewer with MCP and Agent examples—and localized Chinese and Japanese homepages.",
+          "Stay productive offline or on flaky connections with main-thread worker fallbacks, in-place retry for on-demand views, flicker-free dark theme startup, and refreshed Chrome and Edge store screenshots.",
+        ],
+      },
+      {
         version: "1.2.6",
         date: "2026-11-27",
         dateLabel: "November 27, 2026",
@@ -272,6 +287,21 @@ const changelogCopy = {
     latestSummary: "更新说明只关注用户可以感知的变化，不罗列背后的实现细节。",
     versionPrefix: "版本",
     releases: [
+      {
+        version: "1.3.0",
+        date: "2026-12-30",
+        dateLabel: "2026 年 12 月 30 日",
+        title: "全新界面设计、Solid 2 引擎、移动端 PWA 与大文件全链路提速",
+        summary:
+          "Unquote 采用 Precision Instrument 界面设计，迁移至 Solid 2 以加快渲染与大文件处理，并全面适配移动端浏览器与独立 PWA 使用。",
+        highlights: [
+          "启用全新 Precision Instrument 界面，带来更清晰的分层表面、字符串化 JSON 展开处的青色接缝标识、统一顶栏与桌面端活动栏。",
+          "基于 Solid 2、精确行索引、Worker 端表格扫描与流式导出以及更快的 Agent 与轨迹视图，大幅降低大型 JSONL 的打开、筛选、搜索、比较与导出耗时和峰值内存。",
+          "适配移动端浏览器并支持安装为独立 PWA，提供紧凑单行顶栏、可折叠侧栏与随滚动收起的底部导航栏。",
+          "新增中英文交互式场景指南（含全新 SSE 流式响应查看器与 MCP/Agent 示例）以及简体中文和日文首页。",
+          "增强弱网与离线可靠性：支持 Worker 启动失败自动回退主线程、按需视图就地重试而不丢失工作区、无闪烁深色模式首屏加载，并更新 Chrome 与 Edge 商店截图。",
+        ],
+      },
       {
         version: "1.2.6",
         date: "2026-11-27",
@@ -460,6 +490,21 @@ const changelogCopy = {
     latestSummary: "実装の詳細ではなく、ユーザーが実感できる変化を中心にまとめています。",
     versionPrefix: "バージョン",
     releases: [
+      {
+        version: "1.3.0",
+        date: "2026-12-30",
+        dateLabel: "2026年12月30日",
+        title: "刷新された UI、Solid 2 エンジン、モバイル PWA、大規模ファイル処理の高速化",
+        summary:
+          "Unquote は Precision Instrument デザインへ刷新され、Solid 2 への移行により描画と大規模ファイル処理を高速化しました。モバイルブラウザやスタンドアロン PWA にも対応します。",
+        highlights: [
+          "視認性の高いサーフェス、展開された文字列化 JSON の境界を示すティール表示、統一ヘッダー、デスクトップ向けアクティビティレールを備えた新しい Precision Instrument UI を採用しました。",
+          "Solid 2、正確な行インデックス、Worker でのテーブル走査・ストリーミング出力、Agent および軌跡ビューの高速化により、大規模 JSONL の閲覧・検索・比較・エクスポートを低遅延かつ省メモリで処理できます。",
+          "コンパクトな 1 行ヘッダー、折りたたみ可能なサイドパネル、スクロールで折りたたむ下部ナビゲーションを備え、モバイルブラウザやスタンドアロン PWA でも快適に利用できます。",
+          "新しい SSE ストリームビューアーや MCP / Agent サンプルを含むインタラクティブな英語・簡体字中国語ガイドに加え、中国語・日本語のホームページを追加しました。",
+          "Worker 起動失敗時のメインスレッドフォールバック、オンデマンドビューのその場再試行、ダークテーマのちらつき防止により信頼性を高め、Chrome と Edge ストアのスクリーンショットも刷新しました。",
+        ],
+      },
       {
         version: "1.2.6",
         date: "2026-11-27",
