@@ -45,10 +45,10 @@ paste it manually or open a file.
 
 ## Graphics & Assets
 
-| Asset | Dimensions | Status | Filename |
+| Asset | Dimensions | Status | File or upload guide |
 | --- | --- | --- | --- |
 | Store icon | 128×128 PNG | Present | apps/extension/public/icon128.png |
-| Store screenshots | 1280×800 or 640×400 | Confirm existing dashboard assets | Not tracked here |
+| Store screenshots | 1280×800 PNG | Four per locale, ready for upload | [English](assets/chrome-web-store-submission.en.md#2-graphic-assets), [简体中文](assets/chrome-web-store-submission.zh-CN.md#2-图片物料), [日本語](assets/chrome-web-store-submission.ja.md#2-画像素材) |
 
 Screenshot refresh: capture JSON comparison, record tables with field profiles, redacted
 report previews, and selection-import recovery messages for the current listing; include
