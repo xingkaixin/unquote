@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseJsonlRecordLine } from "@unquote/core";
 import { compareJsonNodes, formatDiffInput, parseIgnoredPaths } from "../src/lib/json-diff";
 
@@ -108,4 +108,83 @@ it("marks truncated added, removed and type-changed values explicitly", async ()
     text: "1",
     truncated: false,
   });
+});
+
+it("handles nested ignored array paths, number lexeme spelling differences, and mid-run abort", async () => {
+  const before = node('{"n":1,"z":-0,"same":1.0,"items":[{"a":1,"skip":1},{"a":2,"skip":2}]}');
+  const after = node('{"n":1.0,"z":0,"same":1.0,"items":[{"a":1,"skip":9},{"a":3,"skip":9}]}');
+  const ignored = parseIgnoredPaths("$.items[0].skip\n$.items[1].skip");
+  const changes = await compareJsonNodes(before, after, ignored);
+  expect(changes).toEqual([
+    {
+      path: "$.n",
+      kind: "changed",
+      before: { text: "1", truncated: false },
+      after: { text: "1.0", truncated: false },
+    },
+    {
+      path: "$.z",
+      kind: "changed",
+      before: { text: "-0", truncated: false },
+      after: { text: "0", truncated: false },
+    },
+    {
+      path: "$.items[1].a",
+      kind: "changed",
+      before: { text: "2", truncated: false },
+      after: { text: "3", truncated: false },
+    },
+  ]);
+
+  expect(await compareJsonNodes(before, after, parseIgnoredPaths("$"))).toEqual([]);
+
+  const controller = new AbortController();
+  const large = node(JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ i, v: i }))));
+  const largeAfter = node(
+    JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ i, v: i + 1 }))),
+  );
+  let ticks = 0;
+  const origNow = performance.now.bind(performance);
+  const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => {
+    ticks += 1;
+    if (ticks === 3) controller.abort();
+    return origNow() + ticks * 20;
+  });
+  try {
+    await expect(compareJsonNodes(large, largeAfter, [], controller.signal)).rejects.toThrow();
+  } finally {
+    nowSpy.mockRestore();
+  }
+
+  const boolAndNull = await compareJsonNodes(
+    node('{"flag":true,"same":true,"n":null,"big":"' + "a".repeat(90_000) + '"}'),
+    node('{"flag":false,"same":true,"n":null,"big":"' + "a".repeat(90_000) + '"}'),
+  );
+  expect(boolAndNull).toEqual([
+    {
+      path: "$.flag",
+      kind: "changed",
+      before: { text: "true", truncated: false },
+      after: { text: "false", truncated: false },
+    },
+  ]);
+
+  const rawlessNum = await compareJsonNodes(
+    { kind: "number", value: Number.POSITIVE_INFINITY },
+    { kind: "number", value: 1 },
+  );
+  expect(rawlessNum).toEqual([
+    {
+      path: "$",
+      kind: "changed",
+      before: { text: "null", truncated: false },
+      after: { text: "1", truncated: false },
+    },
+  ]);
+
+  const hugeNumBefore = `1${"0".repeat(1200)}`;
+  const hugeNumAfter = `2${"0".repeat(1200)}`;
+  const hugeNumDiff = await compareJsonNodes(node(hugeNumBefore), node(hugeNumAfter));
+  expect(hugeNumDiff[0]?.before.truncated).toBe(true);
+  expect(hugeNumDiff[0]?.after.truncated).toBe(true);
 });

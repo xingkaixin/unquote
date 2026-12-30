@@ -153,3 +153,41 @@ it("does not return a partial report when local streaming fails or is cancelled"
     access.dispose();
   }
 });
+
+it("enforces incomplete-node and node-count limits even when zero redaction paths are given", async () => {
+  const truncated = parseInput('{"a":{"b":1}}', { forcedFormat: "json", maxDepth: 1 }).records;
+  await expect(
+    buildRecordReport(
+      createTextSourceRevision(1, '{"a":{"b":1}}', "json"),
+      truncated,
+      "1",
+      "",
+      "",
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow(RangeError);
+
+  const overNodeLimit = parseInput(JSON.stringify(Array.from({ length: 50_005 }, (_, i) => i)), {
+    forcedFormat: "json",
+  }).records;
+  await expect(
+    buildRecordReport(
+      createTextSourceRevision(1, "[]", "json"),
+      overNodeLimit,
+      "1",
+      "",
+      "",
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow(RangeError);
+
+  const arrayRedacted = await report(
+    '{"arr":[{"secret":1},{"keep":2}],"obj":{"keep":3},"prim":42}',
+    "1",
+    "$.arr[0].secret\n$.obj[0]\n$.arr.notIndex\n$.prim.nested",
+  );
+  expect(arrayRedacted.redacted).toBe(1);
+  expect(arrayRedacted.jsonl).toBe(
+    '{"arr":[{"secret":"[REDACTED]"},{"keep":2}],"obj":{"keep":3},"prim":42}\n',
+  );
+});
