@@ -2,49 +2,49 @@
 
 :root {
   color-scheme: light dark;
-  --background: #f4f5f6;
+  --background: #f3f5f8;
   --surface: #ffffff;
-  --surface-subtle: #f7f8f9;
-  --text-primary: #14171a;
-  --text-secondary: #5a6169;
-  --text-tertiary: #767f88;
-  --border: #e4e6e9;
-  --border-strong: #d2d7dc;
-  --accent: #e95d1a;
-  --accent-hover: #d94e0c;
-  --focus: #f26522;
+  --surface-subtle: #f7f9fb;
+  --text-primary: #11161d;
+  --text-secondary: #475361;
+  --text-tertiary: #606d7b;
+  --border: #e1e6ec;
+  --border-strong: #cbd3dd;
+  --accent: #c94712;
+  --accent-hover: #b23c0d;
+  --focus: #c94712;
   --font-sans: "IBM Plex Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --background: #0d0f11;
-    --surface: #15181b;
-    --surface-subtle: #1a1e22;
-    --text-primary: #e9ecef;
-    --text-secondary: #a4acb4;
-    --text-tertiary: #7f8992;
-    --border: #24282d;
-    --border-strong: #343b42;
-    --accent: #ff7a36;
-    --accent-hover: #ff9057;
-    --focus: #ff7a36;
+    --background: #0c0e12;
+    --surface: #12151b;
+    --surface-subtle: #171b22;
+    --text-primary: #edf1f7;
+    --text-secondary: #a6b1bf;
+    --text-tertiary: #828e9e;
+    --border: #232a34;
+    --border-strong: #343e4c;
+    --accent: #f2743d;
+    --accent-hover: #ff8752;
+    --focus: #f2743d;
   }
 }
 
 :root.dark {
-  --background: #0d0f11;
-  --surface: #15181b;
-  --surface-subtle: #1a1e22;
-  --text-primary: #e9ecef;
-  --text-secondary: #a4acb4;
-  --text-tertiary: #7f8992;
-  --border: #24282d;
-  --border-strong: #343b42;
-  --accent: #ff7a36;
-  --accent-hover: #ff9057;
-  --focus: #ff7a36;
+  --background: #0c0e12;
+  --surface: #12151b;
+  --surface-subtle: #171b22;
+  --text-primary: #edf1f7;
+  --text-secondary: #a6b1bf;
+  --text-tertiary: #828e9e;
+  --border: #232a34;
+  --border-strong: #343e4c;
+  --accent: #f2743d;
+  --accent-hover: #ff8752;
+  --focus: #f2743d;
 }
 
 * {

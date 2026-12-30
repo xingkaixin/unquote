@@ -347,15 +347,12 @@ export const UnquoteApp = (props: UnquoteAppProps) => {
       props.renderWelcome(importPanel("h-[180px]"), handleSampleSelect, sampleOptions())
     ) : (
       <div class="uq-import-empty flex min-h-0 flex-1 justify-center overflow-y-auto px-6 py-10">
-        <div class="my-auto flex w-full max-w-[660px] flex-col gap-6">
-          <div class="flex flex-col gap-2.5">
-            <span class="font-mono text-[11px] uppercase tracking-[var(--tracking-tag)] text-accent">
-              {i18n.t("empty.eyebrow")}
-            </span>
-            <h1 class="m-0 text-[28px] font-semibold tracking-[-0.02em] text-text-primary">
+        <div class="my-auto flex w-full max-w-[720px] flex-col gap-5">
+          <div class="flex flex-col gap-1.5">
+            <h1 class="m-0 text-[22px] font-semibold tracking-[-0.02em] text-text-primary">
               {i18n.t("empty.headline")}
             </h1>
-            <p class="m-0 text-[14px] leading-[23px] text-text-secondary">
+            <p class="m-0 text-[13.5px] leading-[22px] text-text-secondary">
               {i18n.t("empty.subtitle")}
             </p>
           </div>
