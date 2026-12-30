@@ -38,6 +38,12 @@ describe("homepage static content", () => {
       expect(document.documentElement.dataset.homeLocale).toBe(locale);
       expect(document.querySelectorAll("h1")).toHaveLength(1);
       expect(document.querySelector("h1")?.textContent).toBe(expectedHeadlines[locale]);
+      expect(document.querySelector("[data-home-shell]")).not.toBeNull();
+      expect(document.querySelector("[data-home-hero]")).not.toBeNull();
+      expect(document.querySelector("[data-home-controls]")).not.toBeNull();
+      expect(document.querySelector("[data-home-example]")).not.toBeNull();
+      expect(document.querySelector("[data-home-example-header]")).not.toBeNull();
+      expect(document.querySelector("[data-home-sections]")).not.toBeNull();
       expect(document.querySelectorAll("dt")).toHaveLength(4 + copy.faqs.length);
       expect(document.body.textContent).toContain(copy.enableJavaScript);
 

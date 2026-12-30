@@ -10,6 +10,7 @@ import { isChangelogLocale } from "./src/changelog-routes.ts";
 import { renderGuidePage } from "./src/guide-page.ts";
 import { renderHomepagePage } from "./src/homepage.ts";
 import { isHomeLocale } from "./src/site-links.ts";
+import { addThemeBootstrap } from "./src/theme-bootstrap.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -65,8 +66,12 @@ export default defineConfig({
     },
     {
       name: "unquote-analytics",
-      transformIndexHtml(html, context) {
-        return context.path === "/404.html" ? html : addAnalytics(html);
+      transformIndexHtml: {
+        order: "pre",
+        handler(html, context) {
+          const withTheme = addThemeBootstrap(html);
+          return context.path === "/404.html" ? withTheme : addAnalytics(withTheme);
+        },
       },
     },
     solidSvg(),
