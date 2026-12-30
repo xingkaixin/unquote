@@ -63,7 +63,7 @@ export const StatusBar = (props: StatusBarProps) => {
       )}
     >
       <span class="inline-flex min-w-0 items-center gap-1.5">
-        <span class="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
+        <span class="size-[7px] shrink-0 rounded-full bg-success" aria-hidden="true" />
         <span class="min-w-0 truncate">{props.summary}</span>
       </span>
       <Show when={props.hasData}>

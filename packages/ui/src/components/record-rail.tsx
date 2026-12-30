@@ -86,7 +86,7 @@ const RailRow = (props: RailRowProps) => {
       >
         <span
           class={[
-            "min-w-[2rem] shrink-0 whitespace-nowrap pt-px font-mono text-[11px] tabular-nums",
+            "min-w-[2.25rem] shrink-0 whitespace-nowrap pt-px font-mono text-[11px] tabular-nums",
             props.active
               ? "font-medium text-accent"
               : parsed()
@@ -117,7 +117,7 @@ const RailRow = (props: RailRowProps) => {
               ]}
             >
               <span
-                class="size-[6px] shrink-0 rounded-full"
+                class="size-[7px] shrink-0 rounded-full"
                 style={{ background: kindDot[kind()] }}
               />
               {parsed() ? i18n.t(kindLabel[kind()]) : i18n.t("error.parseFailed")}

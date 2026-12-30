@@ -305,7 +305,7 @@ export const RecordTableDialog = (props: RecordTableDialogProps) => {
                           <tbody>
                             <For each={pagedRows()}>
                               {(row) => (
-                                <tr class="hover:bg-surface-50/70">
+                                <tr class="hover:bg-surface-50">
                                   <th scope="row" class="border-b border-border p-2">
                                     <button
                                       type="button"

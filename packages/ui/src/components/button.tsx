@@ -14,9 +14,8 @@ const buttonVariants = cva(
           "border-border bg-surface-100 text-text-primary hover:border-border-medium hover:bg-surface-200",
         ghost:
           "border-transparent bg-transparent text-text-secondary hover:bg-surface-200 hover:text-text-primary",
-        secondary:
-          "border-accent bg-accent text-accent-ink hover:border-accent-hover hover:bg-accent-hover hover:text-accent-ink",
-        selected: "border-accent-border bg-accent-soft text-accent hover:bg-accent-soft",
+        secondary: "border-accent bg-accent text-accent-ink hover:bg-accent-hover",
+        selected: "border-accent bg-accent-soft text-accent hover:bg-accent-soft",
       },
       size: {
         default: "h-9 gap-2 px-3",

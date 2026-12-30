@@ -263,10 +263,8 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
     <div class="flex flex-col gap-3">
       <div
         class={cn(
-          "flex flex-col overflow-hidden rounded-lg border border-dashed transition-[background-color,border-color] shadow-[var(--shadow-sm)]",
-          isDraggingFile()
-            ? "border-accent bg-accent-soft"
-            : "border-border-medium bg-surface-100 focus-within:border-solid focus-within:border-accent",
+          "uq-shadow-sm flex flex-col overflow-hidden rounded-lg border border-dashed",
+          isDraggingFile() ? "border-accent bg-accent-soft" : "border-border-medium bg-surface-100",
         )}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
@@ -287,10 +285,10 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
                   aria-pressed={mode() === option ? "true" : "false"}
                   translate={option === "auto" ? undefined : "no"}
                   class={cn(
-                    "inline-flex h-full items-center rounded-sm px-2.5 text-[11.5px] font-medium transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    "inline-flex h-full items-center rounded-sm px-2.5 text-[11.5px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                     option !== "auto" && "font-mono",
                     mode() === option
-                      ? "bg-surface-100 text-text-primary shadow-[var(--shadow-sm)]"
+                      ? "uq-shadow-sm bg-surface-100 text-text-primary"
                       : "text-text-secondary hover:text-text-primary",
                   )}
                   onClick={() => {
@@ -361,7 +359,7 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
                 ? "bg-error-soft text-error"
                 : detection().kind === "empty"
                   ? "text-text-tertiary"
-                  : "border border-unquote-border bg-unquote-soft text-unquote",
+                  : "border border-unquote bg-unquote-soft text-unquote",
             )}
           >
             {detectionHint(detection(), t)}
@@ -392,7 +390,7 @@ export const SourceImportPanel = (props: SourceImportPanelProps) => {
               variant="outline"
               size={null}
               radius="sm"
-              class="h-7 gap-1.5 px-2.5 text-[11.5px] text-text-secondary hover:border-accent-border hover:bg-accent-soft hover:text-accent"
+              class="h-7 gap-1.5 px-2.5 text-[11.5px] text-text-secondary hover:border-accent hover:bg-accent-soft hover:text-accent"
               onClick={() => {
                 invalidateCandidateAcquisition();
                 props.onSampleSelect(sample);

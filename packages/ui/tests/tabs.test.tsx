@@ -19,9 +19,9 @@ describe("TabsTrigger", () => {
     const inactive = screen.getByRole("tab", { name: "AGENT" });
 
     expect(active).toHaveClass(
+      "uq-tab-trigger",
       "data-active:bg-surface-100",
       "data-active:text-text-primary",
-      "data-active:shadow-[var(--shadow-sm)]",
     );
     expect(active).toHaveAttribute("data-active");
     // The active surface is a data-active variant, so only the attribute tells

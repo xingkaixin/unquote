@@ -219,7 +219,7 @@ export const CommandPalette = (props: CommandPaletteProps) => {
               <span
                 class={
                   pathMode()
-                    ? "shrink-0 rounded-xs border border-unquote-border bg-unquote-soft px-2 py-0.5 font-mono text-[10.5px] font-medium text-unquote"
+                    ? "shrink-0 rounded-xs border border-unquote bg-unquote-soft px-2 py-0.5 font-mono text-[10.5px] font-medium text-unquote"
                     : "shrink-0 rounded-xs bg-surface-200 px-2 py-0.5 font-mono text-[10.5px] font-medium text-text-secondary"
                 }
               >
@@ -313,7 +313,7 @@ export const CommandPalette = (props: CommandPaletteProps) => {
                       tabindex={-1}
                       aria-selected={toAriaBool(index() === activeIndex())}
                       class={[
-                        "flex w-full items-center gap-2.5 rounded-sm px-3 py-2.5 text-left text-[12.5px] transition-colors",
+                        "flex w-full items-center gap-2.5 rounded-sm px-3 py-2.5 text-left text-[12px]",
                         index() === activeIndex()
                           ? "bg-accent-soft font-medium text-text-primary"
                           : "text-text-secondary hover:bg-surface-50",

@@ -42,9 +42,9 @@ const RailButton = (props: RailButtonProps) => (
           aria-pressed={props.active ? "true" : undefined}
           onClick={() => props.onClick?.()}
           class={cn(
-            "relative inline-flex size-8 items-center justify-center rounded-sm transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-35",
+            "relative inline-flex size-7 items-center justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40",
             props.active
-              ? "bg-surface-100 text-accent shadow-[var(--shadow-sm)] before:absolute before:-left-1.5 before:bottom-1.5 before:top-1.5 before:w-[2.5px] before:rounded-r-xs before:bg-accent before:content-['']"
+              ? "uq-rail-active uq-shadow-sm bg-surface-100 text-accent"
               : "text-text-secondary hover:bg-surface-200 hover:text-text-primary",
           )}
         >
@@ -63,7 +63,7 @@ export const ActivityRail = (props: ActivityRailProps) => {
   return (
     <nav
       aria-label={i18n.t("app.views")}
-      class="hidden w-11 shrink-0 flex-col items-center gap-1 border-r border-border bg-rail py-2 lg:flex"
+      class="hidden w-10 shrink-0 flex-col items-center gap-1 border-r border-border bg-surface-50 py-2 lg:flex"
     >
       <RailButton
         label={i18n.t("rail.records")}
@@ -118,7 +118,7 @@ export const ActivityRail = (props: ActivityRailProps) => {
         <FileTextIcon class="size-4" aria-hidden="true" />
       </RailButton>
       <span class="flex-1" />
-      <span class="inline-flex size-8 items-center justify-center text-success" aria-hidden="true">
+      <span class="inline-flex size-7 items-center justify-center text-success" aria-hidden="true">
         <ShieldCheckIcon class="size-4" />
       </span>
     </nav>

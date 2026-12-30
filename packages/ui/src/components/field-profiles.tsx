@@ -50,7 +50,7 @@ export const FieldProfiles = (props: FieldProfilesProps) => {
           <tbody>
             <For each={props.profiles}>
               {(profile, index) => (
-                <tr class="hover:bg-surface-50/70">
+                <tr class="hover:bg-surface-50">
                   <th scope="row" class="border-b border-border p-2 font-mono font-medium">
                     {props.columns[index()]?.path}
                   </th>
@@ -65,7 +65,7 @@ export const FieldProfiles = (props: FieldProfilesProps) => {
                       <td class="border-b border-border p-2 font-mono">
                         <button
                           type="button"
-                          class="rounded-xs bg-accent-soft px-1.5 py-0.5 text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent disabled:bg-transparent disabled:px-0 disabled:text-text-tertiary disabled:no-underline"
+                          class="rounded-xs bg-accent-soft px-1.5 py-0.5 text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent disabled:text-text-tertiary disabled:no-underline"
                           disabled={!profile.counts[kind]}
                           aria-label={`${props.columns[index()]?.path}: ${t(`profile.${kind}`)} (${profile.counts[kind]})`}
                           onClick={() => props.onSelect(index(), kind)}

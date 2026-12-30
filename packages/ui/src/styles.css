@@ -9,7 +9,6 @@
   --color-surface-50: #f7f9fb;
   --color-surface-100: #ffffff;
   --color-surface-200: #eceff4;
-  --color-rail: #eef1f6;
 
   /* --- Text --- */
   --color-text-primary: #11161d;
@@ -21,18 +20,13 @@
   --color-accent-hover: #b23c0d;
   --color-accent-ink: #ffffff;
   --color-accent-soft: rgba(201, 71, 18, 0.1);
-  --color-accent-border: rgba(201, 71, 18, 0.34);
   --color-unquote: #0e7483;
   --color-unquote-soft: rgba(14, 116, 131, 0.08);
-  --color-unquote-border: rgba(14, 116, 131, 0.3);
   --color-success: #16794b;
   --color-success-soft: rgba(22, 121, 75, 0.1);
   --color-error: #c82333;
   --color-error-soft: rgba(200, 35, 51, 0.1);
   --color-warning: #a85d0a;
-  --color-warning-soft: rgba(168, 93, 10, 0.1);
-  --color-info: #2158a8;
-  --color-info-soft: rgba(33, 88, 168, 0.1);
 
   /* --- Code Syntax --- */
   --color-code-string: #1b6e47;
@@ -68,7 +62,7 @@
   --overlay: rgba(15, 20, 28, 0.44);
   --dot-error: var(--color-error);
   --dot-tool: var(--color-accent);
-  --dot-message: var(--color-info);
+  --dot-message: var(--color-code-boolean);
   --dot-event: var(--color-text-tertiary);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --tracking-meta: 0.06em;
@@ -81,7 +75,6 @@
   --color-surface-50: #171b22;
   --color-surface-100: #12151b;
   --color-surface-200: #202630;
-  --color-rail: #0f1217;
 
   --color-text-primary: #edf1f7;
   --color-text-secondary: #a6b1bf;
@@ -91,18 +84,13 @@
   --color-accent-hover: #ff8752;
   --color-accent-ink: #0c0e12;
   --color-accent-soft: rgba(242, 116, 61, 0.14);
-  --color-accent-border: rgba(242, 116, 61, 0.42);
   --color-unquote: #3bc4d6;
   --color-unquote-soft: rgba(59, 196, 214, 0.1);
-  --color-unquote-border: rgba(59, 196, 214, 0.36);
   --color-success: #42c488;
   --color-success-soft: rgba(66, 196, 136, 0.12);
   --color-error: #f46b73;
   --color-error-soft: rgba(244, 107, 115, 0.14);
   --color-warning: #f0a63e;
-  --color-warning-soft: rgba(240, 166, 62, 0.13);
-  --color-info: #7eb2f8;
-  --color-info-soft: rgba(126, 178, 248, 0.13);
 
   --color-code-string: #7ad0a1;
   --color-code-number: #eab472;
@@ -446,6 +434,22 @@ button,
   .uq-foot-capsule[data-folded] {
     height: 44px;
   }
+}
+
+.uq-shadow-sm,
+.uq-tab-trigger[data-active] {
+  box-shadow: var(--shadow-sm);
+}
+
+.uq-rail-active::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--color-accent);
 }
 
 .uq-area::placeholder,

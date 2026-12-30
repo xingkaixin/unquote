@@ -29,13 +29,11 @@ sessions. Its interface should feel calibrated, crisp, and layered:
   native JSON structure;
 - compact sentence-case typography and nested radii support high information density without
   visual clutter;
-- a unified 44px header and desktop 44px activity rail separate global tools from full-height
-  data panes;
+- a unified header and desktop activity rail separate global tools from full-height data panes;
 - motion communicates state changes and never delays work.
 
 The visual system is not a marketing-site theme. Readability, scanning speed, keyboard use, and
-large-data stability take priority over decorative expression. The import empty state is the one
-place that shows themed artwork, and only at desktop widths.
+large-data stability take priority over decorative expression.
 
 ## Tokens
 
@@ -48,17 +46,16 @@ not a color inversion.
 | --- | --- | --- |
 | Canvas | `--background`, `--foreground` | Page background and default text |
 | Surfaces | `surface-100` | Panes, panels, dialogs, menus |
-| | `surface-50` | Inputs, inset code blocks, and filter strips |
+| | `surface-50` | Inputs, inset code blocks, filter strips, and desktop activity rail |
 | | `surface-200` | Hover fills, segmented tracks, and subtle badges |
-| | `rail` | Desktop 44px left activity rail |
 | Text | `text-primary` | Main content |
 | | `text-secondary` | Labels and supporting content |
 | | `text-tertiary` | Metadata, placeholders, line numbers (4.5:1+) |
 | Borders | `border` | Default hairline separation |
 | | `border-medium` | Controls, overlays, hover emphasis |
-| Accent | `accent`, `accent-hover`, `accent-ink`, `accent-soft`, `accent-border` | Primary action, focus outline, selection fill |
-| Unquote seam | `unquote`, `unquote-soft`, `unquote-border` | Expanded stringified-JSON depth indicator |
-| Status | `success`, `error`, `warning`, `info` (plus `*-soft`) | Valid, failed, attention, and message states |
+| Accent | `accent`, `accent-hover`, `accent-ink`, `accent-soft` | Primary action, focus outline, selection fill |
+| Unquote seam | `unquote`, `unquote-soft` | Expanded stringified-JSON depth indicator |
+| Status | `success`, `success-soft`, `error`, `error-soft`, `warning` | Valid, failed, and attention states |
 | Syntax | `code-key`, `code-string`, `code-number`, `code-boolean`, `code-null` | JSON values |
 | Event dots | `--dot-error`, `--dot-tool`, `--dot-message`, `--dot-event` | Record and event markers |
 | Elevation | `--shadow-sm`, `--shadow-panel`, `--overlay` | Active segments, menus, dialogs, and their backdrop |

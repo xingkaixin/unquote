@@ -47,7 +47,7 @@ const DecodedValueView = (props: { decoded: DecodedValue }) => {
         <Show
           when={timestampDecoded()}
           fallback={
-            <span class="rounded-xs bg-warning-soft px-1.5 py-0.5 font-mono text-[10.5px] text-warning">
+            <span class="rounded-xs bg-accent-soft px-1.5 py-0.5 font-mono text-[10.5px] text-warning">
               {t("inspector.decoded.unverified")}
             </span>
           }
@@ -176,7 +176,7 @@ export const NodeInspector = (props: NodeInspectorProps) => {
         </Show>
 
         <Show when={props.hasNestedJson}>
-          <div class="flex flex-col items-start gap-2 rounded-md border border-unquote-border bg-unquote-soft px-3 py-2.5">
+          <div class="flex flex-col items-start gap-2 rounded-md border border-unquote bg-unquote-soft px-3 py-2.5">
             <span class="text-[12px] font-semibold text-unquote">{t("inspector.nestedTitle")}</span>
             <span class="text-[11.5px] leading-[17px] text-text-secondary">
               {t("inspector.nestedBody")}

@@ -53,8 +53,8 @@ export const RecordFilterBar = (props: RecordFilterBarProps) => {
               radius="xs"
               class={
                 props.mode === filter.mode
-                  ? "h-[22px] shrink-0 whitespace-nowrap border-border-medium bg-surface-100 px-2 text-text-primary shadow-[var(--shadow-sm)]"
-                  : "h-[22px] shrink-0 whitespace-nowrap px-2"
+                  ? "uq-shadow-sm h-6 shrink-0 whitespace-nowrap border-border-medium bg-surface-100 px-2 text-text-primary"
+                  : "h-6 shrink-0 whitespace-nowrap px-2"
               }
               aria-pressed={props.mode === filter.mode ? "true" : "false"}
               onClick={() => props.onChange(filter.mode)}
@@ -74,7 +74,7 @@ export const RecordFilterBar = (props: RecordFilterBarProps) => {
               variant="selected"
               size="xs"
               radius="xs"
-              class="h-[22px] shrink-0 whitespace-nowrap px-2"
+              class="h-6 shrink-0 whitespace-nowrap px-2"
               aria-pressed="true"
               onClick={() => props.onChange("all")}
             >

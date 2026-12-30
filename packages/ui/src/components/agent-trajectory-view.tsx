@@ -83,7 +83,7 @@ const MetricChip = (props: {
       aria-label={props.actionLabel}
       title={props.actionLabel}
       onClick={() => props.onAction?.()}
-      class="inline-flex items-baseline gap-1.5 rounded-xs border border-error/40 bg-error-soft px-1.5 py-0.5 text-left text-error hover:border-error focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+      class="inline-flex items-baseline gap-1.5 rounded-xs border border-error bg-error-soft px-1.5 py-0.5 text-left text-error focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
     >
       <span class="text-[11px] font-medium">{props.label}</span>
       <span class="font-mono text-[12px] font-semibold tabular-nums">{props.children}</span>

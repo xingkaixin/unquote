@@ -556,10 +556,10 @@ const RowItem = (props: RowItemProps) => {
       : props.searchMatch
         ? "bg-[color-mix(in_srgb,var(--color-accent)_6%,transparent)]"
         : props.isSelected
-          ? "bg-accent-soft/70"
+          ? "bg-accent-soft"
           : props.row.source.insideStringified
             ? props.row.source.stringifiedDepth >= 2
-              ? "bg-accent-soft/45 hover:bg-accent-soft/70"
+              ? "bg-accent-soft"
               : "bg-unquote-soft hover:bg-surface-50"
             : "hover:bg-surface-50";
   // The accent bar marks the active match or deep L2+ unquoted seams; the teal
@@ -625,10 +625,10 @@ const RowItem = (props: RowItemProps) => {
             data-tree-toggle=""
             aria-hidden="true"
             class={[
-              "relative mr-1.5 mt-[3px] inline-flex size-[15px] shrink-0 items-center justify-center rounded-xs border before:absolute before:-inset-[5px] before:content-['']",
+              "relative mr-1.5 mt-0.5 inline-flex size-[15px] shrink-0 items-center justify-center rounded-xs border before:absolute before:-inset-[5px] before:content-['']",
               props.row.source.stringifiedDepth >= 2
-                ? "border-accent-border bg-accent-soft text-accent"
-                : "border-unquote-border bg-unquote-soft text-unquote",
+                ? "border-accent bg-accent-soft text-accent"
+                : "border-unquote bg-unquote-soft text-unquote",
             ]}
           >
             <CaretRightIcon
@@ -695,10 +695,10 @@ const RowItem = (props: RowItemProps) => {
           <span
             aria-hidden="true"
             class={[
-              "ml-2 mt-[3px] shrink-0 rounded-xs border px-1.5 py-0 font-mono text-[10px] leading-[15px]",
+              "ml-1.5 mt-0.5 shrink-0 rounded-xs border px-1 font-mono text-[10px] leading-4",
               props.row.source.stringifiedDepth >= 2
-                ? "border-accent-border bg-accent-soft text-accent"
-                : "border-unquote-border bg-unquote-soft text-unquote",
+                ? "border-accent bg-accent-soft text-accent"
+                : "border-unquote bg-unquote-soft text-unquote",
             ]}
           >
             {`L${props.row.source.stringifiedDepth}`}

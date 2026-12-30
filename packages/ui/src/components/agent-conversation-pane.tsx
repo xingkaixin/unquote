@@ -87,7 +87,7 @@ const ToolCard = (props: {
         data-agent-tool-card=""
         aria-label={props.selectLabel}
         aria-pressed={props.expanded ? "true" : "false"}
-        class="flex w-full items-center gap-2.5 bg-surface-50 px-3.5 py-2.5 text-left transition-colors hover:bg-surface-200/70 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+        class="flex w-full items-center gap-2.5 bg-surface-50 px-3.5 py-2.5 text-left hover:bg-surface-200 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
         onClick={() => props.onToggle()}
       >
         <span class="shrink-0 font-mono text-[12px] text-accent">{props.expanded ? "▾" : "▸"}</span>
@@ -221,11 +221,11 @@ const ConversationTurn = (props: {
         fallback={
           <div
             class={[
-              "w-full select-text whitespace-pre-wrap break-words rounded-md border border-border bg-surface-100 px-3.5 py-2.5 text-left text-[13.5px] leading-[22px]",
+              "w-full select-text whitespace-pre-wrap break-words rounded-md border border-border bg-surface-100 px-3.5 py-2.5 text-left text-sm leading-[23px]",
               props.selected
                 ? "border-l-[3px] border-l-accent text-text-primary"
                 : props.entry.item.role === "user"
-                  ? "border-l-[3px] border-l-info text-text-primary"
+                  ? "border-l-[3px] border-l-code-boolean text-text-primary"
                   : props.entry.item.role === "assistant"
                     ? "border-l-[3px] border-l-success text-text-primary"
                     : "bg-surface-50 text-text-secondary",
@@ -262,10 +262,10 @@ const TurnHeader = (props: {
 }) => {
   const i18n = useTranslation();
   return (
-    <label class="inline-flex items-center gap-2 border-b border-border pb-2 mb-2.5">
+    <label class="mb-2 inline-flex items-center gap-2 border-b border-border pb-2">
       <input
         type="checkbox"
-        class="size-3.5 accent-accent"
+        class="size-3.5"
         checked={props.selected}
         aria-label={i18n.t("turnReport.selectTurn", { turn: props.turn })}
         onChange={() => props.onToggle(props.turn)}

@@ -3,7 +3,7 @@ export interface BrandMarkProps {
 }
 
 export const BrandMark = (props: BrandMarkProps) => (
-  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class={props.class ?? "size-5 shrink-0"}>
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class={props.class ?? "size-4 shrink-0"}>
     <rect
       x="2"
       y="2"

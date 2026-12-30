@@ -140,16 +140,14 @@ export const AppHeader = (props: AppHeaderProps) => {
     <Show
       when={props.isCompact}
       fallback={
-        <header class="uq-safe-top flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-100 px-3 py-1.5">
+        <header class="uq-safe-top flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-100 px-3 py-1.5">
           <div class="m-0 hidden shrink-0 items-center gap-2 sm:flex">
-            <BrandMark class="size-5 shrink-0" />
-            <span class="text-[13.5px] font-semibold tracking-[-0.01em] text-text-primary">
-              UNQUOTE
-            </span>
+            <BrandMark class="size-4 shrink-0" />
+            <span class="text-[13px] font-semibold text-text-primary">UNQUOTE</span>
           </div>
           <button
             type="button"
-            class="flex h-7 min-w-0 max-w-52 items-center gap-2 whitespace-nowrap rounded-md border border-border bg-surface-50 px-2.5 text-text-primary hover:border-border-medium hover:bg-surface-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            class="flex h-7 min-w-0 max-w-48 items-center gap-2 whitespace-nowrap rounded-md border border-border bg-surface-50 px-2.5 text-text-primary hover:border-border-medium hover:bg-surface-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             onClick={() => props.onOpenImport()}
             // Names the button after what it shows: adjacent spans would otherwise
             // run together into "payload.jsonlChange" (WCAG 2.5.3 Label in Name).
@@ -163,7 +161,7 @@ export const AppHeader = (props: AppHeaderProps) => {
               }
               aria-hidden="true"
             />
-            <span class="min-w-0 truncate font-mono text-[11.5px]">{sourceLabel()}</span>
+            <span class="min-w-0 truncate font-mono text-[11px]">{sourceLabel()}</span>
             <span class="hidden shrink-0 rounded-xs bg-surface-200 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary sm:flex">
               {i18n.t("source.change")}
             </span>
@@ -194,7 +192,7 @@ export const AppHeader = (props: AppHeaderProps) => {
               </Tabs>
             )}
           </Show>
-          <div class="flex min-w-56 basis-full items-center gap-1.5 rounded-md border border-border bg-surface-50 px-2.5 focus-within:border-accent focus-within:bg-surface-100 sm:max-w-[460px] sm:flex-1">
+          <div class="flex min-w-64 basis-full items-center gap-1.5 rounded-md border border-border bg-surface-50 px-2.5 sm:flex-1">
             <SearchField {...props.search} />
             <Tooltip>
               <TooltipTrigger
@@ -253,10 +251,8 @@ export const AppHeader = (props: AppHeaderProps) => {
             fallback={
               <>
                 <div class="m-0 flex shrink-0 items-center gap-2">
-                  <BrandMark class="size-5 shrink-0" />
-                  <span class="text-[13.5px] font-semibold tracking-[-0.01em] text-text-primary">
-                    UNQUOTE
-                  </span>
+                  <BrandMark class="size-4 shrink-0" />
+                  <span class="text-[13px] font-semibold text-text-primary">UNQUOTE</span>
                 </div>
                 <span class="flex-1" />
               </>

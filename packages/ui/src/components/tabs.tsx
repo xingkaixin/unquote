@@ -145,7 +145,7 @@ export const TabsTrigger = (props: TabsTriggerProps) => {
       data-fluid-hover-item=""
       tabindex={isTabbable() ? 0 : -1}
       class={cn(
-        "inline-flex h-full items-center rounded-sm px-2.5 py-1 text-[12px] font-medium text-text-secondary outline-none transition-[color,background-color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent data-active:bg-surface-100 data-active:text-text-primary data-active:shadow-[var(--shadow-sm)] sm:px-3",
+        "uq-tab-trigger inline-flex h-full items-center rounded-sm px-2.5 py-1 text-xs font-medium text-text-secondary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent data-active:bg-surface-100 data-active:text-text-primary sm:px-3",
         typeof props.class === "string" ? props.class : undefined,
       )}
       onFocus={(event) => {

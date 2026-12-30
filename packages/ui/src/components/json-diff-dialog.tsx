@@ -287,14 +287,14 @@ export const JsonDiffDialog = (props: JsonDiffDialogProps) => {
                                     </code>
                                     <span
                                       class={[
-                                        "mt-1.5 inline-flex rounded-xs px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
+                                        "mt-1 inline-flex rounded-xs px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
                                         change.kind === "added"
                                           ? "bg-success-soft text-success"
                                           : change.kind === "removed"
                                             ? "bg-error-soft text-error"
                                             : change.kind === "type"
-                                              ? "bg-info-soft text-info"
-                                              : "bg-warning-soft text-warning",
+                                              ? "bg-surface-200 text-code-boolean"
+                                              : "bg-accent-soft text-warning",
                                       ]}
                                     >
                                       {t(`diff.${change.kind}`)}
@@ -309,12 +309,12 @@ export const JsonDiffDialog = (props: JsonDiffDialogProps) => {
                                           (change.kind === "removed" ||
                                             change.kind === "changed" ||
                                             change.kind === "type")
-                                            ? "bg-error-soft/60 text-error"
+                                            ? "bg-error-soft text-error"
                                             : colIndex() === 1 &&
                                                 (change.kind === "added" ||
                                                   change.kind === "changed" ||
                                                   change.kind === "type")
-                                              ? "bg-success-soft/60 text-success"
+                                              ? "bg-success-soft text-success"
                                               : "",
                                         ]}
                                       >
